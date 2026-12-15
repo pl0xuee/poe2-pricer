@@ -47,6 +47,14 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "min": 263.0,
         "max": null,
         "value": 293.0
+      },
+      {
+        "stat_id": "explicit.stat_57326096",
+        "label": "+26% to Monster Critical Damage Bonus",
+        "enabled": false,
+        "min": 23.0,
+        "max": null,
+        "value": 26.0
       }
     ],
     "count_min": null,

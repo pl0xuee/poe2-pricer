@@ -189,6 +189,12 @@ fn parse_header(header: &[&str], raw: &str) -> Result<Item, ParseError> {
     }
 
     let map_tier = parse_paren_number(&base_type, "(Tier ");
+    // Uncut gems carry their level only in the name: "Uncut Skill Gem (Level 19)".
+    let gem_level = if item_class.starts_with("Uncut ") {
+        parse_paren_number(&base_type, "(Level ")
+    } else {
+        None
+    };
 
     Ok(Item {
         item_class,
@@ -198,7 +204,7 @@ fn parse_header(header: &[&str], raw: &str) -> Result<Item, ParseError> {
         item_level: None,
         quality: None,
         stack_size: None,
-        gem_level: None,
+        gem_level,
         sockets: 0,
         map_tier,
         properties: Vec::new(),
@@ -331,6 +337,10 @@ fn classify_sections(sections: &[Vec<&str>], item: &Item) -> Vec<SectionKind> {
         } else if item_level_idx.is_none() && !seen_properties && i == 0 {
             seen_properties = true;
             SectionKind::Properties
+        } else if item_level_idx.is_none() {
+            // Items with modifiers always copy an "Item Level:" line; without one, untagged
+            // sections are descriptions (fragments, splinters, …), not modifiers.
+            SectionKind::Other
         } else if advanced || unidentified || is_help_text(section) {
             SectionKind::Other
         } else {

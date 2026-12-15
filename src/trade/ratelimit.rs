@@ -613,6 +613,8 @@ impl RateLimiters {
         let Some((policy, lim)) = found else {
             return Ok(Permit { kind, held: None });
         };
+        // MAX_SLEEP bounds the whole call, including time spent queued behind other callers.
+        let started = self.clock.now();
         let mut guard = lim.lock_owned().await;
         // A sleep always ends exactly when the earliest blocking hit expires, so one or two
         // rounds suffice; the bound only guards against a misbehaving clock.
@@ -626,7 +628,7 @@ impl RateLimiters {
                 Decision::Blocked { retry_after_s } => {
                     return Err(TradeError::RateLimited { retry_after_s });
                 }
-                Decision::Wait(d) if d <= MAX_SLEEP => {
+                Decision::Wait(d) if now.saturating_duration_since(started) + d <= MAX_SLEEP => {
                     tracing::debug!("rate limit {policy}: waiting {d:?}");
                     self.clock.sleep(d).await;
                 }

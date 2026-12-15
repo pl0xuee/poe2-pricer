@@ -187,7 +187,8 @@ fn swap_polarity(key: &str) -> Option<String> {
 /// Each rule also applies to the results of the rules before it, so "in your Maps ... slower"
 /// gets both rewrites.
 fn alternative_texts(text: &str) -> Vec<String> {
-    let rules: [fn(&str) -> Vec<String>; 5] = [alt_maps, alt_used_suffix, alt_speed, alt_lose, alt_no_number];
+    let rules: [fn(&str) -> Vec<String>; 6] =
+        [alt_maps, alt_used_suffix, alt_speed, alt_lose, alt_no_number, alt_reworded];
     let mut out: Vec<String> = vec![text.to_string()];
     for rule in rules {
         let new: Vec<String> = out.iter().flat_map(|t| rule(t)).collect();
@@ -195,6 +196,25 @@ fn alternative_texts(text: &str) -> Vec<String> {
     }
     out.remove(0);
     out
+}
+
+/// Item texts the trade site words differently.
+fn alt_reworded(t: &str) -> Vec<String> {
+    // Charm/flask suffix: "51% increased Charges" is the trade site's "increased maximum Charges".
+    if let Some(n) = t.strip_suffix("% increased Charges")
+        && !n.is_empty()
+        && !n.contains(' ')
+    {
+        return vec![format!("{n}% increased maximum Charges")];
+    }
+    // Waystone: "+26% to Monster Critical Damage Bonus" → "Monsters have 26% Critical Damage Bonus".
+    if let Some(n) = t.strip_suffix("% to Monster Critical Damage Bonus")
+        && !n.is_empty()
+        && !n.contains(' ')
+    {
+        return vec![format!("Monsters have {}% Critical Damage Bonus", n.trim_start_matches('+'))];
+    }
+    vec![]
 }
 
 fn alt_maps(t: &str) -> Vec<String> {

@@ -8,7 +8,7 @@ expression: value
   "item": {
     "base_type": "Uncut Skill Gem (Level 19)",
     "corrupted": false,
-    "gem_level": null,
+    "gem_level": 19,
     "item_class": "Uncut Skill Gems",
     "item_level": null,
     "map_tier": null,

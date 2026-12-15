@@ -8,7 +8,7 @@ expression: value
   "item": {
     "base_type": "Uncut Spirit Gem (Level 16)",
     "corrupted": false,
-    "gem_level": null,
+    "gem_level": 16,
     "item_class": "Uncut Spirit Gems",
     "item_level": null,
     "map_tier": null,

@@ -86,8 +86,8 @@ expression: value
           ]
         ],
         "source": "Explicit",
-        "stat_id": null,
-        "stat_value": null,
+        "stat_id": "explicit.stat_57326096",
+        "stat_value": 26.0,
         "text": "+26% to Monster Critical Damage Bonus",
         "tier": 1,
         "values": [

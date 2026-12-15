@@ -8,7 +8,7 @@ expression: value
   "item": {
     "base_type": "Uncut Support Gem (Level 5)",
     "corrupted": false,
-    "gem_level": null,
+    "gem_level": 5,
     "item_class": "Uncut Support Gems",
     "item_level": null,
     "map_tier": null,

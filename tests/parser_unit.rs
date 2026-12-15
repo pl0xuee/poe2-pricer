@@ -548,3 +548,34 @@ fn catalyst_quality_is_read() {
     let item = parse_item(text).unwrap();
     assert_eq!(item.quality, Some(20));
 }
+
+#[test]
+fn reworded_mods_find_their_trade_stat() {
+    let charm = enriched(&fixture("charm_quality"));
+    assert_eq!(find(&charm, "51% increased Charges").stat_id.as_deref(), Some("explicit.stat_1366840608"));
+    let map = enriched(&fixture("rare_map"));
+    assert_eq!(
+        find(&map, "+26% to Monster Critical Damage Bonus").stat_id.as_deref(),
+        Some("explicit.stat_57326096")
+    );
+}
+
+#[test]
+fn uncut_gem_level_comes_from_the_name() {
+    let text = "Item Class: Uncut Skill Gems\nRarity: Currency\nUncut Skill Gem (Level 19)\n--------\nStack Size: 1/1\n";
+    assert_eq!(parse_item(text).unwrap().gem_level, Some(19));
+}
+
+#[test]
+fn descriptions_without_item_level_are_not_mods() {
+    let text = "Item Class: Map Fragments\nRarity: Normal\nSimulacrum Splinter\n--------\nStack Size: 3/300\n--------\nA fragment of memory.\n--------\nCombine 300 Splinters to create a Simulacrum.\n";
+    let item = parse_item(text).unwrap();
+    assert!(item.mods.is_empty(), "{:#?}", item.mods);
+}
+
+#[test]
+fn relic_help_text_is_not_a_mod() {
+    let text = "Item Class: Relics\nRarity: Magic\nAmphora Relic of Haste\n--------\nItem Level: 70\n--------\n+5% to Honour Resistance\n--------\nPlace this item on the Relic Altar at the start of the Trial of the Sekhemas\n";
+    let item = parse_item(text).unwrap();
+    assert!(item.mods.iter().all(|m| !m.text.starts_with("Place this")), "{:#?}", item.mods);
+}
