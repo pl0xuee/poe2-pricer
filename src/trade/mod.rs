@@ -1,6 +1,7 @@
 //! GGG trade2 API client (owner: trade agent).
 //!
 //! Verified against the live API on 2026-12-14 (see tests/data/):
+//! ```text
 //! - search:  POST {trade_api}/search/{realm}/{league}          → `SearchResponse`
 //!            policy "trade-search-request-limit", Ip rules 5:10:60,15:60:300,30:300:1800,600:21600:3600
 //! - fetch:   GET  {trade_api}/fetch/{id1,..,id10}?query={search id}&realm={realm} → `FetchResponse`
@@ -9,6 +10,7 @@
 //! - exchange: POST {trade_api}/exchange/{realm}/{league}
 //! - data:    GET  {trade_api}/data/{stats|items|static|filters|leagues}
 //! - site link: {trade_site}/search/{realm}/{league}/{search id}
+//! ```
 //! Rule format "max_hits:period_s:penalty_s"; state format "hits:period_s:active_penalty_s".
 //! Errors come back as {"error":{"code":N,"message":"..."}} with 4xx status.
 

@@ -1573,6 +1573,7 @@ dependencies = [
  "async-channel",
  "clap",
  "dirs",
+ "flate2",
  "gtk4",
  "gtk4-layer-shell",
  "insta",
