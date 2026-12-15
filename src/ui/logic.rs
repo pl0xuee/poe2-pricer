@@ -2,7 +2,9 @@
 //! math and details-view plan editing. Nothing here touches GTK, so it is unit-tested
 //! without a display.
 
-use crate::model::{Price, PriceResult, PriceSource, QueryPlan, Rarity};
+use std::time::{Duration, Instant};
+
+use crate::model::{Listing, Price, PriceResult, PriceSource, QueryPlan, Rarity, StatFilter};
 
 /// Distance between the cursor and the card's nearest corner, logical px.
 pub const CURSOR_OFFSET: i32 = 16;
@@ -16,6 +18,15 @@ pub const TOAST_WIDTH: i32 = 280;
 pub const MAX_LISTINGS: usize = 5;
 /// Below this many total listings the card shows "Low confidence".
 pub const LOW_CONFIDENCE_BELOW: u32 = 5;
+/// Typical height of a compact result card, logical px. A loading card picks the side of
+/// the cursor where a result of this height fits, so the card doesn't jump when it grows.
+pub const EXPECTED_RESULT_H: i32 = 300;
+/// Filter list height cap in details mode, logical px.
+pub const FILTER_LIST_MAX_H: i32 = 320;
+/// The filter list is never shrunk below this to fit a small monitor.
+pub const FILTER_LIST_MIN_H: i32 = 120;
+/// Space kept free above and below a details card that is shrunk to fit the monitor.
+pub const SCREEN_MARGIN: i32 = 8;
 
 // ---------------------------------------------------------------------------------------------
 // Prices
@@ -84,14 +95,15 @@ pub fn format_estimate(p: &Price) -> String {
     format!("~{}", format_price(p))
 }
 
-/// Range text: "9–15 ex" for one currency, "9 ex – 1.2 div" across currencies, a single
-/// price when both ends format identically. None when either end is missing.
+/// Range text: "9–15 ex" for one currency, "9 ex – 1.2 div" across currencies. None when
+/// either end is missing or both ends format identically (the line would only repeat the
+/// estimate).
 pub fn format_range(low: Option<&Price>, high: Option<&Price>) -> Option<String> {
     let (low, high) = (low?, high?);
     if low.currency == high.currency {
         let (a, b) = (format_amount(low.amount), format_amount(high.amount));
         if a == b {
-            Some(format_price(low))
+            None
         } else {
             Some(format!("{a}–{b} {}", currency_short(&low.currency)))
         }
@@ -103,6 +115,16 @@ pub fn format_range(low: Option<&Price>, high: Option<&Price>) -> Option<String>
 /// "24 listed". None when the source does not report a total.
 pub fn format_listed(total: Option<u32>) -> Option<String> {
     total.map(|n| format!("{n} listed"))
+}
+
+/// A listing the estimate ignored as a suspiciously cheap outlier: its normalized price is
+/// below the range low (the estimate drops only the cheapest listings, and the range starts
+/// at the cheapest one it kept). Listings in another currency are not comparable.
+pub fn is_outlier(listing: &Listing, low: Option<&Price>) -> bool {
+    match (listing.normalized.as_ref(), low) {
+        (Some(n), Some(low)) => n.currency == low.currency && n.amount < low.amount,
+        _ => false,
+    }
 }
 
 /// Human name of a price source.
@@ -333,17 +355,15 @@ pub struct Placement {
     pub flipped_y: bool,
 }
 
-/// Place one axis: after the cursor + offset, or before it if that would overflow, then
-/// clamped inside `[0, extent - size]`. `extent <= 0` means unknown: no flip, only `>= 0`.
-fn place_axis(cursor: i32, size: i32, extent: i32) -> (i32, bool) {
+/// Place one axis: after the cursor + offset, or before it if that would overflow (or when
+/// `force` says so), then clamped inside `[0, extent - size]`. `extent <= 0` means unknown:
+/// no flip, only `>= 0`.
+fn place_axis(cursor: i32, size: i32, extent: i32, force: Option<bool>) -> (i32, bool) {
     let (cursor, size, extent) = (i64::from(cursor), i64::from(size.max(0)), i64::from(extent));
     let offset = i64::from(CURSOR_OFFSET);
-    let mut pos = cursor + offset;
-    let mut flipped = false;
-    if extent > 0 && pos + size > extent {
-        pos = cursor - offset - size;
-        flipped = true;
-    }
+    let after = cursor + offset;
+    let flipped = force.unwrap_or(extent > 0 && after + size > extent);
+    let pos = if flipped { cursor - offset - size } else { after };
     let max = if extent > 0 {
         (extent - size).max(0)
     } else {
@@ -365,13 +385,130 @@ pub fn place_card(
     monitor_w: i32,
     monitor_h: i32,
 ) -> Placement {
-    let (left, flipped_x) = place_axis(cursor_x, card_w, monitor_w);
-    let (top, flipped_y) = place_axis(cursor_y, card_h, monitor_h);
+    place_card_on(cursor_x, cursor_y, card_w, card_h, monitor_w, monitor_h, None)
+}
+
+/// [`place_card`] with the vertical side fixed: `flip_y = Some(true)` puts the card above
+/// the cursor, `Some(false)` below it (still clamped inside the monitor), `None` chooses.
+pub fn place_card_on(
+    cursor_x: i32,
+    cursor_y: i32,
+    card_w: i32,
+    card_h: i32,
+    monitor_w: i32,
+    monitor_h: i32,
+    flip_y: Option<bool>,
+) -> Placement {
+    let (left, flipped_x) = place_axis(cursor_x, card_w, monitor_w, None);
+    let (top, flipped_y) = place_axis(cursor_y, card_h, monitor_h, flip_y);
     Placement {
         left,
         top,
         flipped_x,
         flipped_y,
+    }
+}
+
+/// Vertical side for a new showing: true = above the cursor. A loading card (`grows`)
+/// decides for [`EXPECTED_RESULT_H`] so the result that replaces it stays on the same side.
+pub fn choose_flip_y(cursor_y: i32, card_h: i32, monitor_h: i32, grows: bool) -> bool {
+    let h = if grows {
+        card_h.max(EXPECTED_RESULT_H)
+    } else {
+        card_h
+    };
+    place_axis(cursor_y, h, monitor_h, None).1
+}
+
+/// Filter list height cap so a details card fits on the monitor. `current_max` is the cap
+/// the card was measured with (natural height `card_h`, filter list using `list_h`). The
+/// list loses the overflow, down to [`FILTER_LIST_MIN_H`]; `monitor_h <= 0` = unknown.
+pub fn filter_list_max_height(current_max: i32, card_h: i32, list_h: i32, monitor_h: i32) -> i32 {
+    if monitor_h <= 0 {
+        return current_max;
+    }
+    let over = card_h - (monitor_h - 2 * SCREEN_MARGIN);
+    if over <= 0 {
+        return current_max;
+    }
+    (current_max.min(list_h) - over).max(FILTER_LIST_MIN_H)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overlay showings
+// ---------------------------------------------------------------------------------------------
+
+/// After the user closes a card that was still waiting for its price, an Error arriving
+/// within this long is taken as that check's late answer (the core cancels pricing as soon
+/// as it handles `Closed`, so real late answers arrive within milliseconds).
+pub const LATE_EVENT_GRACE: Duration = Duration::from_secs(2);
+
+/// Which events the overlay shows after the user closed the card.
+///
+/// A Result for a closed card only updates it (ShowDetails can reopen it). An Error is
+/// hidden only when it is the late answer of a check the user closed while it was still
+/// loading; any other Error (Hyprland IPC failure, price data unavailable, ...) is a new
+/// message and is shown.
+#[derive(Debug, Default)]
+pub struct Showing {
+    seq: u64,
+    dismissed: bool,
+    /// Set when the card was closed while its price was pending.
+    closed_pending_at: Option<Instant>,
+}
+
+impl Showing {
+    /// A new showing (`Loading`/`Toast`) with the core's number.
+    pub fn start(&mut self, seq: u64) {
+        self.seq = seq;
+        self.reopen();
+    }
+
+    /// The current card is shown again (ShowDetails).
+    pub fn reopen(&mut self) {
+        self.dismissed = false;
+        self.closed_pending_at = None;
+    }
+
+    /// Number of the last showing, sent back in `Closed`.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    pub fn is_dismissed(&self) -> bool {
+        self.dismissed
+    }
+
+    /// The card was closed; `pending` = a price or search was still outstanding. Repeated
+    /// closes keep the first one's state.
+    pub fn close(&mut self, pending: bool, now: Instant) {
+        if self.dismissed {
+            return;
+        }
+        self.dismissed = true;
+        self.closed_pending_at = pending.then_some(now);
+    }
+
+    /// A Result arrived: true = show the card.
+    pub fn accept_result(&mut self) -> bool {
+        self.closed_pending_at = None;
+        !self.dismissed
+    }
+
+    /// An Error arrived: true = show the card (and it is no longer dismissed).
+    pub fn accept_error(&mut self, now: Instant) -> bool {
+        if !self.dismissed {
+            return true;
+        }
+        let late = self
+            .closed_pending_at
+            .take()
+            .is_some_and(|t| now.saturating_duration_since(t) <= LATE_EVENT_GRACE);
+        if late {
+            return false;
+        }
+        self.dismissed = false;
+        true
     }
 }
 
@@ -476,6 +613,9 @@ pub struct PlanEdits {
     pub item_level_text: String,
     pub corrupted: Option<bool>,
     pub listing_status: ListingStatus,
+    /// Minimum number of checked mods that must match, as chosen by the user. None = the
+    /// automatic rule (see [`effective_count`]).
+    pub count_override: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -518,14 +658,63 @@ pub fn edits_from_plan(plan: &QueryPlan) -> PlanEdits {
             .unwrap_or_default(),
         corrupted: plan.corrupted,
         listing_status: ListingStatus::from_plan(&plan.listing_status),
+        count_override: None,
+    }
+}
+
+/// Number of checked filters in `edits`.
+pub fn enabled_count(edits: &PlanEdits) -> u32 {
+    u32::try_from(edits.filters.iter().filter(|f| f.enabled).count()).unwrap_or(u32::MAX)
+}
+
+/// The count group the search will use for these edits: Some(n) = at least n of the checked
+/// filters must match, None = all of them. A user choice wins; otherwise the plan's own
+/// count while the checked set is unchanged, and the planner's rule for any other set (so a
+/// newly checked mod doesn't silently become optional under an old "2 of 3").
+pub fn effective_count(base: &QueryPlan, edits: &PlanEdits) -> Option<u32> {
+    let enabled = enabled_count(edits);
+    let count = match edits.count_override {
+        Some(n) => Some(n.max(1)),
+        None => {
+            let same_set = base.filters.len() == edits.filters.len()
+                && base
+                    .filters
+                    .iter()
+                    .zip(&edits.filters)
+                    .all(|(f, e)| f.enabled == e.enabled);
+            if same_set {
+                // Exactly the plan's own group (a no-op search reproduces the plan).
+                return base.count_min.map(|n| n.min(enabled));
+            }
+            let filters: Vec<StatFilter> = base
+                .filters
+                .iter()
+                .zip(&edits.filters)
+                .map(|(f, e)| StatFilter {
+                    enabled: e.enabled,
+                    ..f.clone()
+                })
+                .collect();
+            crate::pricing::query::default_count(&filters)
+        }
+    };
+    count.filter(|n| *n < enabled)
+}
+
+/// Editor line describing the count rule for `enabled` checked mods.
+pub fn count_rule_text(count: Option<u32>, enabled: u32) -> String {
+    match (count, enabled) {
+        (_, 0) => "No mods checked".to_string(),
+        (_, 1) => "The checked mod must match".to_string(),
+        (Some(n), m) if n < m => format!("At least {n} of {m} checked mods must match"),
+        (_, m) => format!("All {m} checked mods must match"),
     }
 }
 
 /// Apply the details-view edits to `base` and return the plan to search with.
 ///
 /// A min entry left unchanged keeps the exact original value (the entry shows a rounded
-/// one). `count_min` is clamped to the number of enabled filters, since a count group
-/// needing more matches than it has filters can never match.
+/// one). `count_min` comes from [`effective_count`].
 pub fn apply_edits(base: &QueryPlan, edits: &PlanEdits) -> Result<QueryPlan, EditError> {
     if edits.filters.len() != base.filters.len() {
         return Err(EditError::FilterCountMismatch);
@@ -549,18 +738,13 @@ pub fn apply_edits(base: &QueryPlan, edits: &PlanEdits) -> Result<QueryPlan, Edi
         parse_level(&edits.item_level_text).map_err(|_| EditError::InvalidItemLevel)?;
     plan.corrupted = edits.corrupted;
     plan.listing_status = edits.listing_status.as_plan_str().to_string();
-    if let Some(n) = plan.count_min {
-        let enabled =
-            u32::try_from(plan.filters.iter().filter(|f| f.enabled).count()).unwrap_or(u32::MAX);
-        plan.count_min = Some(n.min(enabled));
-    }
+    plan.count_min = effective_count(base, edits);
     Ok(plan)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Listing, StatFilter};
 
     fn p(amount: f64, currency: &str) -> Price {
         Price {
@@ -601,10 +785,10 @@ mod tests {
             format_range(Some(&p(9.0, "exalted")), Some(&p(15.0, "exalted"))).as_deref(),
             Some("9–15 ex")
         );
-        assert_eq!(
-            format_range(Some(&p(9.0, "exalted")), Some(&p(9.001, "exalted"))).as_deref(),
-            Some("9 ex")
-        );
+        // Both ends format the same: no range line (it would repeat the estimate).
+        assert_eq!(format_range(Some(&p(9.0, "exalted")), Some(&p(9.001, "exalted"))), None);
+        assert_eq!(format_range(Some(&p(1.0, "exalted")), Some(&p(1.0, "exalted"))), None);
+        assert_eq!(format_range(Some(&p(0.996, "exalted")), Some(&p(1.004, "exalted"))), None);
         assert_eq!(
             format_range(Some(&p(90.0, "exalted")), Some(&p(1.2, "divine"))).as_deref(),
             Some("90 ex – 1.2 div")
@@ -815,6 +999,122 @@ mod tests {
     }
 
     #[test]
+    fn vertical_side_is_chosen_for_the_expected_height() {
+        // Cursor low on a 1080 monitor: a 68 px loading card would fit below, but the
+        // result will not, so the side is chosen for the expected result height.
+        assert!(choose_flip_y(850, 68, 1080, true));
+        assert!(!choose_flip_y(850, 68, 1080, false));
+        assert!(!choose_flip_y(300, 68, 1080, true));
+        // Unknown monitor height: never flipped.
+        assert!(!choose_flip_y(850, 68, 0, true));
+    }
+
+    #[test]
+    fn forced_vertical_side_is_kept() {
+        // Loading placed above the cursor; the taller result stays above (no jump).
+        let pl = place_card_on(400, 850, 360, 261, 1920, 1080, Some(true));
+        assert_eq!(pl.top, 850 - 16 - 261);
+        assert!(pl.flipped_y);
+        // Kept below even when it would not fit: clamped inside instead.
+        let pl = place_card_on(400, 850, 360, 261, 1920, 1080, Some(false));
+        assert_eq!(pl.top, 1080 - 261);
+        assert!(!pl.flipped_y);
+        // Above but taller than the space there: clamped to the top.
+        let pl = place_card_on(400, 100, 360, 261, 1920, 1080, Some(true));
+        assert_eq!(pl.top, 0);
+        // None = free choice, same as place_card.
+        assert_eq!(
+            place_card_on(400, 850, 360, 261, 1920, 1080, None),
+            place_card(400, 850, 360, 261, 1920, 1080)
+        );
+    }
+
+    #[test]
+    fn filter_list_shrinks_to_fit_the_monitor() {
+        // Fits: full height allowed.
+        assert_eq!(filter_list_max_height(320, 600, 250, 1080), FILTER_LIST_MAX_H);
+        // 1366x768 with an 834 px card: 82 px over the usable 752.
+        assert_eq!(filter_list_max_height(320, 834, 320, 768), 320 - 82);
+        // List shorter than its cap: shrink from what it uses.
+        assert_eq!(filter_list_max_height(320, 834, 250, 768), 250 - 82);
+        // Never below the minimum.
+        assert_eq!(filter_list_max_height(320, 2000, 320, 768), FILTER_LIST_MIN_H);
+        // Unknown monitor: unchanged.
+        assert_eq!(filter_list_max_height(200, 2000, 320, 0), 200);
+    }
+
+    #[test]
+    fn showing_suppresses_only_late_events_of_a_closed_check() {
+        let t0 = Instant::now();
+        let mut s = Showing::default();
+        s.start(1);
+        assert!(!s.is_dismissed());
+        // Closed while loading: the late Error for it stays hidden.
+        s.close(true, t0);
+        assert!(s.is_dismissed());
+        assert!(!s.accept_error(t0 + Duration::from_millis(50)));
+        // A later standalone error (IPC failure, price data unavailable) is shown.
+        assert!(s.accept_error(t0 + Duration::from_millis(100)));
+        assert!(!s.is_dismissed());
+
+        // Closed with a finished result: any later Error is standalone.
+        let mut s = Showing::default();
+        s.start(2);
+        s.close(false, t0);
+        assert!(s.accept_error(t0));
+
+        // A late error well after the close is standalone too.
+        let mut s = Showing::default();
+        s.start(3);
+        s.close(true, t0);
+        assert!(s.accept_error(t0 + LATE_EVENT_GRACE + Duration::from_millis(1)));
+
+        // A Result after close is never shown, and ends the grace window.
+        let mut s = Showing::default();
+        s.start(4);
+        s.close(true, t0);
+        assert!(!s.accept_result());
+        assert!(s.accept_error(t0));
+
+        // Closing twice keeps the first close's pending state.
+        let mut s = Showing::default();
+        s.start(5);
+        s.close(true, t0);
+        s.close(false, t0);
+        assert!(!s.accept_error(t0));
+
+        // Not dismissed: everything is shown; start resets.
+        let mut s = Showing::default();
+        s.start(6);
+        assert!(s.accept_result());
+        assert!(s.accept_error(t0));
+        s.close(true, t0);
+        s.start(7);
+        assert_eq!(s.seq(), 7);
+        assert!(s.accept_error(t0));
+    }
+
+    #[test]
+    fn outliers_are_listings_below_the_range() {
+        let low = p(28.3, "exalted");
+        let l = |amount: f64, cur: &str| Listing {
+            price: p(amount, cur),
+            normalized: Some(p(amount, cur)),
+            indexed: None,
+            account: String::new(),
+        };
+        assert!(is_outlier(&l(6.0, "exalted"), Some(&low)));
+        assert!(!is_outlier(&l(28.3, "exalted"), Some(&low)));
+        assert!(!is_outlier(&l(40.0, "exalted"), Some(&low)));
+        // Other currency or no normalized price: not comparable.
+        assert!(!is_outlier(&l(1.0, "divine"), Some(&low)));
+        let mut unpriced = l(1.0, "regal");
+        unpriced.normalized = None;
+        assert!(!is_outlier(&unpriced, Some(&low)));
+        assert!(!is_outlier(&l(6.0, "exalted"), None));
+    }
+
+    #[test]
     fn placement_with_unknown_monitor_size() {
         let pl = place_card(5000, 3000, 360, 240, 0, -1);
         assert_eq!(
@@ -933,7 +1233,8 @@ mod tests {
         assert_eq!(out.item_level_min, None);
         assert_eq!(out.corrupted, Some(false));
         assert_eq!(out.listing_status, "securable");
-        assert_eq!(out.count_min, Some(2));
+        // Different filter set (2 enabled): the planner rule gives "all must match".
+        assert_eq!(out.count_min, None);
         // Untouched fields survive.
         assert_eq!(out.base_type, base.base_type);
         assert_eq!(out.league, base.league);
@@ -948,18 +1249,65 @@ mod tests {
         assert_eq!(out.filters[0].min, None);
     }
 
+    fn count_plan() -> QueryPlan {
+        // Planner output for 3 enabled mods: 2 of 3 must match; "d" is unchecked.
+        let mut base = plan();
+        base.filters = vec![
+            filter("a", true, Some(1.0)),
+            filter("b", true, Some(2.0)),
+            filter("c", true, Some(3.0)),
+            filter("d", false, Some(50.0)),
+        ];
+        base.count_min = Some(2);
+        base
+    }
+
     #[test]
-    fn count_min_is_clamped_to_enabled_filters() {
-        let base = plan();
+    fn count_follows_the_checked_filters() {
+        let base = count_plan();
+        // Unchanged set: the plan's own count.
+        let e = edits_from_plan(&base);
+        assert_eq!(effective_count(&base, &e), Some(2));
+        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(Some(2)));
+        // Unchecking one of 2-of-3 leaves 2 mods: both must match, and the UI says so.
         let mut e = edits_from_plan(&base);
         e.filters[0].enabled = false;
-        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(Some(1)));
+        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(None));
         e.filters[1].enabled = false;
-        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(Some(0)));
+        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(None));
         let mut and_plan = plan();
         and_plan.count_min = None;
         let e = edits_from_plan(&and_plan);
         assert_eq!(apply_edits(&and_plan, &e).map(|p| p.count_min), Ok(None));
+    }
+
+    #[test]
+    fn checking_an_extra_filter_recounts() {
+        let base = count_plan();
+        let mut e = edits_from_plan(&base);
+        e.filters[3].enabled = true;
+        // 4 checked: the planner rule (all but one), not the old 2.
+        assert_eq!(effective_count(&base, &e), Some(3));
+        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(Some(3)));
+        assert_eq!(count_rule_text(Some(3), 4), "At least 3 of 4 checked mods must match");
+        // An explicit choice wins; "all of them" becomes an "and" group.
+        e.count_override = Some(4);
+        assert_eq!(effective_count(&base, &e), None);
+        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(None));
+        e.count_override = Some(1);
+        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(Some(1)));
+        e.count_override = Some(0);
+        assert_eq!(apply_edits(&base, &e).map(|p| p.count_min), Ok(Some(1)));
+    }
+
+    #[test]
+    fn count_rule_texts() {
+        assert_eq!(count_rule_text(None, 0), "No mods checked");
+        assert_eq!(count_rule_text(None, 1), "The checked mod must match");
+        assert_eq!(count_rule_text(Some(1), 1), "The checked mod must match");
+        assert_eq!(count_rule_text(None, 3), "All 3 checked mods must match");
+        assert_eq!(count_rule_text(Some(3), 3), "All 3 checked mods must match");
+        assert_eq!(count_rule_text(Some(2), 3), "At least 2 of 3 checked mods must match");
     }
 
     #[test]

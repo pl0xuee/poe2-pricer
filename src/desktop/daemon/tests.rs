@@ -290,7 +290,7 @@ async fn check_in_game_copies_and_prices() {
     let ev = drain(&rx);
     assert_eq!(ev.len(), 1, "{ev:?}");
     match &ev[0] {
-        UiEvent::Loading { item, anchor } => {
+        UiEvent::Loading { item, anchor, .. } => {
             assert_eq!(item.label(), "Hate Loop Ruby Ring");
             let a = anchor.as_ref().unwrap();
             assert_eq!(a.monitor.as_deref(), Some("DP-2"));
@@ -359,7 +359,7 @@ async fn nothing_copied_shows_toast() {
     command(&mut core, Command::Check).await;
     assert!(start.elapsed() <= clip::ITEM_TIMEOUT);
     match drain(&rx).as_slice() {
-        [UiEvent::Toast { message, anchor }] => {
+        [UiEvent::Toast { message, anchor, .. }] => {
             assert_eq!(message, "No item under cursor");
             assert!(anchor.is_some());
         }
@@ -598,13 +598,43 @@ async fn closed_request_and_open_url_validation() {
     let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
     let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 1000);
     command(&mut core, Command::Check).await;
-    core.handle_request(UiRequest::Closed).await;
+    let seq = match drain(&rx).as_slice() {
+        [UiEvent::Loading { seq, .. }] => *seq,
+        other => panic!("{other:?}"),
+    };
+    core.handle_request(UiRequest::Closed { seq }).await;
     assert!(core.shown.is_none());
     assert_eq!(d.calls().last().unwrap(), "submap reset");
     drain(&rx);
     // Non-web URLs are refused (and nothing is spawned).
     core.handle_request(UiRequest::OpenUrl { url: "file:///etc/passwd".into() }).await;
     assert!(matches!(drain(&rx).as_slice(), [UiEvent::Error { .. }]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_closed_does_not_cancel_the_next_check() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 100);
+    command(&mut core, Command::Check).await;
+    let first = match drain(&rx).as_slice() {
+        [UiEvent::Loading { seq, .. }] => *seq,
+        other => panic!("{other:?}"),
+    };
+    // The UI's auto-close for the first card is queued while the next check runs.
+    d.0.lock().unwrap().on_copy = Some(ITEM_TEXT_2.into());
+    command(&mut core, Command::Check).await;
+    let second = match drain(&rx).as_slice() {
+        [UiEvent::Loading { seq, .. }] => *seq,
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(first, second);
+    core.handle_request(UiRequest::Closed { seq: first }).await;
+    assert!(core.shown.is_some(), "stale Closed must not close the new card");
+    core.pump().await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Result { .. }]));
+    core.handle_request(UiRequest::Closed { seq: second }).await;
+    assert!(core.shown.is_none());
+    assert_eq!(d.calls().last().unwrap(), "submap reset");
 }
 
 #[tokio::test(start_paused = true)]

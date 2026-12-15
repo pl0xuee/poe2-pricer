@@ -41,16 +41,19 @@ pub struct Anchor {
 /// Core → UI.
 #[derive(Debug, Clone)]
 pub enum UiEvent {
-    /// Item parsed, pricing in progress. Show compact card with spinner.
-    Loading { item: Box<Item>, anchor: Option<Anchor> },
+    /// Item parsed, pricing in progress. Show compact card with spinner. `seq` numbers the
+    /// showing (see `UiRequest::Closed`).
+    Loading { item: Box<Item>, anchor: Option<Anchor>, seq: u64 },
     /// Pricing finished (also sent after a details-view re-search).
     Result { item: Box<Item>, plan: Box<QueryPlan>, result: Box<PriceResult> },
     /// Pricing failed or was rate limited. `retry_after_s` set when rate limited.
     Error { message: String, retry_after_s: Option<u64> },
-    /// Short message with no item (e.g. "No item under cursor").
-    Toast { message: String, anchor: Option<Anchor> },
+    /// Short message with no item (e.g. "No item under cursor"). `seq` as for `Loading`.
+    Toast { message: String, anchor: Option<Anchor>, seq: u64 },
     /// Switch the current card to details mode (keyboard exclusive).
     ShowDetails,
+    /// The core already closed the card (pricing cancelled, submap left); the UI hides it
+    /// without answering `Closed`.
     Close,
 }
 
@@ -63,8 +66,10 @@ pub enum UiRequest {
     CheckText { text: String },
     /// Open a URL in the default browser (core runs `xdg-open`).
     OpenUrl { url: String },
-    /// Overlay was closed by the user or timeout; core leaves the Hyprland submap.
-    Closed,
+    /// Overlay was closed by the user or timeout; core leaves the Hyprland submap. `seq` is
+    /// the one of the last `Loading`/`Toast` the UI saw: a `Closed` that crossed a newer
+    /// showing (sent before the UI got it) is stale and ignored by the core.
+    Closed { seq: u64 },
     /// UI entered details mode (keyboard exclusive); core leaves the submap.
     DetailsOpened,
 }

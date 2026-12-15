@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -28,8 +28,12 @@ pub(crate) struct Overlay {
     requests: async_channel::Sender<UiRequest>,
     timeout_s: u32,
     visible: Cell<bool>,
-    /// Closed since the last Loading/Toast: Result/Error update the card but don't reopen it.
-    dismissed: Cell<bool>,
+    /// Current showing: its number for `Closed`, and whether the user closed it (then a
+    /// Result only updates the card, and a late Error of the closed check stays hidden).
+    showing: RefCell<logic::Showing>,
+    /// Side of the cursor chosen for this showing (true = above); kept while the card grows
+    /// from loading to result so it doesn't jump.
+    flip_y: Cell<Option<bool>>,
     details: Cell<bool>,
     /// ShowDetails arrived while loading: open details when the Result comes.
     details_pending: Cell<bool>,
@@ -37,6 +41,14 @@ pub(crate) struct Overlay {
     timer_gen: Cell<u64>,
     timer_secs: Cell<u32>,
     anchor: RefCell<Option<Anchor>>,
+}
+
+/// Where a showing goes: see [`Overlay::target`].
+struct Target {
+    anchor: Anchor,
+    monitor: Option<gdk::Monitor>,
+    mon_w: i32,
+    mon_h: i32,
 }
 
 /// Find the GdkMonitor with this connector name ("DP-1").
@@ -95,6 +107,9 @@ impl Overlay {
                 on_open_url: Box::new(move |url| {
                     if let Some(o) = w2.upgrade() {
                         send_request(&o.requests, UiRequest::OpenUrl { url });
+                        // Hand the keyboard (details grab, Enter/Esc submap binds) to the
+                        // browser: close the card after the OpenUrl so the order is kept.
+                        o.close(true);
                     }
                 }),
                 on_search: Box::new(move |item, plan| {
@@ -111,7 +126,8 @@ impl Overlay {
                 requests,
                 timeout_s,
                 visible: Cell::new(false),
-                dismissed: Cell::new(false),
+                showing: RefCell::new(logic::Showing::default()),
+                flip_y: Cell::new(None),
                 details: Cell::new(false),
                 details_pending: Cell::new(false),
                 hovered: Cell::new(false),
@@ -126,7 +142,7 @@ impl Overlay {
         let weak = Rc::downgrade(&overlay);
         window.connect_close_request(move |_| {
             if let Some(o) = weak.upgrade() {
-                o.close();
+                o.close(true);
             }
             glib::Propagation::Stop
         });
@@ -139,7 +155,7 @@ impl Overlay {
         keys.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape {
                 if let Some(o) = weak.upgrade() {
-                    o.close();
+                    o.close(true);
                 }
                 return glib::Propagation::Stop;
             }
@@ -173,9 +189,15 @@ impl Overlay {
         self.window.clone()
     }
 
+    /// The card, for the display smoke test.
+    #[cfg(all(test, poe_pc_display_tests))]
+    pub(super) fn test_card(&self) -> Rc<Card> {
+        self.card.clone()
+    }
+
     pub fn handle(self: &Rc<Self>, event: UiEvent) {
         match event {
-            UiEvent::Loading { item, anchor } => {
+            UiEvent::Loading { item, anchor, seq } => {
                 if let Some(a) = anchor {
                     *self.anchor.borrow_mut() = Some(a);
                 }
@@ -186,8 +208,9 @@ impl Overlay {
                 if !keep_details {
                     self.leave_details();
                     self.details_pending.set(false);
+                    self.flip_y.set(None);
                 }
-                self.dismissed.set(false);
+                self.showing.borrow_mut().start(seq);
                 self.card.show_loading(&item);
                 self.show();
                 let secs = if self.timeout_s == 0 {
@@ -203,7 +226,7 @@ impl Overlay {
                     return;
                 }
                 self.card.show_result(&item, &plan, &result);
-                if self.dismissed.get() {
+                if !self.showing.borrow_mut().accept_result() {
                     return;
                 }
                 if self.details_pending.replace(false) {
@@ -217,28 +240,40 @@ impl Overlay {
                 message,
                 retry_after_s,
             } => {
+                let pending = self.card.is_pending();
                 self.card.show_error(&message, retry_after_s);
                 self.details_pending.set(false);
-                if self.dismissed.get() {
+                if !self.showing.borrow_mut().accept_error(Instant::now()) {
+                    tracing::debug!("late error for a closed check; not shown");
                     return;
+                }
+                if !pending {
+                    // Not the answer to the shown check: a standalone message, which
+                    // starts compact (no editor, no keyboard grab).
+                    self.leave_details();
                 }
                 self.show();
                 self.arm_timer(self.timeout_s);
             }
-            UiEvent::Toast { message, anchor } => {
+            UiEvent::Toast {
+                message,
+                anchor,
+                seq,
+            } => {
                 if let Some(a) = anchor {
                     *self.anchor.borrow_mut() = Some(a);
                 }
                 self.leave_details();
                 self.details_pending.set(false);
-                self.dismissed.set(false);
+                self.flip_y.set(None);
+                self.showing.borrow_mut().start(seq);
                 self.card.show_toast(&message);
                 self.show();
                 self.arm_timer(TOAST_TIMEOUT_S);
             }
             UiEvent::ShowDetails => {
                 if self.card.has_plan() {
-                    self.dismissed.set(false);
+                    self.showing.borrow_mut().reopen();
                     self.enter_details();
                 } else if self.card.kind() == CardKind::Loading {
                     self.details_pending.set(true);
@@ -246,7 +281,8 @@ impl Overlay {
                     tracing::debug!("ShowDetails with no result to show; ignored");
                 }
             }
-            UiEvent::Close => self.close(),
+            // The core closed it already: no `Closed` echo.
+            UiEvent::Close => self.close(false),
         }
     }
 
@@ -260,41 +296,54 @@ impl Overlay {
         }
     }
 
+    /// Natural window height at width `w`.
+    fn measure_height(&self, w: i32) -> i32 {
+        let (min_h, nat_h, _, _) = self.window.measure(gtk::Orientation::Vertical, w);
+        nat_h.max(min_h).max(1)
+    }
+
     /// Size the window to the card's natural size and position it next to the cursor.
     fn refit(&self) {
         let width = self.card_width();
         self.card.root.set_size_request(width, -1);
         let (min_w, _, _, _) = self.window.measure(gtk::Orientation::Horizontal, -1);
         let w = width.max(min_w).max(1);
-        let (min_h, nat_h, _, _) = self.window.measure(gtk::Orientation::Vertical, w);
-        let h = nat_h.max(min_h).max(1);
+        let target = if self.layer { self.target() } else { None };
+        let mon_h = target.as_ref().map_or(0, |t| t.mon_h);
+        let mut max = logic::FILTER_LIST_MAX_H;
+        self.card.set_filter_max_height(max);
+        let mut h = self.measure_height(w);
+        if self.details.get() {
+            // Shrink the filter list until the card (and its Search button) fits on the
+            // monitor; each pass removes the remaining overflow.
+            for _ in 0..4 {
+                let list_h = self.card.filter_list_height(w);
+                let next = logic::filter_list_max_height(max, h, list_h, mon_h);
+                if next >= max {
+                    break;
+                }
+                max = next;
+                self.card.set_filter_max_height(max);
+                h = self.measure_height(w);
+            }
+        }
+        if mon_h > 0 {
+            h = h.min(mon_h);
+        }
         // gtk4-layer-shell sizes the surface from the default size (it falls back to the
         // natural size only when it is 0), so setting it also lets the card shrink.
         self.window.set_default_size(w, h);
         if self.layer {
-            self.position(w, h);
+            self.position(target, w, h);
         }
     }
 
-    fn position(&self, w: i32, h: i32) {
-        let anchor = self.anchor.borrow().clone();
-        let Some(a) = anchor else {
-            // No cursor position known: centred on the compositor's choice of monitor.
-            for edge in [Edge::Top, Edge::Left, Edge::Bottom, Edge::Right] {
-                self.window.set_anchor(edge, false);
-                self.window.set_margin(edge, 0);
-            }
-            if self.window.monitor().is_some() {
-                self.window.set_monitor(None);
-            }
-            return;
-        };
+    /// Cursor anchor, its monitor and the monitor's logical size (0 = unknown).
+    fn target(&self) -> Option<Target> {
+        let a = self.anchor.borrow().clone()?;
         let monitor = a.monitor.as_deref().and_then(find_monitor);
         if a.monitor.is_some() && monitor.is_none() {
             tracing::warn!(connector = ?a.monitor, "monitor not found; using the default");
-        }
-        if self.window.monitor() != monitor {
-            self.window.set_monitor(monitor.as_ref());
         }
         let geometry = monitor.as_ref().map(|m| m.geometry());
         let mon_w = if a.monitor_width > 0 {
@@ -307,7 +356,42 @@ impl Overlay {
         } else {
             geometry.map_or(0, |g| g.height())
         };
-        let pl = logic::place_card(a.x, a.y, w, h, mon_w, mon_h);
+        Some(Target {
+            anchor: a,
+            monitor,
+            mon_w,
+            mon_h,
+        })
+    }
+
+    fn position(&self, target: Option<Target>, w: i32, h: i32) {
+        let Some(t) = target else {
+            // No cursor position known: centred on the compositor's choice of monitor.
+            for edge in [Edge::Top, Edge::Left, Edge::Bottom, Edge::Right] {
+                self.window.set_anchor(edge, false);
+                self.window.set_margin(edge, 0);
+            }
+            if self.window.monitor().is_some() {
+                self.window.set_monitor(None);
+            }
+            return;
+        };
+        if self.window.monitor() != t.monitor {
+            self.window.set_monitor(t.monitor.as_ref());
+        }
+        let a = &t.anchor;
+        // The vertical side is chosen once per showing, for the height a loading card will
+        // grow to; later refits keep it and only clamp.
+        let flip_y = match self.flip_y.get() {
+            Some(f) => f,
+            None => {
+                let grows = self.card.kind() == CardKind::Loading;
+                let f = logic::choose_flip_y(a.y, h, t.mon_h, grows);
+                self.flip_y.set(Some(f));
+                f
+            }
+        };
+        let pl = logic::place_card_on(a.x, a.y, w, h, t.mon_w, t.mon_h, Some(flip_y));
         self.window.set_anchor(Edge::Top, true);
         self.window.set_anchor(Edge::Left, true);
         self.window.set_anchor(Edge::Bottom, false);
@@ -319,6 +403,10 @@ impl Overlay {
     }
 
     fn show(&self) {
+        if !self.visible.get() {
+            // Reopened (e.g. ShowDetails or an error after a close): choose the side anew.
+            self.flip_y.set(None);
+        }
         self.refit();
         if !self.visible.replace(true) {
             self.hovered.set(false);
@@ -351,17 +439,23 @@ impl Overlay {
         }
     }
 
-    /// Single close path: hides the window and sends `Closed` once per showing.
-    fn close(&self) {
+    /// Single close path: hides the window and, when `notify` (closed by the user or the
+    /// timer, not by the core), sends `Closed` once per showing.
+    fn close(&self, notify: bool) {
         self.details_pending.set(false);
-        self.dismissed.set(true);
+        self.showing
+            .borrow_mut()
+            .close(self.card.is_pending(), Instant::now());
         self.cancel_timer();
         if !self.visible.replace(false) {
             return;
         }
         self.window.set_visible(false);
         self.leave_details();
-        send_request(&self.requests, UiRequest::Closed);
+        if notify {
+            let seq = self.showing.borrow().seq();
+            send_request(&self.requests, UiRequest::Closed { seq });
+        }
     }
 
     fn cancel_timer(&self) {
@@ -387,7 +481,7 @@ impl Overlay {
             if let Some(o) = weak.upgrade()
                 && o.timer_gen.get() == generation
             {
-                o.close();
+                o.close(true);
             }
         });
     }
