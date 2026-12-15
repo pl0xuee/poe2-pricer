@@ -10,6 +10,11 @@
 //!
 //! Types: every static-data group name was probed once on 2026-12-14 (league "Conquerors of
 //! Wraeclast", 16 sequential requests, ~1 s apart). See [`VERIFIED_TYPES`] / [`EMPTY_TYPES`].
+//! A second probe the same day found two types that are not static group names: `SoulCores`
+//! (52 lines: soul cores and theses, static group `Vaal`, plus "Raven-Touched Shard" from
+//! `Ritual`; see src/pricing/testdata/ninja_exchange_soulcores.json) and `Idols` (33 lines:
+//! animal idols from `Ritual`, "Carved ..." from `Expedition`; testdata/ninja_exchange_idols.json).
+//! (Omens, Tablets, Talismans and Catalysts answered 200 with no lines.)
 //!
 //! Ids: poe.ninja item ids are the trade `data/static` ids ("exalted", "divine", "chaos",
 //! "regal", "alch", ...). Checked on the captured data: every one of the 37 poe.ninja
@@ -19,9 +24,10 @@
 //! divergence is handled from data.
 //!
 //! Caching: one overview per (league, type), kept in memory and on disk
-//! (`{cache_dir}/ninja_{league}_{type}.json`) for 1 h. At most one request per (league, type)
-//! per hour, failed attempts included. When a request fails, a stale copy (memory or disk) is
-//! used if there is one.
+//! (`{cache_dir}/ninja_{league}_{type}.json`) for 1 h. After a success the next request for
+//! that (league, type) is made when the copy expires. After a failure it is retried with a
+//! backoff: 60 s, doubling per consecutive failure, at most 10 min (never more than the TTL).
+//! While waiting, a stale copy (memory or disk) is used if there is one.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -49,14 +55,20 @@ pub const VERIFIED_TYPES: &[&str] = &[
     "LineageSupportGems",
     "Verisium",
     "Forgemarks",
+    "SoulCores",
+    "Idols",
 ];
 
 /// Types that answered 200 with no lines on 2026-12-14 (Vaal items are listed under
 /// `Currency`). Never requested.
 pub const EMPTY_TYPES: &[&str] = &["Waystones", "Misc", "Vaal"];
 
-/// Overview cache lifetime and minimum time between two requests for the same type.
+/// Overview cache lifetime: a successful download is not repeated before it expires.
 pub const CACHE_TTL: Duration = Duration::from_secs(3600);
+/// Wait after the first failed download; doubles per consecutive failure.
+pub const RETRY_BACKOFF: Duration = Duration::from_secs(60);
+/// Longest wait between retries after failures.
+pub const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(600);
 
 /// Per-request timeout.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -66,16 +78,21 @@ pub const LOW_VOLUME_PRIMARY: f64 = 1.0;
 
 /// poe.ninja types to try, in order, for an item from trade static group `group`.
 ///
-/// Derived from the 2026-12-14 probe by locating every poe.ninja item in the static data:
-/// static `Vaal` items are served under `Currency`; some static `Ritual` and `Delirium` items
-/// under `Fragments`; some static `Expedition` items under `Runes` and `Ritual`.
+/// Derived from the 2026-12-14 probes by locating every poe.ninja item in the static data:
+/// static `Vaal` items (soul cores, theses) are served under `SoulCores` (and some under
+/// `Currency`); some static `Ritual` and `Delirium` items under `Fragments`; animal idols
+/// (static `Ritual`) under `Idols`, "Raven-Touched Shard" (`Ritual`) under `SoulCores`; some
+/// static `Expedition` items under `Runes`, `Ritual` and `Idols` ("Carved ...").
 pub fn types_for_group(group: &str) -> &'static [&'static str] {
     match group {
-        "Currency" | "Vaal" => &["Currency"],
+        "Currency" => &["Currency"],
+        "Vaal" => &["SoulCores", "Currency"],
         "Fragments" => &["Fragments"],
-        "Ritual" => &["Ritual", "Fragments"],
+        "Ritual" => &["Ritual", "Fragments", "Idols", "SoulCores"],
         "Delirium" => &["Delirium", "Fragments"],
-        "Expedition" => &["Expedition", "Runes", "Ritual"],
+        "Expedition" => &["Expedition", "Runes", "Ritual", "Idols"],
+        "SoulCores" => &["SoulCores"],
+        "Idols" => &["Idols"],
         "Runes" => &["Runes"],
         "Essences" => &["Essences"],
         "Breach" => &["Breach"],
@@ -333,6 +350,8 @@ impl NinjaPrice {
 struct Slot {
     data: Option<(Arc<Overview>, SystemTime)>,
     last_attempt: Option<SystemTime>,
+    /// Consecutive failed downloads (0 after a success).
+    failures: u32,
     disk_checked: bool,
 }
 
@@ -352,6 +371,7 @@ pub struct NinjaCache {
     base: String,
     cache_dir: PathBuf,
     ttl: Duration,
+    retry_backoff: Duration,
     static_data: Option<StaticData>,
     /// Held across the HTTP request: at most one poe.ninja request in flight, and a second
     /// caller for the same type waits and then sees the first caller's result.
@@ -374,6 +394,7 @@ impl NinjaCache {
             base: cfg.endpoints.ninja_api.trim_end_matches('/').to_string(),
             cache_dir,
             ttl: CACHE_TTL,
+            retry_backoff: RETRY_BACKOFF,
             static_data,
             slots: tokio::sync::Mutex::new(HashMap::new()),
         })
@@ -383,6 +404,19 @@ impl NinjaCache {
     pub fn with_ttl(mut self, ttl: Duration) -> Self {
         self.ttl = ttl;
         self
+    }
+
+    /// Override the 60 s base retry backoff after a failure (tests).
+    pub fn with_retry_backoff(mut self, base: Duration) -> Self {
+        self.retry_backoff = base;
+        self
+    }
+
+    /// Wait before retrying after `failures` consecutive failures: base * 2^(failures-1),
+    /// at most [`MAX_RETRY_BACKOFF`] and never more than the TTL.
+    fn backoff(&self, failures: u32) -> Duration {
+        let factor = 1u32 << failures.saturating_sub(1).min(16);
+        self.retry_backoff.saturating_mul(factor).min(MAX_RETRY_BACKOFF).min(self.ttl)
     }
 
     pub fn static_data(&self) -> Option<&StaticData> {
@@ -398,28 +432,43 @@ impl NinjaCache {
     /// magic/rare/unique items and for items the static data does not list (except support
     /// gems, which may be lineage gems).
     pub fn candidate_types(&self, item: &Item) -> Vec<&'static str> {
+        self.candidates(item).0
+    }
+
+    /// True when poe.ninja is expected to list `item` (it is in a static group poe.ninja
+    /// covers, or is stackable currency when there is no static data). False for the
+    /// speculative lineage-gem lookup of support gems the static data does not list, so a
+    /// miss there is not worth a note.
+    pub fn expects_price(&self, item: &Item) -> bool {
+        self.candidates(item).1
+    }
+
+    /// (types to try, whether a price is expected).
+    fn candidates(&self, item: &Item) -> (Vec<&'static str>, bool) {
         if !matches!(item.rarity, Rarity::Currency | Rarity::Gem | Rarity::Normal | Rarity::Other) {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let name = item.base_type.trim();
         if name.is_empty() {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         match &self.static_data {
             Some(sd) => {
                 if let Some(group) = sd.group_of(name) {
-                    return types_for_group(group).to_vec();
+                    let types = types_for_group(group).to_vec();
+                    let expected = !types.is_empty();
+                    return (types, expected);
                 }
                 if item.rarity == Rarity::Gem && item.item_class == "Support Gems" {
-                    return vec!["LineageSupportGems"];
+                    return (vec!["LineageSupportGems"], false);
                 }
-                Vec::new()
+                (Vec::new(), false)
             }
             // Without static data only stackable currency is attempted.
             None if item.rarity == Rarity::Currency && item.item_class == "Stackable Currency" => {
-                vec!["Currency"]
+                (vec!["Currency"], true)
             }
-            None => Vec::new(),
+            None => (Vec::new(), false),
         }
     }
 
@@ -478,8 +527,8 @@ impl NinjaCache {
         RateTable::empty()
     }
 
-    /// The overview for (league, type): fresh memory/disk copy, else one request (at most one
-    /// per TTL), else a stale copy.
+    /// The overview for (league, type): fresh memory/disk copy, else one request (after a
+    /// failure only once the retry backoff has passed), else a stale copy.
     pub async fn overview(&self, league: &str, kind: &str) -> Option<Arc<Overview>> {
         let mut slots = self.slots.lock().await;
         let slot = slots.entry((league.to_string(), kind.to_string())).or_default();
@@ -496,7 +545,7 @@ impl NinjaCache {
         {
             return Some(ov.clone());
         }
-        if slot.last_attempt.is_some_and(|t| is_fresh(t, now, self.ttl)) {
+        if slot.failures > 0 && slot.last_attempt.is_some_and(|t| is_fresh(t, now, self.backoff(slot.failures))) {
             return slot.data.as_ref().map(|(ov, _)| ov.clone());
         }
 
@@ -504,11 +553,13 @@ impl NinjaCache {
         match self.download(league, kind).await {
             Ok((ov, body)) => {
                 let ov = Arc::new(ov);
+                slot.failures = 0;
                 slot.data = Some((ov.clone(), now));
                 self.write_disk(league, kind, body, now).await;
                 Some(ov)
             }
             Err(e) => {
+                slot.failures = slot.failures.saturating_add(1);
                 if slot.data.is_some() {
                     tracing::warn!("poe.ninja {kind} refresh failed ({e}); using stale copy");
                 } else {

@@ -118,15 +118,94 @@ async fn rares_and_uniques_never_hit_poe_ninja() {
 }
 
 #[tokio::test]
-async fn failure_is_not_retried_within_the_ttl() {
+async fn failure_backs_off_then_retries() {
     let server = MockServer::start().await;
-    overview_mock("Currency", 500, "oops".into()).expect(1).mount(&server).await;
+    overview_mock("Currency", 500, "oops".into()).expect(2).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data()))
+        .unwrap()
+        .with_retry_backoff(Duration::from_millis(300));
     let exalted = item("own_stackable_currency");
     assert_eq!(cache.lookup(LEAGUE, &exalted).await, None);
+    // Inside the backoff window: no new request.
     assert_eq!(cache.lookup(LEAGUE, &exalted).await, None);
     assert!(cache.rates(LEAGUE).await.is_empty());
+    // After it: one retry (second request), then the backoff doubles (600 ms).
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert_eq!(cache.lookup(LEAGUE, &exalted).await, None);
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert_eq!(cache.lookup(LEAGUE, &exalted).await, None);
+}
+
+#[tokio::test]
+async fn retry_after_failure_succeeds() {
+    let server = MockServer::start().await;
+    overview_mock("Currency", 503, String::new()).up_to_n_times(1).expect(1).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data()))
+        .unwrap()
+        .with_retry_backoff(Duration::from_millis(100));
+    let exalted = item("own_stackable_currency");
+    assert_eq!(cache.lookup(LEAGUE, &exalted).await, None);
+    overview_mock("Currency", 200, currency_body()).expect(1).mount(&server).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(cache.lookup(LEAGUE, &exalted).await.is_some());
+    // A success is kept for the TTL: no further requests (expect(1) each).
+    assert!(cache.lookup(LEAGUE, &exalted).await.is_some());
+}
+
+fn text_item(text: &str) -> Item {
+    let ctx =
+        ParseContext::from_trade_json(&read("tests/data/trade_data_stats.json"), &read("tests/data/trade_data_items.json"))
+            .unwrap();
+    let mut it = parse_item(text).unwrap();
+    ctx.enrich(&mut it);
+    it
+}
+
+#[tokio::test]
+async fn soul_cores_are_priced_from_the_soulcores_type() {
+    let server = MockServer::start().await;
+    overview_mock("SoulCores", 200, read("src/pricing/testdata/ninja_exchange_soulcores.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let core = text_item("Item Class: Socketable\nRarity: Currency\nSoul Core of Tacati\n--------\nStack Size: 1/10\n");
+    assert_eq!(cache.candidate_types(&core), vec!["SoulCores", "Currency"]);
+    assert!(cache.expects_price(&core));
+    let p = cache.lookup(LEAGUE, &core).await.unwrap();
+    assert_eq!((p.id.as_str(), p.ninja_type.as_str()), ("soul-core-of-tacati", "SoulCores"));
+    assert!(p.value_in_primary > 0.0);
+}
+
+#[tokio::test]
+async fn idols_are_priced_from_the_idols_type() {
+    let server = MockServer::start().await;
+    // Static group Ritual: Ritual and Fragments come first and do not list idols.
+    for kind in ["Ritual", "Fragments"] {
+        let empty = r#"{"core":{"primary":"divine","rates":{"exalted":150.3}},"lines":[],"items":[]}"#;
+        overview_mock(kind, 200, empty.into()).expect(1).mount(&server).await;
+    }
+    overview_mock("Idols", 200, read("src/pricing/testdata/ninja_exchange_idols.json")).expect(1).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let idol = text_item("Item Class: Socketable\nRarity: Currency\nBear Idol\n--------\nStack Size: 1/10\n");
+    assert_eq!(cache.candidate_types(&idol), vec!["Ritual", "Fragments", "Idols", "SoulCores"]);
+    let p = cache.lookup(LEAGUE, &idol).await.unwrap();
+    assert_eq!((p.id.as_str(), p.ninja_type.as_str()), ("bear-idol", "Idols"));
+}
+
+#[test]
+fn ordinary_support_gems_are_not_expected_on_poe_ninja() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = NinjaCache::new(&config("http://127.0.0.1:9"), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let gem = text_item("Item Class: Support Gems\nRarity: Gem\nFaster Projectiles\n--------\nLevel: 1\n");
+    // Still looked up (it could be a lineage gem), but a miss is not worth a note.
+    assert_eq!(cache.candidate_types(&gem), vec!["LineageSupportGems"]);
+    assert!(!cache.expects_price(&gem));
+    assert!(cache.expects_price(&item("own_stackable_currency")));
 }
 
 #[tokio::test]

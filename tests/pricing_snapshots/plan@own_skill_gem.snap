@@ -13,7 +13,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "quality_min": 13,
     "gem_level_min": 14,
     "sockets_min": null,
-    "corrupted": null,
+    "corrupted": false,
     "filters": [],
     "count_min": null,
     "listing_status": "online"
@@ -23,6 +23,9 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       "filters": {
         "misc_filters": {
           "filters": {
+            "corrupted": {
+              "option": "false"
+            },
             "gem_level": {
               "min": 14
             }

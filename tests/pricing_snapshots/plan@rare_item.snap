@@ -13,42 +13,47 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "quality_min": null,
     "gem_level_min": null,
     "sockets_min": null,
-    "corrupted": null,
+    "corrupted": false,
     "filters": [
       {
         "stat_id": "explicit.stat_3336890334",
         "label": "Adds 5 to 82 Lightning Damage",
         "enabled": true,
         "min": 39.1,
-        "max": null
+        "max": null,
+        "value": 43.5
       },
       {
         "stat_id": "explicit.stat_709508406",
         "label": "Adds 27 to 36 Fire Damage",
         "enabled": true,
         "min": 28.3,
-        "max": null
+        "max": null,
+        "value": 31.5
       },
       {
         "stat_id": "explicit.stat_1037193709",
         "label": "Adds 9 to 13 Cold Damage",
         "enabled": true,
         "min": 9.0,
-        "max": null
+        "max": null,
+        "value": 11.0
       },
       {
         "stat_id": "explicit.stat_691932474",
         "label": "+57 to Accuracy Rating",
         "enabled": true,
         "min": 51.0,
-        "max": null
+        "max": null,
+        "value": 57.0
       },
       {
         "stat_id": "explicit.stat_1263695895",
         "label": "15% increased Light Radius",
         "enabled": false,
         "min": 13.0,
-        "max": null
+        "max": null,
+        "value": 15.0
       }
     ],
     "count_min": 3,
@@ -57,6 +62,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
   "body": {
     "query": {
       "filters": {
+        "misc_filters": {
+          "filters": {
+            "corrupted": {
+              "option": "false"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "category": {

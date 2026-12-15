@@ -1,0 +1,86 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Waystone (Tier 14)",
+    "category": "map.waystone",
+    "name": null,
+    "rarity": "Rare",
+    "item_level_min": 80,
+    "quality_min": null,
+    "gem_level_min": null,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [
+      {
+        "stat_id": "explicit.stat_3477720557",
+        "label": "Area has patches of Shocked Ground",
+        "enabled": false,
+        "min": null,
+        "max": null,
+        "value": null
+      },
+      {
+        "stat_id": "explicit.stat_1890519597",
+        "label": "28% increased Monster Damage",
+        "enabled": false,
+        "min": 25.0,
+        "max": null,
+        "value": 28.0
+      },
+      {
+        "stat_id": "explicit.stat_1309819744",
+        "label": "Monsters fire 2 additional Projectiles",
+        "enabled": false,
+        "min": 2.0,
+        "max": null,
+        "value": 2.0
+      },
+      {
+        "stat_id": "explicit.stat_2753083623",
+        "label": "Monsters have 293% increased Critical Hit Chance",
+        "enabled": false,
+        "min": 263.0,
+        "max": null,
+        "value": 293.0
+      }
+    ],
+    "count_min": null,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "filters": {
+        "type_filters": {
+          "filters": {
+            "category": {
+              "option": "map.waystone"
+            },
+            "ilvl": {
+              "min": 80
+            },
+            "rarity": {
+              "option": "nonunique"
+            }
+          }
+        }
+      },
+      "stats": [
+        {
+          "filters": [],
+          "type": "and"
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Waystone (Tier 14)"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}

@@ -13,21 +13,23 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "quality_min": null,
     "gem_level_min": null,
     "sockets_min": null,
-    "corrupted": null,
+    "corrupted": false,
     "filters": [
       {
         "stat_id": "pseudo.pseudo_total_strength",
         "label": "+8 total to Strength",
         "enabled": false,
         "min": 8.0,
-        "max": null
+        "max": null,
+        "value": 8.0
       },
       {
         "stat_id": "explicit.stat_3336890334",
         "label": "Adds 1 to 50 Lightning Damage",
         "enabled": true,
         "min": 22.9,
-        "max": null
+        "max": null,
+        "value": 25.5
       }
     ],
     "count_min": null,
@@ -36,6 +38,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
   "body": {
     "query": {
       "filters": {
+        "misc_filters": {
+          "filters": {
+            "corrupted": {
+              "option": "false"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "category": {

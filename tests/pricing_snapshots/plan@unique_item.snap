@@ -13,42 +13,47 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "quality_min": null,
     "gem_level_min": null,
     "sockets_min": null,
-    "corrupted": null,
+    "corrupted": false,
     "filters": [
       {
         "stat_id": "explicit.stat_4015621042",
         "label": "56% increased Energy Shield",
         "enabled": false,
         "min": 50.0,
-        "max": null
+        "max": null,
+        "value": 56.0
       },
       {
         "stat_id": "explicit.stat_3308030688",
         "label": "40% increased Mana Regeneration Rate while stationary",
         "enabled": false,
         "min": 36.0,
-        "max": null
+        "max": null,
+        "value": 40.0
       },
       {
         "stat_id": "explicit.stat_1671376347",
         "label": "+26% to Lightning Resistance",
         "enabled": false,
         "min": 23.0,
-        "max": null
+        "max": null,
+        "value": 26.0
       },
       {
         "stat_id": "explicit.stat_1011760251",
         "label": "+5% to Maximum Lightning Resistance",
         "enabled": false,
         "min": 5.0,
-        "max": null
+        "max": null,
+        "value": 5.0
       },
       {
         "stat_id": "explicit.stat_789117908",
         "label": "40% increased Mana Regeneration Rate",
         "enabled": false,
         "min": 36.0,
-        "max": null
+        "max": null,
+        "value": 40.0
       }
     ],
     "count_min": null,
@@ -57,6 +62,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
   "body": {
     "query": {
       "filters": {
+        "misc_filters": {
+          "filters": {
+            "corrupted": {
+              "option": "false"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "rarity": {
