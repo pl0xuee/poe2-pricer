@@ -1,6 +1,12 @@
-# Optional alternative to the `exec-once = poe-pc daemon` line written by `poe-pc setup`.
-# Use one or the other: a second daemon refuses to start while one is running.
+
+
+# Alternative to the autostart written by `poe-pc setup` (exec-once / hyprland.start).
+# Installed by the PKGBUILD to /usr/lib/systemd/user. For a cargo install, copy it to
+# ~/.config/systemd/user/ and change ExecStart to the binary's path (e.g. ~/.cargo/bin/poe-pc).
 #   systemctl --user enable --now poe-pc.service
+#   poe-pc setup        # sees the enabled unit and leaves the Hyprland autostart out
+# (or `poe-pc setup --no-autostart`). If both start a daemon anyway, the second one exits
+# with status 0 because one is already running.
 # Needs HYPRLAND_INSTANCE_SIGNATURE / WAYLAND_DISPLAY in the systemd user environment
 # (uwsm, which Omarchy uses, exports them).
 

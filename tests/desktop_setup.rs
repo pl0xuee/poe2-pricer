@@ -1,6 +1,7 @@
 //! `poe-pc setup` against a temporary HOME.
 
 use poe_pc::config::Config;
+use poe_pc::desktop::hypr::Flavor;
 use poe_pc::desktop::setup::{self, Change, Options, SetupPaths};
 use std::path::Path;
 
@@ -11,7 +12,11 @@ fn paths(home: &Path) -> SetupPaths {
 }
 
 fn run(p: &SetupPaths, uninstall: bool, dry_run: bool) -> String {
-    let opts = Options { uninstall, dry_run };
+    run_with(p, Options { uninstall, dry_run, ..Options::default() })
+}
+
+fn run_with(p: &SetupPaths, opts: Options) -> String {
+    let dry_run = opts.dry_run;
     let changes = setup::plan(p, opts, "poe-pc").unwrap();
     let mut out = Vec::new();
     setup::apply(&changes, p, dry_run, &mut out).unwrap();
@@ -71,8 +76,11 @@ fn hotkeys_come_from_existing_config_which_is_kept() {
     install(&p, false);
     assert_eq!(read(&p.config_file), user_cfg);
     let snip = read(&p.snippet);
-    assert!(snip.contains("bind = SUPER, F1, exec, poe-pc trigger check\n"), "{snip}");
-    assert!(snip.contains("bind = SUPER SHIFT, F1, exec, poe-pc trigger details\n"), "{snip}");
+    assert!(snip.contains("bind = SUPER, F1, exec, poe-pc trigger check --forward 'SUPER, F1'\n"), "{snip}");
+    assert!(
+        snip.contains("bind = SUPER SHIFT, F1, exec, poe-pc trigger details --forward 'SUPER SHIFT, F1'\n"),
+        "{snip}"
+    );
     // Empty hyprland.conf: just the line, no leading blank line.
     assert_eq!(read(&p.hyprland_conf), "source = ~/.config/hypr/poe-pc.conf\n");
 }
@@ -112,7 +120,7 @@ fn dry_run_writes_nothing() {
     let (home, p) = with_hyprland_conf(HYPRLAND_CONF);
     let out = install(&p, true);
     assert!(out.contains("[dry-run] would create ~/.config/hypr/poe-pc.conf"), "{out}");
-    assert!(out.contains("    | bind = CTRL, D, exec, poe-pc trigger check"), "{out}");
+    assert!(out.contains("    | bind = CTRL, D, exec, poe-pc trigger check --forward 'CTRL, D'"), "{out}");
     assert!(out.contains("[dry-run] would back up ~/.config/hypr/hyprland.conf"), "{out}");
     assert!(out.contains("[dry-run] would update ~/.config/hypr/hyprland.conf"), "{out}");
     assert!(out.contains("[dry-run] would create ~/.config/poe-pc/config.toml"), "{out}");
@@ -160,15 +168,136 @@ fn uninstall_keeps_commented_and_foreign_lines() {
 }
 
 #[test]
-fn missing_hyprland_conf_is_not_created() {
+fn missing_hyprland_config_is_not_created() {
+    // No config file at all and Hyprland version unknown: Lua (Hyprland 0.57+).
     let home = tempfile::tempdir().unwrap();
     let p = paths(home.path());
     let out = install(&p, false);
+    assert!(out.contains("hyprland.lua not found"), "{out}");
+    assert!(out.contains("    require(\"poe-pc\")"), "{out}");
+    assert!(!p.hyprland_lua.exists());
+    assert!(!p.hyprland_conf.exists());
+    assert!(p.snippet_lua.exists());
+    assert!(p.config_file.exists());
+
+    // A running hyprlang Hyprland (0.56 and older) gets the hyprlang snippet.
+    let home = tempfile::tempdir().unwrap();
+    let p = paths(home.path());
+    let out = run_with(&p, Options { flavor: Some(Flavor::Hyprlang), ..Options::default() });
     assert!(out.contains("hyprland.conf not found"), "{out}");
     assert!(out.contains("source = ~/.config/hypr/poe-pc.conf"), "{out}");
     assert!(!p.hyprland_conf.exists());
     assert!(p.snippet.exists());
-    assert!(p.config_file.exists());
+}
+
+const HYPRLAND_LUA: &str = "-- Omarchy\nrequire(\"default\")\nhl.monitor({ output = \"\", mode = \"preferred\" })\n";
+
+fn with_hyprland_lua(contents: &str) -> (tempfile::TempDir, SetupPaths) {
+    let home = tempfile::tempdir().unwrap();
+    let p = paths(home.path());
+    std::fs::create_dir_all(p.hyprland_lua.parent().unwrap()).unwrap();
+    std::fs::write(&p.hyprland_lua, contents).unwrap();
+    (home, p)
+}
+
+#[test]
+fn lua_install_and_uninstall() {
+    let (_home, p) = with_hyprland_lua(HYPRLAND_LUA);
+    let out = install(&p, false);
+    assert!(out.contains("create ~/.config/hypr/poe-pc.lua"), "{out}");
+    assert!(out.contains("back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe-pc.bak"), "{out}");
+    assert!(out.contains("append `require(\"poe-pc\")`"), "{out}");
+    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe-pc\")\n"));
+    assert!(!p.snippet.exists());
+    assert!(!p.hyprland_conf.exists());
+    insta::assert_snapshot!("snippet_lua_default", read(&p.snippet_lua));
+
+    let out = install(&p, false);
+    assert!(out.contains("poe-pc.lua is up to date"), "{out}");
+    assert!(out.contains("already requires poe-pc.lua"), "{out}");
+    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe-pc\")\n"));
+
+    let out = uninstall(&p, false);
+    assert!(out.contains("remove `require(\"poe-pc\")`"), "{out}");
+    assert!(out.contains("remove ~/.config/hypr/poe-pc.lua"), "{out}");
+    assert_eq!(read(&p.hyprland_lua), HYPRLAND_LUA);
+    assert!(!p.snippet_lua.exists());
+    let out = uninstall(&p, false);
+    assert!(out.contains("has no poe-pc require line"), "{out}");
+    assert!(out.contains("already removed"), "{out}");
+}
+
+#[test]
+fn leftover_hyprland_conf_is_not_touched_on_lua() {
+    // Hyprland 0.57 ignores hyprland.conf; appending to it would do nothing.
+    let home = tempfile::tempdir().unwrap();
+    let p = paths(home.path());
+    std::fs::create_dir_all(p.hyprland_conf.parent().unwrap()).unwrap();
+    std::fs::write(&p.hyprland_conf, HYPRLAND_CONF).unwrap();
+    std::fs::write(&p.hyprland_lua, HYPRLAND_LUA).unwrap();
+    install(&p, false);
+    assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
+    assert!(!p.snippet.exists());
+    assert!(read(&p.hyprland_lua).ends_with("require(\"poe-pc\")\n"));
+
+    // Only hyprland.conf on disk, but the running Hyprland is 0.57+.
+    let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
+    let out = run_with(&p, Options { flavor: Some(Flavor::Lua), ..Options::default() });
+    assert!(out.contains("read ~/.config/hypr/hyprland.lua instead of ~/.config/hypr/hyprland.conf"), "{out}");
+    assert!(out.contains("hyprland.lua not found"), "{out}");
+    assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
+    assert!(p.snippet_lua.exists());
+}
+
+#[test]
+fn uninstall_cleans_up_both_flavors() {
+    // Installed on hyprlang, then migrated to Lua and installed again.
+    let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
+    install(&p, false);
+    std::fs::write(&p.hyprland_lua, HYPRLAND_LUA).unwrap();
+    install(&p, false);
+    assert!(p.snippet.exists() && p.snippet_lua.exists());
+    uninstall(&p, false);
+    assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
+    assert_eq!(read(&p.hyprland_lua), HYPRLAND_LUA);
+    assert!(!p.snippet.exists() && !p.snippet_lua.exists());
+}
+
+#[test]
+fn no_autostart_leaves_the_daemon_start_out() {
+    let (_home, p) = with_hyprland_conf("");
+    let out = run_with(&p, Options { no_autostart: true, ..Options::default() });
+    assert!(out.contains("(no autostart)"), "{out}");
+    let snip = read(&p.snippet);
+    assert!(!snip.contains("exec-once"), "{snip}");
+    assert!(snip.contains("trigger check"), "{snip}");
+    // Without the flag the autostart comes back.
+    install(&p, false);
+    assert!(read(&p.snippet).contains("exec-once = poe-pc daemon\n"));
+
+    let (_home, p) = with_hyprland_lua("");
+    run_with(&p, Options { no_autostart: true, ..Options::default() });
+    let snip = read(&p.snippet_lua);
+    assert!(!snip.contains("hyprland.start"), "{snip}");
+    assert!(snip.contains("hl.define_submap"), "{snip}");
+}
+
+#[test]
+fn details_hotkey_works_inside_the_submap() {
+    let (_home, p) = with_hyprland_conf("");
+    install(&p, false);
+    let snip = read(&p.snippet);
+    let submap = snip.split("submap = poe-pc\n").nth(1).unwrap().split("submap = reset").next().unwrap();
+    assert!(submap.contains("bind = CTRL ALT, D, exec, poe-pc trigger details --forward 'CTRL ALT, D'\n"), "{submap}");
+
+    let (_home, p) = with_hyprland_lua("");
+    install(&p, false);
+    let snip = read(&p.snippet_lua);
+    let submap = snip.split("hl.define_submap(").nth(1).unwrap().split("end)").next().unwrap();
+    assert!(
+        submap.contains(r#"hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe-pc trigger details --forward 'CTRL ALT, D'"))"#),
+        "{submap}"
+    );
 }
 
 #[test]
@@ -210,5 +339,5 @@ fn exec_lines_use_the_given_command() {
         })
         .unwrap();
     assert!(snip.contains("exec-once = '/opt/my apps/poe-pc' daemon\n"), "{snip}");
-    assert_eq!(snip.matches("'/opt/my apps/poe-pc' trigger").count(), 5);
+    assert_eq!(snip.matches("'/opt/my apps/poe-pc' trigger").count(), 6);
 }

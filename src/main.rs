@@ -47,6 +47,11 @@ enum Cmd {
         /// With `check`: price the item text in FILE instead of copying from the game.
         #[arg(long, value_name = "FILE")]
         text: Option<PathBuf>,
+        /// With `check`/`details`: the "MODS, KEY" hotkey that ran this trigger. It is sent
+        /// on to the focused window when that is not the game (the binds written by
+        /// `poe-pc setup` pass it; default: the hotkey from config.toml).
+        #[arg(long, value_name = "HOTKEY")]
+        forward: Option<String>,
     },
     /// Fallback window: paste item text and press Check (no Hyprland needed).
     Gui,
@@ -58,6 +63,10 @@ enum Cmd {
         /// Print every change without writing anything.
         #[arg(long)]
         dry_run: bool,
+        /// Don't autostart the daemon from Hyprland (e.g. the systemd user unit starts it).
+        /// Implied when poe-pc.service is enabled.
+        #[arg(long)]
+        no_autostart: bool,
     },
 }
 
@@ -95,6 +104,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Cmd::Parse { file } => {
             let text = read_input(file.as_deref())?;
             let cfg = Config::load()?;
+            let header = cfg.item_header.clone();
+            // Text that is no item at all fails without loading trade data.
+            if let Err(e @ ParseError::NotAnItem) = poe_pc::parser::parse_item(&text) {
+                return Ok(parse_failed(&e, &header));
+            }
             current_thread()?.block_on(async {
                 let engine = Engine::new(cfg).await?;
                 match engine.parse(&text) {
@@ -102,7 +116,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                         println!("{}", serde_json::to_string_pretty(&item)?);
                         Ok(ExitCode::SUCCESS)
                     }
-                    Err(e) => Ok(parse_failed(&e)),
+                    Err(e) => Ok(parse_failed(&e, &header)),
                 }
             })
         }
@@ -121,9 +135,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             daemon::run_window(cfg)?;
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Trigger { action, text } => trigger(action, text.as_deref()),
-        Cmd::Setup { uninstall, dry_run } => {
-            current_thread()?.block_on(setup::run(setup::Options { uninstall, dry_run }))?;
+        Cmd::Trigger { action, text, forward } => trigger(action, text.as_deref(), forward),
+        Cmd::Setup { uninstall, dry_run, no_autostart } => {
+            let opts = setup::Options { uninstall, dry_run, no_autostart, flavor: None };
+            current_thread()?.block_on(setup::run(opts))?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -147,19 +162,30 @@ fn read_input(file: Option<&Path>) -> anyhow::Result<String> {
     }
 }
 
-fn parse_failed(e: &ParseError) -> ExitCode {
-    eprintln!("poe-pc: {e}");
+/// Report a parse failure of file/stdin input. The message does not mention the clipboard:
+/// the text did not come from there.
+fn parse_failed(e: &ParseError, item_header: &str) -> ExitCode {
     match e {
-        ParseError::NotAnItem => ExitCode::from(EXIT_NO_ITEM),
-        ParseError::Unsupported(_) => ExitCode::from(EXIT_ERROR),
+        ParseError::NotAnItem => {
+            eprintln!("poe-pc: {}", daemon::not_an_item_message(item_header));
+            ExitCode::from(EXIT_NO_ITEM)
+        }
+        ParseError::Unsupported(_) => {
+            eprintln!("poe-pc: {e}");
+            ExitCode::from(EXIT_ERROR)
+        }
     }
 }
 
 async fn check(cfg: Config, text: &str, json: bool) -> anyhow::Result<ExitCode> {
+    let header = cfg.item_header.clone();
+    if let Err(e @ ParseError::NotAnItem) = poe_pc::parser::parse_item(text) {
+        return Ok(parse_failed(&e, &header));
+    }
     let engine = Engine::new(cfg).await?;
     let item = match engine.parse(text) {
         Ok(i) => i,
-        Err(e) => return Ok(parse_failed(&e)),
+        Err(e) => return Ok(parse_failed(&e, &header)),
     };
     let plan = engine.plan(&item);
     let result = match engine.price(&item, &plan).await {
@@ -178,12 +204,23 @@ async fn check(cfg: Config, text: &str, json: bool) -> anyhow::Result<ExitCode> 
     Ok(ExitCode::SUCCESS)
 }
 
-fn trigger(action: TriggerAction, text: Option<&Path>) -> anyhow::Result<ExitCode> {
+fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) -> anyhow::Result<ExitCode> {
+    if let Some(hk) = &forward {
+        if !matches!(action, TriggerAction::Check | TriggerAction::Details) {
+            anyhow::bail!("--forward can only be used with `trigger check` or `trigger details`");
+        }
+        if hypr::split_hotkey(hk).is_none() {
+            anyhow::bail!("--forward {hk:?} is not in Hyprland \"MODS, KEY\" form (e.g. \"CTRL, D\")");
+        }
+    }
     let cmd = match (action, text) {
+        (TriggerAction::Check, Some(_)) if forward.is_some() => {
+            anyhow::bail!("--text and --forward cannot be combined")
+        }
         (TriggerAction::Check, Some(p)) => Command::CheckText { text: read_input(Some(p))? },
         (_, Some(_)) => anyhow::bail!("--text can only be used with `trigger check`"),
-        (TriggerAction::Check, None) => Command::Check,
-        (TriggerAction::Details, None) => Command::Details,
+        (TriggerAction::Check, None) => Command::Check { forward },
+        (TriggerAction::Details, None) => Command::Details { forward },
         (TriggerAction::Close, None) => Command::Close,
         (TriggerAction::Ping, None) => Command::Ping,
     };
@@ -196,8 +233,9 @@ fn trigger(action: TriggerAction, text: Option<&Path>) -> anyhow::Result<ExitCod
             Ok(ExitCode::SUCCESS)
         }
         Ok(reply) => {
+            let code = if reply.not_an_item { EXIT_NO_ITEM } else { EXIT_ERROR };
             eprintln!("poe-pc: {}", reply.message.unwrap_or_else(|| "daemon reported an error".into()));
-            Ok(ExitCode::from(EXIT_ERROR))
+            Ok(ExitCode::from(code))
         }
         Err(e) => {
             eprintln!("poe-pc: {e}");

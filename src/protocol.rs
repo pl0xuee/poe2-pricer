@@ -8,10 +8,18 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
-    /// Copy the hovered item and show the compact overlay.
-    Check,
-    /// Copy the hovered item (or reuse the shown one) and open the details view.
-    Details,
+    /// Copy the hovered item and show the compact overlay. `forward` is the hotkey ("MODS,
+    /// KEY") that fired the bind, passed on to non-game windows; None = `hotkey_check`.
+    Check {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forward: Option<String>,
+    },
+    /// Copy the hovered item (or reuse the shown one) and open the details view. `forward`
+    /// as for `Check`; None = `hotkey_details`.
+    Details {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forward: Option<String>,
+    },
     /// Close the overlay.
     Close,
     /// Price this text directly (used by tests and `poe-pc trigger --text`).
@@ -24,6 +32,9 @@ pub struct Reply {
     pub ok: bool,
     #[serde(default)]
     pub message: Option<String>,
+    /// Set on failure when the text was not a Path of Exile 2 item (`trigger` exits 2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_an_item: bool,
 }
 
 /// Where to show the overlay: monitor-local logical coordinates of the cursor.

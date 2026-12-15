@@ -1,12 +1,22 @@
-//! `poe-pc setup [--uninstall] [--dry-run]`: writes the Hyprland snippet
-//! (`~/.config/hypr/poe-pc.conf`: binds, submap, `exec-once` autostart), adds one
-//! `source = ...` line to `hyprland.conf`, and writes a default `config.toml` if missing.
+//! `poe-pc setup [--uninstall] [--dry-run] [--no-autostart]`: writes the Hyprland snippet
+//! (binds, submap, autostart) and hooks it into the Hyprland config, and writes a default
+//! `config.toml` if missing.
+//!
+//! Two config languages are supported (`hypr::Flavor`):
+//! - Lua (Hyprland 0.57 and later): `~/.config/hypr/poe-pc.lua`, loaded by one
+//!   `require("poe-pc")` line appended to `hyprland.lua`.
+//! - hyprlang (Hyprland up to 0.56): `~/.config/hypr/poe-pc.conf`, loaded by one
+//!   `source = ...` line appended to `hyprland.conf`.
+//!
+//! An existing `hyprland.lua` decides for Lua; otherwise the running Hyprland's version
+//! (passed as `Options::flavor`), then an existing `hyprland.conf`; Lua by default.
 //!
 //! Planning (`plan`) is pure apart from reading files; `apply` performs and prints the
 //! changes. All paths come from `SetupPaths`, so tests run against a temporary HOME.
 
 use crate::config::{Config, Endpoints};
-use crate::desktop::{hypr, ipc};
+use crate::desktop::hypr::{self, Flavor};
+use crate::desktop::ipc;
 use crate::protocol::Command;
 use anyhow::{Context, bail};
 use std::io::Write;
@@ -14,16 +24,23 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Suffix of the one-time backup of `hyprland.conf`.
+/// Suffix of the one-time backup of `hyprland.conf` / `hyprland.lua`.
 pub const BACKUP_SUFFIX: &str = ".poe-pc.bak";
+
+/// The line appended to `hyprland.lua` (loads `poe-pc.lua` from the same directory).
+pub const REQUIRE_LINE: &str = "require(\"poe-pc\")";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetupPaths {
     pub home: PathBuf,
-    /// `~/.config/hypr/hyprland.conf`
+    /// `~/.config/hypr/hyprland.conf` (hyprlang, Hyprland up to 0.56)
     pub hyprland_conf: PathBuf,
     /// `~/.config/hypr/poe-pc.conf`
     pub snippet: PathBuf,
+    /// `~/.config/hypr/hyprland.lua` (Hyprland 0.57 and later)
+    pub hyprland_lua: PathBuf,
+    /// `~/.config/hypr/poe-pc.lua`
+    pub snippet_lua: PathBuf,
     /// `~/.config/poe-pc/config.toml`
     pub config_file: PathBuf,
 }
@@ -36,6 +53,8 @@ impl SetupPaths {
             home: home.to_path_buf(),
             hyprland_conf: hypr.join("hyprland.conf"),
             snippet: hypr.join("poe-pc.conf"),
+            hyprland_lua: hypr.join("hyprland.lua"),
+            snippet_lua: hypr.join("poe-pc.lua"),
             config_file: config_dir.join("poe-pc").join("config.toml"),
         }
     }
@@ -47,16 +66,22 @@ impl SetupPaths {
         Ok(Self::new(&home, &config))
     }
 
+    /// Backup of `hyprland.conf`.
     pub fn backup(&self) -> PathBuf {
-        let mut s = self.hyprland_conf.clone().into_os_string();
-        s.push(BACKUP_SUFFIX);
-        PathBuf::from(s)
+        backup_of(&self.hyprland_conf)
     }
 
     /// Path as written in the `source =` line: `~/...` when under home.
     pub fn source_value(&self) -> String {
         tilde(&self.home, &self.snippet)
     }
+}
+
+/// One-time backup path of a Hyprland config file.
+pub fn backup_of(path: &Path) -> PathBuf {
+    let mut s = path.to_path_buf().into_os_string();
+    s.push(BACKUP_SUFFIX);
+    PathBuf::from(s)
 }
 
 fn tilde(home: &Path, p: &Path) -> String {
@@ -70,8 +95,12 @@ fn tilde(home: &Path, p: &Path) -> String {
 pub struct Options {
     pub uninstall: bool,
     pub dry_run: bool,
+    /// Leave the daemon autostart out of the snippet (e.g. the systemd user unit starts it).
+    pub no_autostart: bool,
+    /// Config language of the running Hyprland, when known. Used when no `hyprland.lua`
+    /// exists.
+    pub flavor: Option<Flavor>,
 }
-
 /// One planned change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
@@ -123,23 +152,91 @@ fn hotkey(name: &str, value: &str) -> anyhow::Result<String> {
     }
 }
 
-/// Contents of `~/.config/hypr/poe-pc.conf`.
-pub fn snippet(cfg: &Config, exe: &str, config_display: &str) -> anyhow::Result<String> {
+/// Contents of the Hyprland snippet (`poe-pc.conf` for hyprlang, `poe-pc.lua` for Lua).
+///
+/// The check/details binds pass their own hotkey with `--forward` so the daemon forwards
+/// exactly the key that was pressed, even after the hotkeys in config.toml changed. While a
+/// price card is shown the `poe-pc` submap is active: only its binds work then (Esc closes,
+/// Enter or the details hotkey opens details, the check hotkey prices the next item).
+pub fn snippet(
+    cfg: &Config,
+    exe: &str,
+    config_display: &str,
+    flavor: Flavor,
+    autostart: bool,
+) -> anyhow::Result<String> {
     let check = hotkey("hotkey_check", &cfg.hotkey_check)?;
     let details = hotkey("hotkey_details", &cfg.hotkey_details)?;
-    Ok(format!(
-        "# Generated by `poe-pc setup`. Hotkeys come from {config_display};\n\
-         # re-run `poe-pc setup` after changing them. Remove with `poe-pc setup --uninstall`.\n\
-         bind = {check}, exec, {exe} trigger check\n\
-         bind = {details}, exec, {exe} trigger details\n\
-         # While the price overlay is open: Esc closes it, Enter opens details.\n\
-         submap = poe-pc\n\
-         bind = , escape, exec, {exe} trigger close\n\
-         bind = , return, exec, {exe} trigger details\n\
-         bind = {check}, exec, {exe} trigger check\n\
-         submap = reset\n\
-         exec-once = {exe} daemon\n"
-    ))
+    let trigger = |what: &str, forward: Option<&str>| match forward {
+        Some(hk) => format!("{exe} trigger {what} --forward {}", shell_quote(hk)),
+        None => format!("{exe} trigger {what}"),
+    };
+    let check_cmd = trigger("check", Some(&check));
+    let details_cmd = trigger("details", Some(&details));
+    let close_cmd = trigger("close", None);
+    let details_plain = trigger("details", None);
+    let daemon_cmd = format!("{exe} daemon");
+    let mut s = String::new();
+    match flavor {
+        Flavor::Hyprlang => {
+            s.push_str(&format!(
+                "# Generated by `poe-pc setup`. Hotkeys come from {config_display};\n\
+                 # re-run `poe-pc setup` after changing them. Remove with `poe-pc setup --uninstall`.\n\
+                 bind = {check}, exec, {check_cmd}\n\
+                 bind = {details}, exec, {details_cmd}\n\
+                 # While the price card is open only these binds are active (your other Hyprland\n\
+                 # binds pause until it closes): Esc closes it, Enter or {details} opens details.\n\
+                 submap = poe-pc\n\
+                 bind = , escape, exec, {close_cmd}\n\
+                 bind = , return, exec, {details_plain}\n\
+                 bind = {check}, exec, {check_cmd}\n\
+                 bind = {details}, exec, {details_cmd}\n\
+                 submap = reset\n"
+            ));
+            if autostart {
+                s.push_str(&format!("exec-once = {daemon_cmd}\n"));
+            }
+        }
+        Flavor::Lua => {
+            let (check_keys, details_keys) = (lua_keys(&check), lua_keys(&details));
+            let bind = |keys: &str, cmd: &str| {
+                format!("hl.bind({}, hl.dsp.exec_cmd({}))", hypr::lua_str(keys), hypr::lua_str(cmd))
+            };
+            s.push_str(&format!(
+                "-- Generated by `poe-pc setup`. Hotkeys come from {config_display};\n\
+                 -- re-run `poe-pc setup` after changing them. Remove with `poe-pc setup --uninstall`.\n\
+                 {}\n\
+                 {}\n\
+                 -- While the price card is open only these binds are active (your other Hyprland\n\
+                 -- binds pause until it closes): Esc closes it, Enter or {details} opens details.\n\
+                 hl.define_submap(\"poe-pc\", function()\n\
+                 \x20   {}\n\
+                 \x20   {}\n\
+                 \x20   {}\n\
+                 \x20   {}\n\
+                 end)\n",
+                bind(&check_keys, &check_cmd),
+                bind(&details_keys, &details_cmd),
+                bind("escape", &close_cmd),
+                bind("return", &details_plain),
+                bind(&check_keys, &check_cmd),
+                bind(&details_keys, &details_cmd),
+            ));
+            if autostart {
+                s.push_str(&format!(
+                    "hl.on(\"hyprland.start\", function()\n    hl.exec_cmd({})\nend)\n",
+                    hypr::lua_str(&daemon_cmd)
+                ));
+            }
+        }
+    }
+    Ok(s)
+}
+
+/// "CTRL ALT, D" -> "CTRL + ALT + D" (the key string of `hl.bind`).
+fn lua_keys(hotkey: &str) -> String {
+    let (mods, key) = hypr::split_hotkey(hotkey).unwrap_or_default();
+    mods.split_whitespace().chain(std::iter::once(key.as_str())).collect::<Vec<_>>().join(" + ")
 }
 
 fn q(s: &str) -> String {
@@ -253,87 +350,170 @@ fn read_opt(path: &Path) -> anyhow::Result<Option<String>> {
     }
 }
 
+/// Is `line` an active `require("poe-pc")` line (any quoting, optional parentheses)?
+pub fn is_our_require_line(line: &str) -> bool {
+    let code = line.split("--").next().unwrap_or("");
+    let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    matches!(
+        compact.trim_end_matches(';'),
+        "require(\"poe-pc\")" | "require('poe-pc')" | "require\"poe-pc\"" | "require'poe-pc'"
+    )
+}
+
+/// The Hyprland config file and snippet of one flavor.
+struct Target<'a> {
+    main: &'a Path,
+    snippet: &'a Path,
+    /// Line that loads the snippet.
+    line: String,
+    /// "source" / "require", for messages.
+    word: &'static str,
+    flavor: Flavor,
+}
+
+impl<'a> Target<'a> {
+    fn new(paths: &'a SetupPaths, flavor: Flavor) -> Self {
+        match flavor {
+            Flavor::Hyprlang => Target {
+                main: &paths.hyprland_conf,
+                snippet: &paths.snippet,
+                line: format!("source = {}", paths.source_value()),
+                word: "source",
+                flavor,
+            },
+            Flavor::Lua => Target {
+                main: &paths.hyprland_lua,
+                snippet: &paths.snippet_lua,
+                line: REQUIRE_LINE.to_string(),
+                word: "require",
+                flavor,
+            },
+        }
+    }
+
+    fn is_ours(&self, line: &str, paths: &SetupPaths) -> bool {
+        match self.flavor {
+            Flavor::Hyprlang => is_our_source_line(line, paths),
+            Flavor::Lua => is_our_require_line(line),
+        }
+    }
+}
+
+/// Which config language to set up: an existing `hyprland.lua` means Lua, else the running
+/// Hyprland's flavor, else an existing `hyprland.conf` means hyprlang; Lua by default
+/// (Hyprland 0.57 and later only read `hyprland.lua`).
+pub fn choose_flavor(paths: &SetupPaths, hint: Option<Flavor>) -> Flavor {
+    if paths.hyprland_lua.exists() {
+        Flavor::Lua
+    } else if let Some(f) = hint {
+        f
+    } else if paths.hyprland_conf.exists() {
+        Flavor::Hyprlang
+    } else {
+        Flavor::Lua
+    }
+}
+
 /// Work out what install/uninstall would change. `exe` is the command for exec lines.
 pub fn plan(paths: &SetupPaths, opts: Options, exe: &str) -> anyhow::Result<Vec<Change>> {
     let mut changes = Vec::new();
-    let hyprland = read_opt(&paths.hyprland_conf)?;
-    let backup_needed = !paths.backup().exists();
+    let t = |p: &Path| tilde(&paths.home, p);
 
     if opts.uninstall {
-        match &hyprland {
-            Some(text) if text.lines().any(|l| is_our_source_line(l, paths)) => {
+        // Undo both flavors: a config may have been migrated since the install.
+        let mut any_main = false;
+        for flavor in [Flavor::Hyprlang, Flavor::Lua] {
+            let target = Target::new(paths, flavor);
+            let Some(text) = read_opt(target.main)? else { continue };
+            any_main = true;
+            if text.lines().any(|l| target.is_ours(l, paths)) {
                 let kept: Vec<&str> =
-                    text.split_inclusive('\n').filter(|l| !is_our_source_line(l, paths)).collect();
-                if backup_needed {
-                    changes.push(Change::Backup { from: paths.hyprland_conf.clone(), to: paths.backup() });
+                    text.split_inclusive('\n').filter(|l| !target.is_ours(l, paths)).collect();
+                if !backup_of(target.main).exists() {
+                    changes.push(Change::Backup { from: target.main.to_path_buf(), to: backup_of(target.main) });
                 }
                 changes.push(Change::Write {
-                    path: paths.hyprland_conf.clone(),
+                    path: target.main.to_path_buf(),
                     contents: kept.concat(),
                     created: false,
-                    summary: format!("remove `source = {}`", paths.source_value()),
+                    summary: format!("remove `{}`", target.line),
                 });
+            } else {
+                changes.push(Change::Notice(format!(
+                    "{} has no poe-pc {} line",
+                    t(target.main),
+                    target.word
+                )));
             }
-            Some(_) => changes.push(Change::Notice(format!(
-                "{} has no poe-pc source line",
-                tilde(&paths.home, &paths.hyprland_conf)
-            ))),
-            None => changes.push(Change::Notice(format!(
-                "{} not found",
-                tilde(&paths.home, &paths.hyprland_conf)
-            ))),
         }
-        if paths.snippet.exists() {
-            changes.push(Change::Remove { path: paths.snippet.clone() });
-        } else {
-            changes.push(Change::Notice(format!(
-                "{} already removed",
-                tilde(&paths.home, &paths.snippet)
-            )));
+        if !any_main {
+            changes.push(Change::Notice(format!("{} not found", t(&paths.hyprland_conf))));
+        }
+        let snippets: Vec<&PathBuf> =
+            [&paths.snippet, &paths.snippet_lua].into_iter().filter(|p| p.exists()).collect();
+        if snippets.is_empty() {
+            changes.push(Change::Notice(format!("{} already removed", t(&paths.snippet))));
+        }
+        for p in snippets {
+            changes.push(Change::Remove { path: p.clone() });
         }
         changes.push(Change::Notice(format!(
             "kept {} (delete it yourself if you no longer need it)",
-            tilde(&paths.home, &paths.config_file)
+            t(&paths.config_file)
         )));
         return Ok(changes);
     }
 
     // Install. Hotkeys come from the existing config (or defaults).
+    let flavor = choose_flavor(paths, opts.flavor);
+    let target = Target::new(paths, flavor);
+    if flavor == Flavor::Lua && !paths.hyprland_lua.exists() && paths.hyprland_conf.exists() {
+        changes.push(Change::Notice(format!(
+            "Hyprland 0.57 and later read {} instead of {}; setting up poe-pc.lua",
+            t(&paths.hyprland_lua),
+            t(&paths.hyprland_conf)
+        )));
+    }
     let cfg = Config::load_from(&paths.config_file)?;
-    let snip = snippet(&cfg, exe, &tilde(&paths.home, &paths.config_file))?;
-    match read_opt(&paths.snippet)? {
-        Some(old) if old == snip => changes.push(Change::Notice(format!(
-            "{} is up to date",
-            tilde(&paths.home, &paths.snippet)
-        ))),
+    let autostart = !opts.no_autostart;
+    let snip = snippet(&cfg, exe, &t(&paths.config_file), flavor, autostart)?;
+    match read_opt(target.snippet)? {
+        Some(old) if old == snip => {
+            changes.push(Change::Notice(format!("{} is up to date", t(target.snippet))))
+        }
         old => changes.push(Change::Write {
-            path: paths.snippet.clone(),
+            path: target.snippet.to_path_buf(),
             contents: snip,
             created: old.is_none(),
-            summary: "Hyprland binds, submap and autostart".into(),
+            summary: if autostart {
+                "Hyprland binds, submap and autostart".into()
+            } else {
+                "Hyprland binds and submap (no autostart)".into()
+            },
         }),
     }
 
-    let line = format!("source = {}", paths.source_value());
-    match hyprland {
+    let line = &target.line;
+    let snippet_name = target.snippet.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    match read_opt(target.main)? {
         None => changes.push(Change::Notice(format!(
             "{} not found; add this line to your Hyprland config yourself:\n    {line}",
-            tilde(&paths.home, &paths.hyprland_conf)
+            t(target.main)
         ))),
-        Some(text) if text.lines().any(|l| is_our_source_line(l, paths)) => changes.push(
-            Change::Notice(format!("{} already sources poe-pc.conf", tilde(&paths.home, &paths.hyprland_conf))),
-        ),
+        Some(text) if text.lines().any(|l| target.is_ours(l, paths)) => changes.push(Change::Notice(
+            format!("{} already {}s {snippet_name}", t(target.main), target.word),
+        )),
         Some(mut text) => {
-            if backup_needed {
-                changes.push(Change::Backup { from: paths.hyprland_conf.clone(), to: paths.backup() });
+            if !backup_of(target.main).exists() {
+                changes.push(Change::Backup { from: target.main.to_path_buf(), to: backup_of(target.main) });
             }
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
             }
-            text.push_str(&line);
+            text.push_str(line);
             text.push('\n');
             changes.push(Change::Write {
-                path: paths.hyprland_conf.clone(),
+                path: target.main.to_path_buf(),
                 contents: text,
                 created: false,
                 summary: format!("append `{line}`"),
@@ -342,10 +522,7 @@ pub fn plan(paths: &SetupPaths, opts: Options, exe: &str) -> anyhow::Result<Vec<
     }
 
     if paths.config_file.exists() {
-        changes.push(Change::Notice(format!(
-            "kept existing {}",
-            tilde(&paths.home, &paths.config_file)
-        )));
+        changes.push(Change::Notice(format!("kept existing {}", t(&paths.config_file))));
     } else {
         changes.push(Change::Write {
             path: paths.config_file.clone(),
@@ -426,14 +603,33 @@ pub fn apply(
     Ok(())
 }
 
+/// The running Hyprland, if any.
+fn running_hyprland() -> Option<hypr::Hypr> {
+    hypr::Hypr::from_env().ok().filter(|h| h.socket_path().exists())
+}
+
+/// Config language of the running Hyprland, from its version (None when unknown).
+async fn running_flavor(h: &hypr::Hypr) -> Option<Flavor> {
+    let reply = h.request("j/version").await.ok()?;
+    hypr::parse_version(&reply).map(hypr::flavor_for_version)
+}
+
+/// Is the packaged systemd user unit enabled (it then starts the daemon)?
+fn systemd_unit_enabled() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["--user", "--quiet", "is-enabled", "poe-pc.service"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// After writing: reload Hyprland and start the daemon if none answers.
-async fn activate(opts: Options, exe: &str, out: &mut dyn Write) -> anyhow::Result<()> {
-    let h = match hypr::Hypr::from_env() {
-        Ok(h) if h.socket_path().exists() => h,
-        _ => {
-            writeln!(out, "Hyprland is not running here; the changes apply at the next login.")?;
-            return Ok(());
-        }
+async fn activate(h: Option<&hypr::Hypr>, opts: Options, exe: &str, out: &mut dyn Write) -> anyhow::Result<()> {
+    let Some(h) = h else {
+        writeln!(out, "Hyprland is not running here; the changes apply at the next login.")?;
+        return Ok(());
     };
     if opts.dry_run {
         writeln!(out, "[dry-run] would reload Hyprland")?;
@@ -450,15 +646,14 @@ async fn activate(opts: Options, exe: &str, out: &mut dyn Write) -> anyhow::Resu
         )?;
         return Ok(());
     }
-    let running = ipc::send(&ipc::socket_path(), &Command::Ping, Duration::from_secs(1))
-        .await
-        .is_ok_and(|r| r.ok);
-    if running {
+    // A daemon that is busy (timeout) or answers oddly still owns the socket.
+    let reply = ipc::send(&ipc::socket_path(), &Command::Ping, Duration::from_secs(1)).await;
+    if ipc::ping_means_running(&reply) {
         writeln!(out, "poe-pc daemon is already running")?;
     } else if opts.dry_run {
         writeln!(out, "[dry-run] would start the daemon: {exe} daemon")?;
     } else {
-        match h.dispatch(&format!("exec {exe} daemon")).await {
+        match h.exec(&format!("{exe} daemon")).await {
             Ok(()) => writeln!(out, "started the daemon ({exe} daemon)")?,
             Err(e) => writeln!(out, "could not start the daemon ({e}); run `{exe} daemon`")?,
         }
@@ -467,18 +662,30 @@ async fn activate(opts: Options, exe: &str, out: &mut dyn Write) -> anyhow::Resu
 }
 
 /// `poe-pc setup`.
-pub async fn run(opts: Options) -> anyhow::Result<()> {
+pub async fn run(mut opts: Options) -> anyhow::Result<()> {
     let paths = SetupPaths::from_env()?;
     let exe = exec_command();
-    let changes = plan(&paths, opts, &exe)?;
     let mut out = std::io::stdout();
-    apply(&changes, &paths, opts.dry_run, &mut out)?;
-    activate(opts, &exe, &mut out).await?;
-    if !opts.uninstall && !opts.dry_run {
+    let h = running_hyprland();
+    if let Some(h) = &h {
+        opts.flavor = running_flavor(h).await;
+    }
+    if !opts.uninstall && !opts.no_autostart && systemd_unit_enabled() {
         writeln!(
             out,
-            "Done. Hover an item in Path of Exile 2 and press {} to price it.",
-            Config::load_from(&paths.config_file).map(|c| c.hotkey_check).unwrap_or_default()
+            "poe-pc.service is enabled in systemd; leaving the Hyprland autostart out (same as --no-autostart)"
+        )?;
+        opts.no_autostart = true;
+    }
+    let changes = plan(&paths, opts, &exe)?;
+    apply(&changes, &paths, opts.dry_run, &mut out)?;
+    activate(h.as_ref(), opts, &exe, &mut out).await?;
+    if !opts.uninstall && !opts.dry_run {
+        let cfg = Config::load_from(&paths.config_file).unwrap_or_default();
+        writeln!(
+            out,
+            "Done. Hover an item in Path of Exile 2 and press {} to price it ({} for details).",
+            cfg.hotkey_check, cfg.hotkey_details
         )?;
     }
     Ok(())
@@ -525,8 +732,44 @@ mod tests {
     #[test]
     fn bad_hotkey_is_rejected() {
         let cfg = Config { hotkey_check: "CTRL D".into(), ..Config::default() };
-        let err = snippet(&cfg, "poe-pc", "cfg").unwrap_err().to_string();
-        assert!(err.contains("hotkey_check"), "{err}");
+        for flavor in [Flavor::Hyprlang, Flavor::Lua] {
+            let err = snippet(&cfg, "poe-pc", "cfg", flavor, true).unwrap_err().to_string();
+            assert!(err.contains("hotkey_check"), "{err}");
+        }
+    }
+
+    #[test]
+    fn lua_key_strings() {
+        assert_eq!(lua_keys("CTRL, D"), "CTRL + D");
+        assert_eq!(lua_keys("CTRL ALT, D"), "CTRL + ALT + D");
+        assert_eq!(lua_keys(", F5"), "F5");
+    }
+
+    #[test]
+    fn require_line_detection() {
+        assert!(is_our_require_line("require(\"poe-pc\")"));
+        assert!(is_our_require_line("  require 'poe-pc' ; -- price checker"));
+        assert!(is_our_require_line("require( \"poe-pc\" )"));
+        assert!(!is_our_require_line("-- require(\"poe-pc\")"));
+        assert!(!is_our_require_line("require(\"other\")"));
+        assert!(!is_our_require_line("local x = require(\"poe-pc\")"));
+    }
+
+    #[test]
+    fn flavor_choice() {
+        let home = tempfile::tempdir().unwrap();
+        let p = SetupPaths::new(home.path(), &home.path().join(".config"));
+        // Nothing known: Lua (current Hyprland).
+        assert_eq!(choose_flavor(&p, None), Flavor::Lua);
+        assert_eq!(choose_flavor(&p, Some(Flavor::Hyprlang)), Flavor::Hyprlang);
+        std::fs::create_dir_all(p.hyprland_conf.parent().unwrap()).unwrap();
+        std::fs::write(&p.hyprland_conf, "").unwrap();
+        assert_eq!(choose_flavor(&p, None), Flavor::Hyprlang);
+        // A 0.57+ Hyprland ignores the leftover hyprland.conf.
+        assert_eq!(choose_flavor(&p, Some(Flavor::Lua)), Flavor::Lua);
+        std::fs::write(&p.hyprland_lua, "").unwrap();
+        assert_eq!(choose_flavor(&p, None), Flavor::Lua);
+        assert_eq!(choose_flavor(&p, Some(Flavor::Hyprlang)), Flavor::Lua);
     }
 
     #[test]

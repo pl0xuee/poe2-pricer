@@ -213,8 +213,8 @@ overlay_timeout_s = 8
 contact = ""                      # included in the User-Agent
 
 [endpoints]                       # override if GGG / poe.ninja change paths
-trade_base = "https://www.pathofexile.com/api/trade2"
-ninja_base = "https://poe.ninja/poe2/api/economy"
+trade_api = "https://www.pathofexile.com/api/trade2"
+ninja_api = "https://poe.ninja/poe2/api/economy"
 ```
 
 ## Packaging
