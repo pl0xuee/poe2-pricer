@@ -16,7 +16,7 @@ options=('!lto')
 optdepends=('libnotify: "not running" and start-up error notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('8c983fadfa7dfcb05443bceffcf24c8e0d8b7031bd247c82372c2134ebf084ac')
 
 prepare() {
   cd "$pkgname-$pkgver"
