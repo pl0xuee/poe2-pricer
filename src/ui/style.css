@@ -77,6 +77,15 @@ window.poe-pc-overlay.background {
   font-weight: bold;
 }
 
+/* Listings the estimate ignored (suspiciously cheap outliers). */
+.poe-card .listing.outlier label {
+  opacity: 0.6;
+}
+
+.poe-card .listing.outlier label.listing-price {
+  text-decoration-line: line-through;
+}
+
 .poe-card .listings {
   padding-top: 2px;
   padding-bottom: 2px;
@@ -92,6 +101,18 @@ window.poe-pc-overlay.background {
 .poe-card button {
   padding: 4px 10px;
   min-height: 24px;
+}
+
+/* Selected Corrupted/Listed choice: the dark theme draws checked buttons darker than the
+   others, which on this card reads as "off". */
+.poe-card .linked button:checked {
+  background-image: none;
+  background-color: @poepc_accent;
+  color: #111;
+}
+
+.poe-card .linked button:checked:hover {
+  background-color: shade(@poepc_accent, 1.1);
 }
 
 .poe-card entry {

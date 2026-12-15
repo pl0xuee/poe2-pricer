@@ -19,6 +19,7 @@ use crate::trade::TradeError;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -202,6 +203,9 @@ pub(crate) struct Core<P: Pricer, D: Desktop> {
     done_rx: mpsc::UnboundedReceiver<(u64, UiEvent)>,
     /// Item currently shown in the overlay.
     shown: Option<Box<Item>>,
+    /// Number of the last showing (`Loading`/`Toast`) sent to the UI; a `Closed` for an
+    /// older one is stale.
+    showing: AtomicU64,
     reported_engine_failure: bool,
 }
 
@@ -225,6 +229,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             done_tx,
             done_rx,
             shown: None,
+            showing: AtomicU64::new(0),
             reported_engine_failure: false,
         }
     }
@@ -236,8 +241,14 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         }
     }
 
+    /// Number a new showing.
+    fn next_showing(&self) -> u64 {
+        self.showing.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     fn toast(&self, message: impl Into<String>, anchor: Option<Anchor>) {
-        self.send(UiEvent::Toast { message: message.into(), anchor });
+        let seq = self.next_showing();
+        self.send(UiEvent::Toast { message: message.into(), anchor, seq });
     }
 
     fn error(&self, message: impl Into<String>) {
@@ -368,7 +379,8 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         tracing::info!("checking {}", item.label());
         let item = Box::new(item);
         self.shown = Some(item.clone());
-        self.send(UiEvent::Loading { item: item.clone(), anchor: anchor.clone() });
+        let seq = self.next_showing();
+        self.send(UiEvent::Loading { item: item.clone(), anchor: anchor.clone(), seq });
         if enter_submap {
             self.enter_submap().await;
         }
@@ -571,7 +583,10 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                     self.error(e);
                 }
             }
-            UiRequest::Closed => self.close(false).await,
+            UiRequest::Closed { seq } if seq == self.showing.load(Ordering::Relaxed) => {
+                self.close(false).await
+            }
+            UiRequest::Closed { seq } => tracing::debug!(seq, "ignoring Closed for an older showing"),
             UiRequest::DetailsOpened => self.leave_submap().await,
         }
     }
@@ -768,7 +783,7 @@ fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 async fn log_events(events: async_channel::Receiver<UiEvent>) {
     while let Ok(ev) = events.recv().await {
         match ev {
-            UiEvent::Loading { item, anchor } => {
+            UiEvent::Loading { item, anchor, .. } => {
                 tracing::info!("checking {} (anchor {anchor:?})", item.label())
             }
             UiEvent::Result { item, result, .. } => {
