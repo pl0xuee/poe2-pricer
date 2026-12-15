@@ -1,11 +1,13 @@
-/* poe-pc overlay + fallback window. Sizes are logical px, so GTK scales them on HiDPI. */
+/* poe-pc overlay + fallback window. Sizes are logical px, so GTK scales them on HiDPI.
+ * Look: obsidian card with a bronze frame, tooltip-style header band tinted by rarity,
+ * Cinzel display font (bundled, see src/ui/fonts.rs), gold price. */
 
-@define-color poepc_bg rgba(16, 17, 22, 0.92);
-@define-color poepc_fg #e8e6e3;
-@define-color poepc_muted #9a968f;
-@define-color poepc_accent #c8aa6e;
-@define-color poepc_border rgba(255, 255, 255, 0.10);
-@define-color poepc_warn #e0a84f;
+@define-color poepc_fg #e9e2d4;
+@define-color poepc_muted #9d958a;
+@define-color poepc_gold #e4c06a;
+@define-color poepc_bronze #8a6a3a;
+@define-color poepc_bronze_hi #c8aa6e;
+@define-color poepc_warn #e5a54b;
 @define-color poepc_error #ef6b5b;
 
 /* The layer-shell window itself is invisible; only the card is drawn. */
@@ -19,41 +21,118 @@ window.poe-pc-overlay.background {
 }
 
 .poe-card {
-  background-color: @poepc_bg;
+  background-image: linear-gradient(180deg, rgba(27, 23, 19, 0.97), rgba(11, 10, 9, 0.97));
   color: @poepc_fg;
-  border: 1px solid @poepc_border;
-  border-radius: 12px;
-  padding: 12px 14px;
+  border: 1px solid @poepc_bronze;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgba(200, 170, 110, 0.10),
+              inset 0 1px 0 rgba(255, 230, 180, 0.08),
+              0 8px 22px rgba(0, 0, 0, 0.55);
+  margin: 12px;
+  padding: 0 0 12px 0;
   font-size: 14px;
 }
 
-.poe-card.toast {
-  padding: 8px 12px;
+/* Everything below the header gets side padding; the header band runs edge to edge. */
+.poe-card > box:not(.card-header),
+.poe-card > label {
+  margin-left: 14px;
+  margin-right: 14px;
 }
 
+.poe-card.toast {
+  padding: 10px 0;
+}
+
+/* ---- Header band (like the in-game item tooltip) ---- */
+
+.card-header {
+  border-radius: 9px 9px 0 0;
+  padding: 9px 14px 8px 14px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid @poepc_bronze;
+  background-image: linear-gradient(180deg, #2d2a25, #191714);
+}
+.card-header.rarity-normal   { background-image: linear-gradient(180deg, #34322e, #1b1a18); border-bottom-color: #8f8b84; }
+.card-header.rarity-magic    { background-image: linear-gradient(180deg, #23264d, #121326); border-bottom-color: #6f74d8; }
+.card-header.rarity-rare     { background-image: linear-gradient(180deg, #3f3812, #1d1a08); border-bottom-color: #c9b33f; }
+.card-header.rarity-unique   { background-image: linear-gradient(180deg, #452610, #1f1208); border-bottom-color: #b5652a; }
+.card-header.rarity-currency { background-image: linear-gradient(180deg, #353022, #1a1710); border-bottom-color: #a8976a; }
+.card-header.rarity-gem      { background-image: linear-gradient(180deg, #113a37, #091c1b); border-bottom-color: #1ba29b; }
+
 .poe-card label.title {
-  font-size: 16px;
-  font-weight: bold;
+  font-family: "Cinzel", "Fontin SmallCaps", "Cormorant SC", serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.poe-card label.subtitle {
+  font-family: "Cinzel", "Fontin SmallCaps", "Cormorant SC", serif;
+  font-size: 14px;
+  font-weight: 400;
 }
 
 /* Rarity colours (POE palette). */
-.poe-card label.rarity-normal { color: #e8e8e8; }
-.poe-card label.rarity-magic { color: #8888ff; }
-.poe-card label.rarity-rare { color: #ffff77; }
-.poe-card label.rarity-unique { color: #e28a3c; }
-.poe-card label.rarity-currency { color: #c8b98f; }
-.poe-card label.rarity-gem { color: #1ba29b; }
-.poe-card label.rarity-other { color: @poepc_fg; }
+.poe-card label.rarity-normal   { color: #e8e8e8; }
+.poe-card label.rarity-magic    { color: #8f93ff; }
+.poe-card label.rarity-rare     { color: #ffff77; }
+.poe-card label.rarity-unique   { color: #e5883a; }
+.poe-card label.rarity-currency { color: #d6c69a; }
+.poe-card label.rarity-gem      { color: #2cc4bc; }
+.poe-card label.rarity-other    { color: @poepc_fg; }
+
+/* ---- Ornamental divider ---- */
+
+.ornament {
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+.ornament-line {
+  min-height: 1px;
+}
+.ornament-line.left  { background-image: linear-gradient(to right, rgba(138, 106, 58, 0), @poepc_bronze); }
+.ornament-line.right { background-image: linear-gradient(to left,  rgba(138, 106, 58, 0), @poepc_bronze); }
+.ornament-gem {
+  color: @poepc_bronze_hi;
+  font-size: 8px;
+}
+
+/* ---- Price ---- */
 
 .poe-card label.estimate {
-  font-size: 26px;
-  font-weight: bold;
-  color: @poepc_accent;
+  font-family: "Cinzel", "Fontin SmallCaps", serif;
+  font-size: 30px;
+  font-weight: 700;
+  color: @poepc_gold;
+  text-shadow: 0 0 14px rgba(228, 192, 106, 0.35);
 }
 
 .poe-card label.range {
-  font-size: 15px;
+  font-size: 13px;
+  color: @poepc_muted;
 }
+
+.chips {
+  margin-top: 2px;
+}
+
+.poe-card label.chip {
+  font-size: 11px;
+  color: #d9c9a3;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background-color: rgba(200, 170, 110, 0.10);
+  border: 1px solid rgba(200, 170, 110, 0.28);
+}
+
+.poe-card label.chip.chip-warn {
+  color: @poepc_warn;
+  background-color: rgba(229, 165, 75, 0.10);
+  border-color: rgba(229, 165, 75, 0.45);
+}
+
+/* ---- Text helpers ---- */
 
 .poe-card label.muted,
 .poe-card .muted {
@@ -73,29 +152,91 @@ window.poe-pc-overlay.background {
   color: @poepc_error;
 }
 
-.poe-card .listing label.listing-price {
-  font-weight: bold;
-}
+/* ---- Listings ---- */
 
 .poe-card .listings {
   padding-top: 2px;
-  padding-bottom: 2px;
+  padding-bottom: 4px;
 }
 
+.poe-card .listing {
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.poe-card .listing:nth-child(odd) {
+  background-color: rgba(255, 240, 210, 0.035);
+}
+
+.poe-card .listing label.listing-price {
+  font-weight: bold;
+  color: #efe3c6;
+}
+
+/* ---- Controls ---- */
+
 .poe-card separator {
-  background-color: @poepc_border;
+  background-image: linear-gradient(to right, rgba(138, 106, 58, 0), @poepc_bronze, rgba(138, 106, 58, 0));
+  background-color: transparent;
   min-height: 1px;
-  margin-top: 4px;
-  margin-bottom: 4px;
+  margin-top: 6px;
+  margin-bottom: 6px;
 }
 
 .poe-card button {
-  padding: 4px 10px;
+  padding: 4px 12px;
   min-height: 24px;
+  color: #eadbb8;
+  background-image: linear-gradient(180deg, #3a2d1c, #221910);
+  border: 1px solid #6e532d;
+  border-radius: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 225, 170, 0.10);
 }
+
+.poe-card button:hover {
+  border-color: @poepc_bronze_hi;
+  box-shadow: inset 0 1px 0 rgba(255, 225, 170, 0.14), 0 0 8px rgba(200, 170, 110, 0.30);
+}
+
+.poe-card button:active,
+.poe-card button:checked {
+  background-image: linear-gradient(180deg, #5a4322, #3b2b15);
+  border-color: @poepc_bronze_hi;
+  color: #fff3d6;
+}
+
+.poe-card button.suggested-action {
+  color: #1a1208;
+  font-weight: bold;
+  background-image: linear-gradient(180deg, #f0d48a, #c49a45);
+  border-color: #f0d48a;
+}
+
+.poe-card button.suggested-action:hover {
+  box-shadow: 0 0 10px rgba(240, 212, 138, 0.45);
+}
+
+.poe-card button.suggested-action:disabled {
+  color: #6d5a36;
+  background-image: linear-gradient(180deg, #4a3d24, #3a2f1b);
+}
+
+.poe-card .linked > button {
+  border-radius: 0;
+}
+.poe-card .linked > button:first-child { border-radius: 6px 0 0 6px; }
+.poe-card .linked > button:last-child  { border-radius: 0 6px 6px 0; }
 
 .poe-card entry {
   min-height: 24px;
+  background-color: rgba(0, 0, 0, 0.35);
+  border: 1px solid #4d3c24;
+  border-radius: 5px;
+  color: @poepc_fg;
+}
+
+.poe-card entry:focus-within {
+  border-color: @poepc_bronze_hi;
 }
 
 .poe-card entry.error {
@@ -104,14 +245,31 @@ window.poe-pc-overlay.background {
   outline-color: @poepc_error;
 }
 
+.poe-card checkbutton check {
+  background-image: none;
+  box-shadow: none;
+  border: 1px solid #6e532d;
+  border-color: #6e532d;
+  background-color: rgba(0, 0, 0, 0.35);
+}
+
+.poe-card checkbutton check:checked {
+  background-image: none;
+  background-color: #c49a45;
+  border-color: #f0d48a;
+  color: #1a1208;
+}
+
 .poe-card .filter-row {
   padding-top: 2px;
   padding-bottom: 2px;
 }
 
 .poe-card .editor-heading {
+  font-family: "Cinzel", "Fontin SmallCaps", serif;
   font-weight: bold;
-  color: @poepc_accent;
+  color: @poepc_bronze_hi;
+  letter-spacing: 0.5px;
 }
 
 /* Fallback window: the paste box. */

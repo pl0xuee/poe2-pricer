@@ -20,6 +20,8 @@ clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
 gtk = { version = "0.11.5", package = "gtk4", optional = true }
 gtk4-layer-shell = { version = "0.9.0", optional = true }
+# Same version gtk4 uses; v1_56 enables FontMap::add_font_file for the bundled display font.
+pango = { version = "0.22.9", features = ["v1_56"], optional = true }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "gzip", "http2"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -35,7 +37,7 @@ wl-clipboard-rs = "0.9.5"
 [features]
 default = ["gui"]
 # GTK4 overlay + fallback window. Build with --no-default-features for a CLI-only binary.
-gui = ["dep:gtk", "dep:gtk4-layer-shell"]
+gui = ["dep:gtk", "dep:gtk4-layer-shell", "dep:pango"]
 
 [dev-dependencies]
 flate2 = "1.1.11"

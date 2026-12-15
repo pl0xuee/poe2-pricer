@@ -2,7 +2,7 @@
 //! math and details-view plan editing. Nothing here touches GTK, so it is unit-tested
 //! without a display.
 
-use crate::model::{Price, PriceResult, PriceSource, QueryPlan, Rarity};
+use crate::model::{Item, Price, PriceResult, PriceSource, QueryPlan, Rarity};
 
 /// Distance between the cursor and the card's nearest corner, logical px.
 pub const CURSOR_OFFSET: i32 = 16;
@@ -557,6 +557,74 @@ pub fn apply_edits(base: &QueryPlan, edits: &PlanEdits) -> Result<QueryPlan, Edi
     Ok(plan)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Flair: value tiers and item tags
+// ---------------------------------------------------------------------------------------------
+
+/// Card classes for how valuable the estimate is (see style.css). Rough, rate-independent
+/// thresholds: they only pick a look, never a number the user reads.
+pub const TIER_CLASSES: [&str; 4] = ["tier-jackpot", "tier-valuable", "tier-common", "tier-trash"];
+
+/// Value tier class for an estimate. None without a usable estimate.
+pub fn value_tier(estimate: Option<&Price>) -> Option<&'static str> {
+    let p = estimate?;
+    if !p.amount.is_finite() || p.amount <= 0.0 {
+        return None;
+    }
+    // (jackpot at or above, valuable at or above, trash below)
+    let (jackpot, valuable, trash) = match p.currency.as_str() {
+        "mirror" => return Some("tier-jackpot"),
+        "divine" => (1.0, 0.07, 0.007),
+        "exalted" => (100.0, 10.0, 1.0),
+        "chaos" => (20.0, 2.0, 0.2),
+        _ => return Some("tier-common"),
+    };
+    Some(if p.amount >= jackpot {
+        "tier-jackpot"
+    } else if p.amount >= valuable {
+        "tier-valuable"
+    } else if p.amount < trash {
+        "tier-trash"
+    } else {
+        "tier-common"
+    })
+}
+
+/// Small facts shown under the item name, each with its CSS class:
+/// "Item Level 82", "Quality +20%", "Corrupted", ...
+pub fn item_tags(item: &Item) -> Vec<(String, &'static str)> {
+    let mut v: Vec<(String, &'static str)> = Vec::new();
+    if let Some(t) = item.map_tier {
+        v.push((format!("Tier {t}"), "tag"));
+    }
+    if let Some(l) = item.gem_level {
+        v.push((format!("Level {l}"), "tag"));
+    }
+    if let Some(l) = item.item_level {
+        v.push((format!("Item Level {l}"), "tag"));
+    }
+    if let Some(q) = item.quality.filter(|q| *q > 0) {
+        v.push((format!("Quality +{q}%"), "tag"));
+    }
+    if let Some((n, max)) = item.stack_size.filter(|(n, _)| *n > 1) {
+        let text = if max > 0 { format!("Stack {n}/{max}") } else { format!("Stack {n}") };
+        v.push((text, "tag"));
+    }
+    if item.unidentified {
+        v.push(("Unidentified".into(), "tag-bad"));
+    }
+    if item.mirrored {
+        v.push(("Mirrored".into(), "tag-special"));
+    }
+    if item.sanctified {
+        v.push(("Sanctified".into(), "tag-special"));
+    }
+    if item.corrupted {
+        v.push(("Corrupted".into(), "tag-corrupted"));
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -977,5 +1045,49 @@ mod tests {
         let mut e = edits_from_plan(&base);
         e.filters.pop();
         assert_eq!(apply_edits(&base, &e), Err(EditError::FilterCountMismatch));
+    }
+
+    #[test]
+    fn value_tiers() {
+        let p = |a: f64, c: &str| Price { amount: a, currency: c.into() };
+        assert_eq!(value_tier(None), None);
+        assert_eq!(value_tier(Some(&p(0.0, "exalted"))), None);
+        assert_eq!(value_tier(Some(&p(f64::NAN, "exalted"))), None);
+        assert_eq!(value_tier(Some(&p(0.5, "exalted"))), Some("tier-trash"));
+        assert_eq!(value_tier(Some(&p(1.0, "exalted"))), Some("tier-common"));
+        assert_eq!(value_tier(Some(&p(12.0, "exalted"))), Some("tier-valuable"));
+        assert_eq!(value_tier(Some(&p(150.0, "exalted"))), Some("tier-jackpot"));
+        assert_eq!(value_tier(Some(&p(1.0, "divine"))), Some("tier-jackpot"));
+        assert_eq!(value_tier(Some(&p(0.5, "divine"))), Some("tier-valuable"));
+        assert_eq!(value_tier(Some(&p(1.0, "mirror"))), Some("tier-jackpot"));
+        assert_eq!(value_tier(Some(&p(3.0, "regal"))), Some("tier-common"));
+        for t in ["tier-jackpot", "tier-valuable", "tier-common", "tier-trash"] {
+            assert!(TIER_CLASSES.contains(&t));
+        }
+    }
+
+    #[test]
+    fn item_tag_list() {
+        let mut item = crate::parser::parse("Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n").unwrap_or_else(|_| {
+            panic!("fixture parse failed")
+        });
+        item.item_level = Some(82);
+        item.quality = Some(0);
+        item.corrupted = true;
+        item.mirrored = false;
+        item.unidentified = false;
+        item.sanctified = false;
+        item.gem_level = None;
+        item.map_tier = None;
+        item.stack_size = None;
+        assert_eq!(
+            item_tags(&item),
+            vec![("Item Level 82".to_string(), "tag"), ("Corrupted".to_string(), "tag-corrupted")]
+        );
+        item.corrupted = false;
+        item.quality = Some(20);
+        item.stack_size = Some((3, 20));
+        let t: Vec<String> = item_tags(&item).into_iter().map(|(s, _)| s).collect();
+        assert_eq!(t, vec!["Item Level 82", "Quality +20%", "Stack 3/20"]);
     }
 }

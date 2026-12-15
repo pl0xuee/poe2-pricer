@@ -55,6 +55,10 @@ struct State {
 pub(crate) struct Card {
     pub root: gtk::Box,
     title: gtk::Label,
+    header: gtk::Box,
+    subtitle: gtk::Label,
+    hero: gtk::Box,
+    chips: gtk::Box,
     loading: gtk::Box,
     spinner: gtk::Spinner,
     message: gtk::Label,
@@ -91,6 +95,28 @@ fn label(text: &str, classes: &[&str]) -> gtk::Label {
         l.add_css_class(c);
     }
     l
+}
+
+/// Decorative divider: line, diamond, line.
+fn ornament() -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    b.add_css_class("ornament");
+    let left = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    left.add_css_class("ornament-line");
+    left.add_css_class("left");
+    left.set_hexpand(true);
+    left.set_valign(gtk::Align::Center);
+    let gem = gtk::Label::new(Some("\u{25C6}"));
+    gem.add_css_class("ornament-gem");
+    let right = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    right.add_css_class("ornament-line");
+    right.add_css_class("right");
+    right.set_hexpand(true);
+    right.set_valign(gtk::Align::Center);
+    b.append(&left);
+    b.append(&gem);
+    b.append(&right);
+    b
 }
 
 fn clear_box(b: &gtk::Box) {
@@ -130,8 +156,18 @@ impl Card {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
         root.add_css_class("poe-card");
 
+        // Tooltip-style header band, tinted by rarity.
+        let header = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        header.add_css_class("card-header");
         let title = label("", &["title"]);
-        root.append(&title);
+        title.set_xalign(0.5);
+        title.set_justify(gtk::Justification::Center);
+        let subtitle = label("", &["subtitle"]);
+        subtitle.set_xalign(0.5);
+        subtitle.set_justify(gtk::Justification::Center);
+        header.append(&title);
+        header.append(&subtitle);
+        root.append(&header);
 
         let loading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let spinner = gtk::Spinner::new();
@@ -147,16 +183,31 @@ impl Card {
         // Result summary.
         let result_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let estimate = label("", &["estimate"]);
+        estimate.set_wrap(false);
         let range = label("", &["range"]);
-        let meta = label("", &["muted", "small"]);
-        let low_conf = label("Low confidence: few listings", &["warning", "small"]);
+        range.set_wrap(false);
+        range.set_valign(gtk::Align::Baseline);
+        let hero = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        hero.add_css_class("hero");
+        hero.set_halign(gtk::Align::Center);
+        hero.append(&estimate);
+        hero.append(&range);
+        let chips = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        chips.add_css_class("chips");
+        chips.set_halign(gtk::Align::Center);
+        let meta = label("", &["chip"]);
+        meta.set_wrap(false);
+        let low_conf = label("Low confidence", &["chip", "chip-warn"]);
+        low_conf.set_wrap(false);
+        chips.append(&meta);
+        chips.append(&low_conf);
         let listings = gtk::Box::new(gtk::Orientation::Vertical, 2);
         listings.add_css_class("listings");
         let notes = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        result_box.append(&estimate);
-        result_box.append(&range);
-        result_box.append(&meta);
-        result_box.append(&low_conf);
+        result_box.append(&ornament());
+        result_box.append(&hero);
+        result_box.append(&chips);
+        result_box.append(&ornament());
         result_box.append(&listings);
         result_box.append(&notes);
         root.append(&result_box);
@@ -209,6 +260,10 @@ impl Card {
         let card = Rc::new(Card {
             root,
             title,
+            header,
+            subtitle,
+            hero,
+            chips,
             loading,
             spinner,
             message,
@@ -326,11 +381,27 @@ impl Card {
     }
 
     fn set_title(&self, item: &Item) {
-        self.title.set_text(&item.label());
+        // Two lines like the in-game tooltip: name over base for rares/uniques.
+        let (top, sub) = match &item.name {
+            Some(n) => (n.clone(), item.base_type.clone()),
+            None => (item.base_type.clone(), String::new()),
+        };
+        self.title.set_text(&top);
+        let mut extra: Vec<String> = Vec::new();
+        if !sub.is_empty() {
+            extra.push(sub);
+        }
+        self.subtitle.set_text(&extra.join(" "));
+        self.subtitle.set_visible(!extra.is_empty());
         for c in logic::RARITY_CLASSES {
             self.title.remove_css_class(c);
+            self.subtitle.remove_css_class(c);
+            self.header.remove_css_class(c);
         }
-        self.title.add_css_class(logic::rarity_class(item.rarity));
+        let rc = logic::rarity_class(item.rarity);
+        self.title.add_css_class(rc);
+        self.subtitle.add_css_class(rc);
+        self.header.add_css_class(rc);
     }
 
     fn stop_countdown(&self) {
@@ -461,7 +532,7 @@ impl Card {
         let st = self.state.borrow();
         let kind = st.kind;
         let loading = kind == CardKind::Loading || (st.searching && kind != CardKind::Toast);
-        self.title
+        self.header
             .set_visible(kind != CardKind::Toast && st.item.is_some());
         self.loading.set_visible(loading);
         self.spinner.set_spinning(loading);
@@ -502,6 +573,7 @@ impl Card {
         }
         meta.push(logic::source_name(result.source).to_string());
         self.meta.set_text(&meta.join(" · "));
+        let _ = (&self.hero, &self.chips);
 
         self.low_conf.set_visible(logic::is_low_confidence(result));
 

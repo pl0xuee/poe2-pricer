@@ -1577,6 +1577,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "insta",
+ "pango",
  "regex",
  "reqwest",
  "serde",

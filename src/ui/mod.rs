@@ -16,6 +16,7 @@
 #![allow(unexpected_cfgs)]
 
 mod card;
+mod fonts;
 pub mod logic;
 mod overlay;
 // Display smoke test, compiled only with `RUSTFLAGS="--cfg poe_pc_display_tests"` so the
@@ -57,6 +58,7 @@ pub(crate) fn send_request(tx: &async_channel::Sender<UiRequest>, req: UiRequest
 }
 
 fn load_css() {
+    fonts::register();
     let Some(display) = gdk::Display::default() else {
         tracing::warn!("no default display; styles not loaded");
         return;

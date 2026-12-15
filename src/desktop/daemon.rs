@@ -59,7 +59,37 @@ impl Pricer for Engine {
         item: &Item,
         plan: &QueryPlan,
     ) -> impl Future<Output = Result<PriceResult, PriceError>> + Send {
-        Engine::price(self, item, plan)
+        async move {
+            let result = Engine::price(self, item, plan).await?;
+            // Fetch any currency icon this result shows that isn't cached yet (normally
+            // none: the common ones are fetched at startup). Never hold the price up long.
+            if let Some(store) = crate::icons::global() {
+                let ids = crate::icons::result_currencies(&result);
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(1500), store.ensure(ids)).await;
+            }
+            Ok(result)
+        }
+    }
+}
+
+/// Set up currency icons from the engine's cached trade data and fetch the common ones in
+/// the background.
+fn start_icons(engine: &Engine) {
+    if crate::icons::global().is_some() {
+        return;
+    }
+    let path = engine.trade_client().data_cache_path(crate::trade::DataKind::Static);
+    let Ok(body) = std::fs::read_to_string(&path) else {
+        tracing::debug!("no cached data/static; currency icons disabled");
+        return;
+    };
+    let ua = engine.config().user_agent();
+    match crate::icons::IconStore::new(crate::icons::icon_dir(), crate::icons::CDN, &body, &ua) {
+        Ok(store) => {
+            let store = crate::icons::install(store);
+            tokio::spawn(store.ensure(crate::icons::COMMON.iter().copied()));
+        }
+        Err(e) => tracing::warn!("currency icons disabled: {e}"),
     }
 }
 
@@ -667,6 +697,7 @@ async fn build_engine(cfg: Config, tx: mpsc::Sender<EngineStatus<Engine>>) {
         let attempt = tokio::spawn(Engine::new(cfg.clone())).await;
         let err = match attempt {
             Ok(Ok(engine)) => {
+                start_icons(&engine);
                 let _ = tx.send(EngineStatus::Ready(engine)).await;
                 return;
             }
