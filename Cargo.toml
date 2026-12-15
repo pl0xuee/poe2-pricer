@@ -38,6 +38,7 @@ default = ["gui"]
 gui = ["dep:gtk", "dep:gtk4-layer-shell"]
 
 [dev-dependencies]
+flate2 = "1.1.11"
 insta = { version = "1.49.0", features = ["json"] }
 tempfile = "3.27.0"
 wiremock = "0.6.5"
