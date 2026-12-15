@@ -1,0 +1,23 @@
+# Optional alternative to the `exec-once = poe-pc daemon` line written by `poe-pc setup`.
+# Use one or the other: a second daemon refuses to start while one is running.
+#   systemctl --user enable --now poe-pc.service
+# Needs HYPRLAND_INSTANCE_SIGNATURE / WAYLAND_DISPLAY in the systemd user environment
+# (uwsm, which Omarchy uses, exports them).
+
+[Unit]
+Description=poe-pc Path of Exile 2 price checker daemon
+Documentation=file:///usr/share/doc/poe-pc-git/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+# Give up after repeated failures (e.g. another daemon already owns the socket).
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/poe-pc daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

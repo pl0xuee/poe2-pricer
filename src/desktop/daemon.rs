@@ -1,1 +1,880 @@
 //! Daemon: tokio runtime on a background thread, GTK on the main thread.
+//!
+//! The core loop owns all state (pricing engine, shown item, in-flight pricing task) and
+//! handles socket `Command`s, `UiRequest`s from the UI and pricing results. It never panics on
+//! bad input: parse/plan run under `catch_unwind`, pricing runs in its own task.
+//!
+//! Check flow (PLAN.md "Check flow"): active window must be the game (class match or title
+//! contains), otherwise the hotkey is forwarded with `sendshortcut`. Then: save clipboard
+//! (optional) → clear → `sendshortcut CTRL ALT, C` to the game → wait for item text → restore
+//! → parse → `UiEvent::Loading` (+ submap "poe-pc") → price → `Result`/`Error`.
+
+use crate::config::Config;
+use crate::desktop::hypr::{self, ActiveWindow, CursorPos, Hypr, Monitor};
+use crate::desktop::{clip, ipc, report};
+use crate::model::{Item, PriceResult, QueryPlan};
+use crate::pricing::{Engine, PriceError};
+use crate::protocol::{Anchor, Command, Reply, UiEvent, UiRequest};
+use crate::trade::TradeError;
+use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+/// Name of the Hyprland submap written by `poe-pc setup`.
+pub const SUBMAP: &str = "poe-pc";
+/// POE2 "advanced copy" shortcut.
+const COPY_MODS: &str = "CTRL ALT";
+const COPY_KEY: &str = "C";
+/// Engine construction retry backoff.
+const BACKOFF_START: Duration = Duration::from_secs(2);
+const BACKOFF_MAX: Duration = Duration::from_secs(60);
+
+// ---------------------------------------------------------------------------------------------
+// Abstractions over the engine and the desktop, so the core loop is testable without network,
+// Hyprland or a Wayland clipboard.
+
+/// The parts of `pricing::Engine` the core uses.
+pub(crate) trait Pricer: Send + Sync + 'static {
+    fn parse(&self, text: &str) -> Result<Item, String>;
+    fn plan(&self, item: &Item) -> QueryPlan;
+    fn price(
+        &self,
+        item: &Item,
+        plan: &QueryPlan,
+    ) -> impl Future<Output = Result<PriceResult, PriceError>> + Send;
+}
+
+impl Pricer for Engine {
+    fn parse(&self, text: &str) -> Result<Item, String> {
+        Engine::parse(self, text).map_err(|e| e.to_string())
+    }
+    fn plan(&self, item: &Item) -> QueryPlan {
+        Engine::plan(self, item)
+    }
+    fn price(
+        &self,
+        item: &Item,
+        plan: &QueryPlan,
+    ) -> impl Future<Output = Result<PriceResult, PriceError>> + Send {
+        Engine::price(self, item, plan)
+    }
+}
+
+/// Hyprland + clipboard operations used by the check flow.
+pub(crate) trait Desktop: Send + Sync + 'static {
+    async fn active_window(&self) -> Result<Option<ActiveWindow>, String>;
+    async fn cursor_pos(&self) -> Result<CursorPos, String>;
+    async fn monitors(&self) -> Result<Vec<Monitor>, String>;
+    async fn send_shortcut(&self, mods: &str, key: &str, address: &str) -> Result<(), String>;
+    async fn submap(&self, name: &str) -> Result<(), String>;
+    async fn clip_read(&self) -> Result<Option<String>, String>;
+    async fn clip_clear(&self) -> Result<(), String>;
+    async fn clip_write(&self, text: String) -> Result<(), String>;
+    /// Wait for copied text starting with `header`; `Ok(None)` on timeout.
+    async fn wait_for_item(&self, header: &str) -> Result<Option<String>, String>;
+}
+
+/// Real desktop: Hyprland IPC + wl-clipboard-rs.
+pub(crate) struct RealDesktop {
+    hypr: Result<Hypr, String>,
+}
+
+impl RealDesktop {
+    pub(crate) fn from_env() -> Self {
+        let hypr = Hypr::from_env().map_err(|e| e.to_string());
+        if let Err(e) = &hypr {
+            tracing::warn!("{e}; hotkey checks will not work");
+        }
+        Self { hypr }
+    }
+
+    fn hypr(&self) -> Result<&Hypr, String> {
+        self.hypr.as_ref().map_err(Clone::clone)
+    }
+}
+
+impl Desktop for RealDesktop {
+    async fn active_window(&self) -> Result<Option<ActiveWindow>, String> {
+        self.hypr()?.active_window().await.map_err(|e| e.to_string())
+    }
+    async fn cursor_pos(&self) -> Result<CursorPos, String> {
+        self.hypr()?.cursor_pos().await.map_err(|e| e.to_string())
+    }
+    async fn monitors(&self) -> Result<Vec<Monitor>, String> {
+        self.hypr()?.monitors().await.map_err(|e| e.to_string())
+    }
+    async fn send_shortcut(&self, mods: &str, key: &str, address: &str) -> Result<(), String> {
+        self.hypr()?.send_shortcut(mods, key, address).await.map_err(|e| e.to_string())
+    }
+    async fn submap(&self, name: &str) -> Result<(), String> {
+        self.hypr()?.submap(name).await.map_err(|e| e.to_string())
+    }
+    async fn clip_read(&self) -> Result<Option<String>, String> {
+        clip::read_text().await.map_err(|e| e.to_string())
+    }
+    async fn clip_clear(&self) -> Result<(), String> {
+        clip::clear().await.map_err(|e| e.to_string())
+    }
+    async fn clip_write(&self, text: String) -> Result<(), String> {
+        clip::write_text(text).await.map_err(|e| e.to_string())
+    }
+    async fn wait_for_item(&self, header: &str) -> Result<Option<String>, String> {
+        clip::wait_for_item(header, clip::ITEM_TIMEOUT, clip::ITEM_POLL)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// Engine construction progress, sent from the builder task to the core.
+pub(crate) enum EngineStatus<P> {
+    Ready(P),
+    Failed(String),
+}
+
+enum PricerState<P> {
+    Loading,
+    Failed(String),
+    Ready(Arc<P>),
+}
+
+/// Is this the game window? Class must match exactly, or the title contain the configured
+/// title. Empty config values never match.
+pub fn is_game_window(cfg: &Config, w: &ActiveWindow) -> bool {
+    let class = cfg.game_window_class.trim();
+    let title = cfg.game_window_title.trim();
+    (!class.is_empty() && w.class == class) || (!title.is_empty() && w.title.contains(title))
+}
+
+/// UI event for a failed pricing run.
+pub fn price_error_event(e: &PriceError) -> UiEvent {
+    let retry_after_s = match e {
+        PriceError::Trade(TradeError::RateLimited { retry_after_s }) => Some(*retry_after_s),
+        _ => None,
+    };
+    UiEvent::Error { message: e.to_string(), retry_after_s }
+}
+
+/// Monitor-local cursor anchor; None (default monitor) when Hyprland can't tell.
+async fn anchor<D: Desktop>(d: &D) -> Option<Anchor> {
+    let cursor = match d.cursor_pos().await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("cursorpos failed: {e}");
+            return None;
+        }
+    };
+    let monitors = match d.monitors().await {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!("monitors failed: {e}");
+            return None;
+        }
+    };
+    hypr::anchor_for(cursor, &monitors)
+}
+
+/// Aborts the wrapped task when dropped (so aborting the outer pricing task also stops the
+/// inner one).
+struct AbortOnDrop<T>(JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub(crate) struct Core<P: Pricer, D: Desktop> {
+    cfg: Config,
+    /// None in fallback-window mode (no Hyprland calls at all).
+    desktop: Option<D>,
+    pricer: PricerState<P>,
+    ui: async_channel::Sender<UiEvent>,
+    /// Incremented whenever the current pricing run is superseded; results tagged with an
+    /// older generation are dropped.
+    generation: u64,
+    pricing: Option<JoinHandle<()>>,
+    done_tx: mpsc::UnboundedSender<(u64, UiEvent)>,
+    done_rx: mpsc::UnboundedReceiver<(u64, UiEvent)>,
+    /// Item currently shown in the overlay.
+    shown: Option<Box<Item>>,
+    reported_engine_failure: bool,
+}
+
+/// Why the core loop ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Exit {
+    Signal,
+    Requested,
+}
+
+impl<P: Pricer, D: Desktop> Core<P, D> {
+    pub(crate) fn new(cfg: Config, desktop: Option<D>, ui: async_channel::Sender<UiEvent>) -> Self {
+        let (done_tx, done_rx) = mpsc::unbounded_channel();
+        Self {
+            cfg,
+            desktop,
+            pricer: PricerState::Loading,
+            ui,
+            generation: 0,
+            pricing: None,
+            done_tx,
+            done_rx,
+            shown: None,
+            reported_engine_failure: false,
+        }
+    }
+
+    fn send(&self, ev: UiEvent) {
+        // The UI may be gone during shutdown; nothing useful to do then.
+        if self.ui.try_send(ev).is_err() {
+            tracing::debug!("UI channel closed; event dropped");
+        }
+    }
+
+    fn toast(&self, message: impl Into<String>, anchor: Option<Anchor>) {
+        self.send(UiEvent::Toast { message: message.into(), anchor });
+    }
+
+    fn error(&self, message: impl Into<String>) {
+        self.send(UiEvent::Error { message: message.into(), retry_after_s: None });
+    }
+
+    pub(crate) fn on_engine(&mut self, st: EngineStatus<P>) {
+        match st {
+            EngineStatus::Ready(p) => {
+                tracing::info!("price engine ready");
+                self.pricer = PricerState::Ready(Arc::new(p));
+            }
+            EngineStatus::Failed(msg) => {
+                if matches!(self.pricer, PricerState::Ready(_)) {
+                    return;
+                }
+                if !self.reported_engine_failure {
+                    self.reported_engine_failure = true;
+                    self.error(format!("Could not load price data (retrying): {msg}"));
+                }
+                self.pricer = PricerState::Failed(msg);
+            }
+        }
+    }
+
+    /// The engine, or the user-facing reason it isn't available.
+    fn ready(&self) -> Result<Arc<P>, String> {
+        match &self.pricer {
+            PricerState::Ready(p) => Ok(p.clone()),
+            PricerState::Loading => Err("Price data is still loading, try again in a moment".into()),
+            PricerState::Failed(e) => Err(format!("Price data unavailable: {e}")),
+        }
+    }
+
+    fn cancel_pricing(&mut self) {
+        if let Some(h) = self.pricing.take() {
+            h.abort();
+        }
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Forward a finished pricing event if it belongs to the current generation.
+    pub(crate) fn on_done(&mut self, generation: u64, ev: UiEvent) {
+        if generation == self.generation {
+            self.pricing = None;
+            self.send(ev);
+        } else {
+            tracing::debug!("dropping stale pricing result");
+        }
+    }
+
+    fn spawn_pricing(&mut self, pricer: Arc<P>, item: Box<Item>, plan: Box<QueryPlan>) {
+        self.cancel_pricing();
+        let generation = self.generation;
+        let tx = self.done_tx.clone();
+        self.pricing = Some(tokio::spawn(async move {
+            let inner = {
+                let (item, plan) = (item.clone(), plan.clone());
+                tokio::spawn(async move { pricer.price(&item, &plan).await })
+            };
+            let mut inner = AbortOnDrop(inner);
+            let ev = match (&mut inner.0).await {
+                Ok(Ok(result)) => UiEvent::Result { item, plan, result: Box::new(result) },
+                Ok(Err(e)) => {
+                    tracing::warn!("pricing failed: {e}");
+                    price_error_event(&e)
+                }
+                Err(e) if e.is_panic() => {
+                    tracing::error!("pricing task panicked");
+                    UiEvent::Error {
+                        message: "Internal error while pricing this item".into(),
+                        retry_after_s: None,
+                    }
+                }
+                Err(_) => return, // cancelled
+            };
+            let _ = tx.send((generation, ev));
+        }));
+    }
+
+    async fn enter_submap(&self) {
+        if let Some(d) = &self.desktop
+            && let Err(e) = d.submap(SUBMAP).await
+        {
+            tracing::warn!("entering submap {SUBMAP} failed: {e}");
+        }
+    }
+
+    async fn leave_submap(&self) {
+        if let Some(d) = &self.desktop
+            && let Err(e) = d.submap("reset").await
+        {
+            tracing::warn!("leaving submap failed: {e}");
+        }
+    }
+
+    /// Parse `text`, show it with a spinner and start pricing. On failure the reason is shown
+    /// as a toast and returned.
+    async fn start_check(
+        &mut self,
+        text: &str,
+        anchor: Option<Anchor>,
+        enter_submap: bool,
+    ) -> Result<(), String> {
+        let had_card = self.shown.take().is_some();
+        self.cancel_pricing();
+        let pricer = match self.ready() {
+            Ok(p) => p,
+            Err(msg) => return self.check_failed(msg, anchor, had_card).await,
+        };
+        let item = match catch_unwind(AssertUnwindSafe(|| pricer.parse(text))) {
+            Ok(Ok(item)) => item,
+            Ok(Err(msg)) => return self.check_failed(capitalize(&msg), anchor, had_card).await,
+            Err(_) => {
+                tracing::error!("item parser panicked");
+                let msg = "Could not read this item (internal parser error)".to_string();
+                return self.check_failed(msg, anchor, had_card).await;
+            }
+        };
+        let plan = match catch_unwind(AssertUnwindSafe(|| pricer.plan(&item))) {
+            Ok(plan) => plan,
+            Err(_) => {
+                tracing::error!("query planner panicked");
+                let msg = "Could not build a search for this item (internal error)".to_string();
+                return self.check_failed(msg, anchor, had_card).await;
+            }
+        };
+        tracing::info!("checking {}", item.label());
+        let item = Box::new(item);
+        self.shown = Some(item.clone());
+        self.send(UiEvent::Loading { item: item.clone(), anchor: anchor.clone() });
+        if enter_submap {
+            self.enter_submap().await;
+        }
+        self.spawn_pricing(pricer, item, Box::new(plan));
+        Ok(())
+    }
+
+    async fn check_failed(
+        &self,
+        msg: String,
+        anchor: Option<Anchor>,
+        had_card: bool,
+    ) -> Result<(), String> {
+        tracing::info!("check failed: {msg}");
+        self.toast(msg.clone(), anchor);
+        if had_card {
+            self.leave_submap().await;
+        }
+        Err(msg)
+    }
+
+    /// Hotkey check flow. `forward` is the hotkey to pass on when the game is not focused.
+    /// Returns true when an item is now shown.
+    async fn hotkey_check(&mut self, forward: &str) -> bool {
+        let Some(d) = &self.desktop else {
+            tracing::warn!("hotkey check without Hyprland integration");
+            return false;
+        };
+        let win = match d.active_window().await {
+            Ok(w) => w,
+            Err(e) => {
+                tracing::warn!("activewindow failed: {e}");
+                self.error(format!("Hyprland IPC failed: {e}"));
+                return false;
+            }
+        };
+        let win = match win {
+            Some(w) if is_game_window(&self.cfg, &w) => w,
+            Some(w) => {
+                tracing::debug!("not the game ({} / {}), forwarding {forward}", w.class, w.title);
+                match hypr::split_hotkey(forward) {
+                    Some((mods, key)) => {
+                        if let Err(e) = d.send_shortcut(&mods, &key, &w.address).await {
+                            tracing::warn!("forwarding {forward} failed: {e}");
+                        }
+                    }
+                    None => tracing::warn!("cannot forward invalid hotkey {forward:?}"),
+                }
+                return false;
+            }
+            None => {
+                tracing::debug!("no active window");
+                return false;
+            }
+        };
+
+        if let Err(msg) = self.ready() {
+            let a = anchor(d).await;
+            match self.pricer {
+                PricerState::Failed(_) => self.error(msg),
+                _ => self.toast(msg, a),
+            }
+            return false;
+        }
+
+        // `Some(prev)` = restore `prev` (None = clipboard was empty) afterwards.
+        let saved: Option<Option<String>> = if self.cfg.restore_clipboard {
+            match d.clip_read().await {
+                Ok(prev) => Some(prev),
+                Err(e) => {
+                    tracing::warn!("cannot save clipboard: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Err(e) = d.clip_clear().await {
+            tracing::warn!("clearing clipboard failed: {e}");
+        }
+        let copied = match d.send_shortcut(COPY_MODS, COPY_KEY, &win.address).await {
+            Err(e) => Err(format!("Could not send the copy keystroke: {e}")),
+            Ok(()) => {
+                let (text, a) = tokio::join!(d.wait_for_item(&self.cfg.item_header), anchor(d));
+                Ok((text, a))
+            }
+        };
+        if let Some(prev) = saved {
+            let r = match prev {
+                Some(t) => d.clip_write(t).await,
+                None => d.clip_clear().await,
+            };
+            if let Err(e) = r {
+                tracing::warn!("restoring clipboard failed: {e}");
+            }
+        }
+        let (text, a) = match copied {
+            Ok(v) => v,
+            Err(msg) => {
+                tracing::warn!("{msg}");
+                self.error(msg);
+                return false;
+            }
+        };
+        match text {
+            Ok(Some(text)) => self.start_check(&text, a, true).await.is_ok(),
+            Ok(None) => {
+                tracing::info!("no item under cursor");
+                self.no_item(a, "No item under cursor").await;
+                false
+            }
+            Err(e) => {
+                tracing::warn!("clipboard unavailable: {e}");
+                self.no_item(a, &format!("Clipboard unavailable: {e}")).await;
+                false
+            }
+        }
+    }
+
+    /// A check produced nothing: the old card is replaced by a toast.
+    async fn no_item(&mut self, a: Option<Anchor>, msg: &str) {
+        let had_card = self.shown.take().is_some();
+        self.cancel_pricing();
+        self.toast(msg, a);
+        if had_card {
+            self.leave_submap().await;
+        }
+    }
+
+    async fn close(&mut self, notify_ui: bool) {
+        self.cancel_pricing();
+        self.shown = None;
+        if notify_ui {
+            self.send(UiEvent::Close);
+        }
+        self.leave_submap().await;
+    }
+
+    pub(crate) async fn handle_command(&mut self, cmd: Command, reply: oneshot::Sender<Reply>) {
+        let ok = Reply { ok: true, message: None };
+        match cmd {
+            Command::Ping => {
+                let _ = reply.send(Reply {
+                    ok: true,
+                    message: Some(format!("poe-pc {}", env!("CARGO_PKG_VERSION"))),
+                });
+            }
+            Command::Check => {
+                // Answer first: the trigger process should not wait for the copy round-trip.
+                let _ = reply.send(ok);
+                let hk = self.cfg.hotkey_check.clone();
+                self.hotkey_check(&hk).await;
+            }
+            Command::Details => {
+                let _ = reply.send(ok);
+                if self.shown.is_some() {
+                    self.send(UiEvent::ShowDetails);
+                } else {
+                    let hk = self.cfg.hotkey_details.clone();
+                    if self.hotkey_check(&hk).await {
+                        self.send(UiEvent::ShowDetails);
+                    }
+                }
+            }
+            Command::Close => {
+                let _ = reply.send(ok);
+                self.close(true).await;
+            }
+            Command::CheckText { text } => {
+                let a = match &self.desktop {
+                    Some(d) => anchor(d).await,
+                    None => None,
+                };
+                let enter = self.desktop.is_some();
+                let r = match self.start_check(&text, a, enter).await {
+                    Ok(()) => ok,
+                    Err(msg) => Reply { ok: false, message: Some(msg) },
+                };
+                let _ = reply.send(r);
+            }
+        }
+    }
+
+    pub(crate) async fn handle_request(&mut self, req: UiRequest) {
+        match req {
+            UiRequest::Search { item, plan } => match self.ready() {
+                Ok(p) => {
+                    self.shown = Some(item.clone());
+                    self.spawn_pricing(p, item, plan);
+                }
+                Err(msg) => self.error(msg),
+            },
+            UiRequest::CheckText { text } => {
+                let enter = self.desktop.is_some();
+                let _ = self.start_check(&text, None, enter).await;
+            }
+            UiRequest::OpenUrl { url } => {
+                if let Err(e) = open_url(&url) {
+                    tracing::warn!("{e}");
+                    self.error(e);
+                }
+            }
+            UiRequest::Closed => self.close(false).await,
+            UiRequest::DetailsOpened => self.leave_submap().await,
+        }
+    }
+
+    /// Receive and forward the next pricing event (tests).
+    #[cfg(test)]
+    async fn pump(&mut self) {
+        if let Some((g, ev)) = self.done_rx.recv().await {
+            self.on_done(g, ev);
+        }
+    }
+
+    /// Main loop. Ends on `shutdown`.
+    pub(crate) async fn run(
+        mut self,
+        mut commands: mpsc::Receiver<ipc::Request>,
+        requests: async_channel::Receiver<UiRequest>,
+        mut engine: mpsc::Receiver<EngineStatus<P>>,
+        shutdown: impl Future<Output = Exit>,
+    ) -> Exit {
+        if self.desktop.is_some() {
+            // A previous instance may have died inside the submap.
+            self.leave_submap().await;
+        }
+        tokio::pin!(shutdown);
+        let (mut cmd_open, mut req_open, mut engine_open) = (true, true, true);
+        let exit = loop {
+            tokio::select! {
+                exit = &mut shutdown => break exit,
+                c = commands.recv(), if cmd_open => match c {
+                    Some((cmd, reply)) => self.handle_command(cmd, reply).await,
+                    None => cmd_open = false,
+                },
+                r = requests.recv(), if req_open => match r {
+                    Ok(req) => self.handle_request(req).await,
+                    Err(_) => req_open = false,
+                },
+                s = engine.recv(), if engine_open => match s {
+                    Some(st) => self.on_engine(st),
+                    None => engine_open = false,
+                },
+                Some((g, ev)) = self.done_rx.recv() => self.on_done(g, ev),
+            }
+        };
+        self.cancel_pricing();
+        if self.shown.is_some() {
+            self.send(UiEvent::Close);
+        }
+        if self.desktop.is_some() {
+            self.leave_submap().await;
+        }
+        exit
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// Open an http(s) URL with `xdg-open`, detached from the daemon's process group.
+fn open_url(url: &str) -> Result<(), String> {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://")) {
+        return Err(format!("Refusing to open non-web URL {u:?}"));
+    }
+    let mut cmd = tokio::process::Command::new("xdg-open");
+    cmd.arg(u)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0);
+    match cmd.spawn() {
+        Ok(mut child) => {
+            // Reap it so it doesn't linger as a zombie.
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+            });
+            Ok(())
+        }
+        Err(e) => Err(format!("Could not run xdg-open: {e}")),
+    }
+}
+
+/// Build the engine, retrying with exponential backoff until it works.
+async fn build_engine(cfg: Config, tx: mpsc::Sender<EngineStatus<Engine>>) {
+    let mut delay = BACKOFF_START;
+    loop {
+        // Own task so a panic inside the engine becomes a retryable failure.
+        let attempt = tokio::spawn(Engine::new(cfg.clone())).await;
+        let err = match attempt {
+            Ok(Ok(engine)) => {
+                let _ = tx.send(EngineStatus::Ready(engine)).await;
+                return;
+            }
+            Ok(Err(e)) => format!("{e:#}"),
+            Err(e) if e.is_panic() => "internal error while loading price data".to_string(),
+            Err(_) => return, // runtime shutting down
+        };
+        tracing::warn!("loading price data failed: {err}; retrying in {}s", delay.as_secs());
+        if tx.send(EngineStatus::Failed(err)).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(BACKOFF_MAX);
+    }
+}
+
+/// Resolves on SIGINT/SIGTERM. If signal handlers can't be installed it never resolves (the
+/// daemon then simply runs until killed).
+async fn wait_for_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let int = signal(SignalKind::interrupt());
+    let term = signal(SignalKind::terminate());
+    match (int, term) {
+        (Ok(mut i), Ok(mut t)) => {
+            tokio::select! {
+                _ = i.recv() => {},
+                _ = t.recv() => {},
+            }
+        }
+        (Ok(mut i), Err(e)) | (Err(e), Ok(mut i)) => {
+            tracing::warn!("cannot install a signal handler: {e}");
+            i.recv().await;
+        }
+        (Err(e), Err(_)) => {
+            tracing::warn!("cannot install signal handlers: {e}");
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// Resolves when `stop` fires (or its sender is dropped) or on a signal.
+async fn shutdown_future(stop: oneshot::Receiver<()>) -> Exit {
+    tokio::select! {
+        _ = wait_for_signal() => {
+            tracing::info!("signal received, shutting down");
+            Exit::Signal
+        }
+        _ = stop => Exit::Requested,
+    }
+}
+
+/// Everything that runs on the tokio side of the daemon.
+async fn core_main<D: Desktop>(
+    cfg: Config,
+    desktop: Option<D>,
+    server: Option<ipc::IpcServer>,
+    ui: async_channel::Sender<UiEvent>,
+    requests: async_channel::Receiver<UiRequest>,
+    stop: oneshot::Receiver<()>,
+) -> Exit {
+    let (engine_tx, engine_rx) = mpsc::channel(4);
+    let builder = tokio::spawn(build_engine(cfg.clone(), engine_tx));
+    let (cmd_tx, cmd_rx) = mpsc::channel::<ipc::Request>(16);
+    let core: Core<Engine, D> = Core::new(cfg, desktop, ui);
+    let exit = match &server {
+        Some(server) => {
+            tracing::info!("listening on {}", server.path().display());
+            let serve = server.serve(cmd_tx);
+            let run = core.run(cmd_rx, requests, engine_rx, shutdown_future(stop));
+            tokio::pin!(run);
+            tokio::select! {
+                exit = &mut run => exit,
+                r = serve => {
+                    // serve() only returns on a fatal error; keep the core alive regardless.
+                    tracing::error!("IPC server stopped: {r:?}");
+                    run.await
+                }
+            }
+        }
+        None => {
+            drop(cmd_tx);
+            core.run(cmd_rx, requests, engine_rx, shutdown_future(stop)).await
+        }
+    };
+    builder.abort();
+    // Dropping the server removes the socket file.
+    drop(server);
+    exit
+}
+
+fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("poe-pc-core")
+        .build()?)
+}
+
+/// Log UI events (daemon without GUI).
+async fn log_events(events: async_channel::Receiver<UiEvent>) {
+    while let Ok(ev) = events.recv().await {
+        match ev {
+            UiEvent::Loading { item, anchor } => {
+                tracing::info!("checking {} (anchor {anchor:?})", item.label())
+            }
+            UiEvent::Result { item, result, .. } => {
+                tracing::info!("{}", report::summary_line(&item, &result))
+            }
+            UiEvent::Error { message, retry_after_s } => match retry_after_s {
+                Some(s) => tracing::warn!("{message} (retry in {s}s)"),
+                None => tracing::warn!("{message}"),
+            },
+            UiEvent::Toast { message, .. } => tracing::info!("{message}"),
+            UiEvent::ShowDetails => tracing::info!("details requested"),
+            UiEvent::Close => tracing::info!("overlay closed"),
+        }
+    }
+}
+
+/// `poe-pc daemon`: IPC socket + Hyprland + clipboard + core loop; GTK overlay on the calling
+/// (main) thread when `gui`, else results are logged.
+pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
+    if gui && !cfg!(feature = "gui") {
+        anyhow::bail!(
+            "this poe-pc was built without the \"gui\" feature; run `poe-pc daemon --no-gui`"
+        );
+    }
+    let rt = runtime()?;
+    let path = ipc::socket_path();
+    let server = rt.block_on(ipc::IpcServer::bind(&path))?;
+    let (ev_tx, ev_rx) = async_channel::unbounded::<UiEvent>();
+    let (req_tx, req_rx) = async_channel::unbounded::<UiRequest>();
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let desktop = RealDesktop::from_env();
+
+    if !gui {
+        drop(req_tx);
+        rt.spawn(log_events(ev_rx));
+        let exit = rt.block_on(core_main(cfg, Some(desktop), Some(server), ev_tx, req_rx, stop_rx));
+        drop(stop_tx);
+        tracing::info!("daemon stopped ({exit:?})");
+        rt.shutdown_timeout(Duration::from_secs(1));
+        return Ok(());
+    }
+    run_with_ui(rt, cfg, Some(desktop), Some(server), (ev_tx, ev_rx), (req_tx, req_rx), (stop_tx, stop_rx), false)
+}
+
+/// `poe-pc gui`: fallback paste window with the same core loop, no Hyprland, no socket.
+pub fn run_window(cfg: Config) -> anyhow::Result<()> {
+    if !cfg!(feature = "gui") {
+        anyhow::bail!("this poe-pc was built without the \"gui\" feature; use `poe-pc check`");
+    }
+    let rt = runtime()?;
+    run_with_ui::<RealDesktop>(
+        rt,
+        cfg,
+        None,
+        None,
+        async_channel::unbounded(),
+        async_channel::unbounded(),
+        oneshot::channel(),
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "gui"), allow(unused_variables))]
+fn run_with_ui<D: Desktop>(
+    rt: tokio::runtime::Runtime,
+    cfg: Config,
+    desktop: Option<D>,
+    server: Option<ipc::IpcServer>,
+    (ev_tx, ev_rx): (async_channel::Sender<UiEvent>, async_channel::Receiver<UiEvent>),
+    (req_tx, req_rx): (async_channel::Sender<UiRequest>, async_channel::Receiver<UiRequest>),
+    (stop_tx, stop_rx): (oneshot::Sender<()>, oneshot::Receiver<()>),
+    window: bool,
+) -> anyhow::Result<()> {
+    #[cfg(feature = "gui")]
+    {
+        let core_cfg = cfg.clone();
+        let core = std::thread::Builder::new().name("poe-pc-core".into()).spawn(move || {
+            let exit = rt.block_on(core_main(core_cfg, desktop, server, ev_tx, req_rx, stop_rx));
+            rt.shutdown_timeout(Duration::from_secs(1));
+            if exit == Exit::Signal {
+                // The UI quits when the event channel closes; if it doesn't, don't hang.
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_secs(3));
+                    tracing::warn!("UI did not exit after shutdown; exiting");
+                    std::process::exit(0);
+                });
+            }
+        })?;
+        let ui = if window {
+            crate::ui::run_window(cfg, ev_rx, req_tx)
+        } else {
+            crate::ui::run_overlay(cfg, ev_rx, req_tx)
+        };
+        let _ = stop_tx.send(());
+        if core.join().is_err() {
+            tracing::error!("core thread panicked");
+        }
+        ui
+    }
+    #[cfg(not(feature = "gui"))]
+    {
+        drop((rt, ev_tx, ev_rx, req_tx, req_rx, stop_tx, stop_rx));
+        anyhow::bail!("this poe-pc was built without the \"gui\" feature")
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,1 +1,545 @@
-//! `poe-pc setup [--uninstall]`: writes Hyprland snippet, autostart line, default config.
+//! `poe-pc setup [--uninstall] [--dry-run]`: writes the Hyprland snippet
+//! (`~/.config/hypr/poe-pc.conf`: binds, submap, `exec-once` autostart), adds one
+//! `source = ...` line to `hyprland.conf`, and writes a default `config.toml` if missing.
+//!
+//! Planning (`plan`) is pure apart from reading files; `apply` performs and prints the
+//! changes. All paths come from `SetupPaths`, so tests run against a temporary HOME.
+
+use crate::config::{Config, Endpoints};
+use crate::desktop::{hypr, ipc};
+use crate::protocol::Command;
+use anyhow::{Context, bail};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Suffix of the one-time backup of `hyprland.conf`.
+pub const BACKUP_SUFFIX: &str = ".poe-pc.bak";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetupPaths {
+    pub home: PathBuf,
+    /// `~/.config/hypr/hyprland.conf`
+    pub hyprland_conf: PathBuf,
+    /// `~/.config/hypr/poe-pc.conf`
+    pub snippet: PathBuf,
+    /// `~/.config/poe-pc/config.toml`
+    pub config_file: PathBuf,
+}
+
+impl SetupPaths {
+    /// Paths under `home` with config dir `config_dir` (usually `home/.config`).
+    pub fn new(home: &Path, config_dir: &Path) -> Self {
+        let hypr = config_dir.join("hypr");
+        Self {
+            home: home.to_path_buf(),
+            hyprland_conf: hypr.join("hyprland.conf"),
+            snippet: hypr.join("poe-pc.conf"),
+            config_file: config_dir.join("poe-pc").join("config.toml"),
+        }
+    }
+
+    /// Real paths from $HOME / $XDG_CONFIG_HOME.
+    pub fn from_env() -> anyhow::Result<Self> {
+        let home = dirs::home_dir().context("cannot determine the home directory")?;
+        let config = dirs::config_dir().unwrap_or_else(|| home.join(".config"));
+        Ok(Self::new(&home, &config))
+    }
+
+    pub fn backup(&self) -> PathBuf {
+        let mut s = self.hyprland_conf.clone().into_os_string();
+        s.push(BACKUP_SUFFIX);
+        PathBuf::from(s)
+    }
+
+    /// Path as written in the `source =` line: `~/...` when under home.
+    pub fn source_value(&self) -> String {
+        tilde(&self.home, &self.snippet)
+    }
+}
+
+fn tilde(home: &Path, p: &Path) -> String {
+    match p.strip_prefix(home) {
+        Ok(rel) if !home.as_os_str().is_empty() => format!("~/{}", rel.display()),
+        _ => p.display().to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Options {
+    pub uninstall: bool,
+    pub dry_run: bool,
+}
+
+/// One planned change.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    /// Create or replace a file. `summary` says what it is.
+    Write { path: PathBuf, contents: String, created: bool, summary: String },
+    /// Copy `from` to `to` (one-time backup).
+    Backup { from: PathBuf, to: PathBuf },
+    Remove { path: PathBuf },
+    /// Nothing to do / manual action needed; printed only.
+    Notice(String),
+}
+
+/// Quote a word for `/bin/sh` (Hyprland runs `exec` lines through the shell).
+pub fn shell_quote(s: &str) -> String {
+    let safe = !s.is_empty()
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@%=,".contains(c));
+    if safe { s.to_string() } else { format!("'{}'", s.replace('\'', r"'\''")) }
+}
+
+/// Command to put in `exec` lines: bare `poe-pc` when `PATH` resolves to this very binary in
+/// a system directory (Hyprland's own PATH may lack user dirs like ~/.cargo/bin), otherwise
+/// the absolute path of the current executable.
+pub fn exec_command() -> String {
+    let Ok(exe) = std::env::current_exe().and_then(|p| p.canonicalize()) else {
+        return "poe-pc".into();
+    };
+    let system_dirs = [Path::new("/usr/bin"), Path::new("/usr/local/bin"), Path::new("/bin")];
+    let on_path = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|d| d.join("poe-pc"))
+            .find(|c| c.is_file())
+            .and_then(|c| c.canonicalize().ok().map(|canon| (c, canon)))
+    });
+    match on_path {
+        Some((found, canon))
+            if canon == exe && found.parent().is_some_and(|d| system_dirs.contains(&d)) =>
+        {
+            "poe-pc".into()
+        }
+        _ => shell_quote(&exe.display().to_string()),
+    }
+}
+
+/// Normalize a "MODS, KEY" hotkey or explain what's wrong.
+fn hotkey(name: &str, value: &str) -> anyhow::Result<String> {
+    match hypr::split_hotkey(value) {
+        Some((mods, key)) => Ok(format!("{mods}, {key}")),
+        None => bail!("config key {name} = {value:?} is not in Hyprland \"MODS, KEY\" form (e.g. \"CTRL, D\")"),
+    }
+}
+
+/// Contents of `~/.config/hypr/poe-pc.conf`.
+pub fn snippet(cfg: &Config, exe: &str, config_display: &str) -> anyhow::Result<String> {
+    let check = hotkey("hotkey_check", &cfg.hotkey_check)?;
+    let details = hotkey("hotkey_details", &cfg.hotkey_details)?;
+    Ok(format!(
+        "# Generated by `poe-pc setup`. Hotkeys come from {config_display};\n\
+         # re-run `poe-pc setup` after changing them. Remove with `poe-pc setup --uninstall`.\n\
+         bind = {check}, exec, {exe} trigger check\n\
+         bind = {details}, exec, {exe} trigger details\n\
+         # While the price overlay is open: Esc closes it, Enter opens details.\n\
+         submap = poe-pc\n\
+         bind = , escape, exec, {exe} trigger close\n\
+         bind = , return, exec, {exe} trigger details\n\
+         bind = {check}, exec, {exe} trigger check\n\
+         submap = reset\n\
+         exec-once = {exe} daemon\n"
+    ))
+}
+
+fn q(s: &str) -> String {
+    toml::Value::String(s.to_string()).to_string()
+}
+
+fn f(x: f64) -> String {
+    toml::Value::Float(x).to_string()
+}
+
+/// Default `config.toml` with every key and a comment for each.
+pub fn default_config_toml() -> String {
+    let d = Config::default();
+    let e: Endpoints = d.endpoints.clone();
+    format!(
+        r#"# poe-pc configuration. Every key is optional; missing keys use the defaults shown here.
+
+# League id, or "auto" = the current softcore trade league.
+league = {league}
+
+# Hyprland window class of the game (see `hyprctl activewindow` while the game is focused).
+game_window_class = {class}
+# Alternative match: the game is also detected when its window title contains this.
+game_window_title = {title}
+
+# First line of copied item text. Change for localized game clients.
+item_header = {header}
+
+# Stat filter minimum = rolled value x this.
+roll_tolerance = {tol}
+# Listings to include: "online", "securable" (instant buyout) or "any".
+listing_status = {status}
+# Display prices in "exalted", "divine" or "chaos".
+display_currency = {cur}
+# With display_currency = "exalted": show divine once a price reaches this many exalted.
+# 0 = never switch.
+divine_threshold_exalted = {thr}
+
+# Restore the previous clipboard text after copying an item.
+restore_clipboard = {restore}
+# Close the overlay after this many seconds (paused while hovered).
+overlay_timeout_s = {timeout}
+
+# Contact info (email or forum name) sent in the User-Agent so GGG can reach you. May be empty.
+contact = {contact}
+
+# Hotkeys in Hyprland "MODS, KEY" form. Run `poe-pc setup` again after changing them.
+hotkey_check = {hk_check}
+hotkey_details = {hk_details}
+
+# API locations; only change these if GGG or poe.ninja move their endpoints.
+[endpoints]
+trade_api = {trade_api}
+trade_site = {trade_site}
+ninja_api = {ninja_api}
+realm = {realm}
+"#,
+        league = q(&d.league),
+        class = q(&d.game_window_class),
+        title = q(&d.game_window_title),
+        header = q(&d.item_header),
+        tol = f(d.roll_tolerance),
+        status = q(&d.listing_status),
+        cur = q(&d.display_currency),
+        thr = f(d.divine_threshold_exalted),
+        restore = d.restore_clipboard,
+        timeout = d.overlay_timeout_s,
+        contact = q(&d.contact),
+        hk_check = q(&d.hotkey_check),
+        hk_details = q(&d.hotkey_details),
+        trade_api = q(&e.trade_api),
+        trade_site = q(&e.trade_site),
+        ninja_api = q(&e.ninja_api),
+        realm = q(&e.realm),
+    )
+}
+
+/// Is `line` an active `source = <our snippet>` line?
+pub fn is_our_source_line(line: &str, paths: &SetupPaths) -> bool {
+    let t = line.trim();
+    if t.starts_with('#') {
+        return false;
+    }
+    let Some((key, value)) = t.split_once('=') else { return false };
+    if key.trim() != "source" {
+        return false;
+    }
+    // Hyprland comments start with '#' ("##" escapes a literal '#', not used in paths here).
+    let value = value.split('#').next().unwrap_or("").trim();
+    let value = value.trim_matches(|c| c == '"' || c == '\'');
+    let resolved = if let Some(rest) = value.strip_prefix("~/") {
+        paths.home.join(rest)
+    } else if let Some(rest) = value.strip_prefix("$HOME/") {
+        paths.home.join(rest)
+    } else if Path::new(value).is_absolute() {
+        PathBuf::from(value)
+    } else {
+        match paths.hyprland_conf.parent() {
+            Some(dir) => dir.join(value),
+            None => PathBuf::from(value),
+        }
+    };
+    resolved == paths.snippet
+}
+
+fn read_opt(path: &Path) -> anyhow::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// Work out what install/uninstall would change. `exe` is the command for exec lines.
+pub fn plan(paths: &SetupPaths, opts: Options, exe: &str) -> anyhow::Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    let hyprland = read_opt(&paths.hyprland_conf)?;
+    let backup_needed = !paths.backup().exists();
+
+    if opts.uninstall {
+        match &hyprland {
+            Some(text) if text.lines().any(|l| is_our_source_line(l, paths)) => {
+                let kept: Vec<&str> =
+                    text.split_inclusive('\n').filter(|l| !is_our_source_line(l, paths)).collect();
+                if backup_needed {
+                    changes.push(Change::Backup { from: paths.hyprland_conf.clone(), to: paths.backup() });
+                }
+                changes.push(Change::Write {
+                    path: paths.hyprland_conf.clone(),
+                    contents: kept.concat(),
+                    created: false,
+                    summary: format!("remove `source = {}`", paths.source_value()),
+                });
+            }
+            Some(_) => changes.push(Change::Notice(format!(
+                "{} has no poe-pc source line",
+                tilde(&paths.home, &paths.hyprland_conf)
+            ))),
+            None => changes.push(Change::Notice(format!(
+                "{} not found",
+                tilde(&paths.home, &paths.hyprland_conf)
+            ))),
+        }
+        if paths.snippet.exists() {
+            changes.push(Change::Remove { path: paths.snippet.clone() });
+        } else {
+            changes.push(Change::Notice(format!(
+                "{} already removed",
+                tilde(&paths.home, &paths.snippet)
+            )));
+        }
+        changes.push(Change::Notice(format!(
+            "kept {} (delete it yourself if you no longer need it)",
+            tilde(&paths.home, &paths.config_file)
+        )));
+        return Ok(changes);
+    }
+
+    // Install. Hotkeys come from the existing config (or defaults).
+    let cfg = Config::load_from(&paths.config_file)?;
+    let snip = snippet(&cfg, exe, &tilde(&paths.home, &paths.config_file))?;
+    match read_opt(&paths.snippet)? {
+        Some(old) if old == snip => changes.push(Change::Notice(format!(
+            "{} is up to date",
+            tilde(&paths.home, &paths.snippet)
+        ))),
+        old => changes.push(Change::Write {
+            path: paths.snippet.clone(),
+            contents: snip,
+            created: old.is_none(),
+            summary: "Hyprland binds, submap and autostart".into(),
+        }),
+    }
+
+    let line = format!("source = {}", paths.source_value());
+    match hyprland {
+        None => changes.push(Change::Notice(format!(
+            "{} not found; add this line to your Hyprland config yourself:\n    {line}",
+            tilde(&paths.home, &paths.hyprland_conf)
+        ))),
+        Some(text) if text.lines().any(|l| is_our_source_line(l, paths)) => changes.push(
+            Change::Notice(format!("{} already sources poe-pc.conf", tilde(&paths.home, &paths.hyprland_conf))),
+        ),
+        Some(mut text) => {
+            if backup_needed {
+                changes.push(Change::Backup { from: paths.hyprland_conf.clone(), to: paths.backup() });
+            }
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&line);
+            text.push('\n');
+            changes.push(Change::Write {
+                path: paths.hyprland_conf.clone(),
+                contents: text,
+                created: false,
+                summary: format!("append `{line}`"),
+            });
+        }
+    }
+
+    if paths.config_file.exists() {
+        changes.push(Change::Notice(format!(
+            "kept existing {}",
+            tilde(&paths.home, &paths.config_file)
+        )));
+    } else {
+        changes.push(Change::Write {
+            path: paths.config_file.clone(),
+            contents: default_config_toml(),
+            created: true,
+            summary: "default configuration".into(),
+        });
+    }
+    Ok(changes)
+}
+
+/// Write via a temp file + rename in the target's directory. Symlinks are resolved first so
+/// dotfile-manager links stay intact; existing permissions are kept.
+fn write_file(path: &Path, contents: &str) -> anyhow::Result<()> {
+    let target = if path.exists() { path.canonicalize()? } else { path.to_path_buf() };
+    let dir = target.parent().context("path has no parent directory")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let perms = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    let name = target.file_name().context("path has no file name")?.to_string_lossy().into_owned();
+    let tmp = dir.join(format!(".{name}.poe-pc.tmp"));
+    let res = (|| -> anyhow::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        let perms = perms.unwrap_or_else(|| std::fs::Permissions::from_mode(0o644));
+        std::fs::set_permissions(&tmp, perms)?;
+        std::fs::rename(&tmp, &target)?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res.with_context(|| format!("writing {}", target.display()))
+}
+
+/// Print and (unless `dry_run`) perform the changes.
+pub fn apply(
+    changes: &[Change],
+    paths: &SetupPaths,
+    dry_run: bool,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let t = |p: &Path| tilde(&paths.home, p);
+    let would = if dry_run { "[dry-run] would " } else { "" };
+    for c in changes {
+        match c {
+            Change::Write { path, contents, created, summary } => {
+                let verb = if *created { "create" } else { "update" };
+                writeln!(out, "{would}{verb} {}: {summary}", t(path))?;
+                if dry_run {
+                    for l in contents.lines() {
+                        writeln!(out, "    | {l}")?;
+                    }
+                } else {
+                    write_file(path, contents)?;
+                }
+            }
+            Change::Backup { from, to } => {
+                writeln!(out, "{would}back up {} to {}", t(from), t(to))?;
+                if !dry_run {
+                    std::fs::copy(from, to)
+                        .with_context(|| format!("backing up {} to {}", from.display(), to.display()))?;
+                }
+            }
+            Change::Remove { path } => {
+                writeln!(out, "{would}remove {}", t(path))?;
+                if !dry_run {
+                    match std::fs::remove_file(path) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),
+                    }
+                }
+            }
+            Change::Notice(msg) => writeln!(out, "{msg}")?,
+        }
+    }
+    Ok(())
+}
+
+/// After writing: reload Hyprland and start the daemon if none answers.
+async fn activate(opts: Options, exe: &str, out: &mut dyn Write) -> anyhow::Result<()> {
+    let h = match hypr::Hypr::from_env() {
+        Ok(h) if h.socket_path().exists() => h,
+        _ => {
+            writeln!(out, "Hyprland is not running here; the changes apply at the next login.")?;
+            return Ok(());
+        }
+    };
+    if opts.dry_run {
+        writeln!(out, "[dry-run] would reload Hyprland")?;
+    } else {
+        match h.reload().await {
+            Ok(()) => writeln!(out, "reloaded Hyprland")?,
+            Err(e) => writeln!(out, "could not reload Hyprland ({e}); run `hyprctl reload`")?,
+        }
+    }
+    if opts.uninstall {
+        writeln!(
+            out,
+            "A running poe-pc daemon keeps running until you log out (or stop it with `pkill -x poe-pc`)."
+        )?;
+        return Ok(());
+    }
+    let running = ipc::send(&ipc::socket_path(), &Command::Ping, Duration::from_secs(1))
+        .await
+        .is_ok_and(|r| r.ok);
+    if running {
+        writeln!(out, "poe-pc daemon is already running")?;
+    } else if opts.dry_run {
+        writeln!(out, "[dry-run] would start the daemon: {exe} daemon")?;
+    } else {
+        match h.dispatch(&format!("exec {exe} daemon")).await {
+            Ok(()) => writeln!(out, "started the daemon ({exe} daemon)")?,
+            Err(e) => writeln!(out, "could not start the daemon ({e}); run `{exe} daemon`")?,
+        }
+    }
+    Ok(())
+}
+
+/// `poe-pc setup`.
+pub async fn run(opts: Options) -> anyhow::Result<()> {
+    let paths = SetupPaths::from_env()?;
+    let exe = exec_command();
+    let changes = plan(&paths, opts, &exe)?;
+    let mut out = std::io::stdout();
+    apply(&changes, &paths, opts.dry_run, &mut out)?;
+    activate(opts, &exe, &mut out).await?;
+    if !opts.uninstall && !opts.dry_run {
+        writeln!(
+            out,
+            "Done. Hover an item in Path of Exile 2 and press {} to price it.",
+            Config::load_from(&paths.config_file).map(|c| c.hotkey_check).unwrap_or_default()
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_roundtrips_and_has_every_key() {
+        let text = default_config_toml();
+        let parsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(parsed, Config::default());
+        // Every key of the serialized default config appears in the file (no serde defaults
+        // silently filling gaps).
+        let ours: toml::Table = toml::from_str(&text).unwrap();
+        let reference = toml::Table::try_from(Config::default()).unwrap();
+        fn keys(t: &toml::Table, prefix: &str, out: &mut Vec<String>) {
+            for (k, v) in t {
+                let name = format!("{prefix}{k}");
+                if let toml::Value::Table(sub) = v {
+                    keys(sub, &format!("{name}."), out);
+                } else {
+                    out.push(name);
+                }
+            }
+        }
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        keys(&ours, "", &mut a);
+        keys(&reference, "", &mut b);
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn quoting() {
+        assert_eq!(shell_quote("/usr/bin/poe-pc"), "/usr/bin/poe-pc");
+        assert_eq!(shell_quote("/home/a b/poe-pc"), "'/home/a b/poe-pc'");
+        assert_eq!(shell_quote("/x/it's"), r"'/x/it'\''s'");
+    }
+
+    #[test]
+    fn bad_hotkey_is_rejected() {
+        let cfg = Config { hotkey_check: "CTRL D".into(), ..Config::default() };
+        let err = snippet(&cfg, "poe-pc", "cfg").unwrap_err().to_string();
+        assert!(err.contains("hotkey_check"), "{err}");
+    }
+
+    #[test]
+    fn source_line_detection() {
+        let p = SetupPaths::new(Path::new("/home/u"), Path::new("/home/u/.config"));
+        assert!(is_our_source_line("source = ~/.config/hypr/poe-pc.conf", &p));
+        assert!(is_our_source_line("  source=~/.config/hypr/poe-pc.conf  # price checker", &p));
+        assert!(is_our_source_line("source = /home/u/.config/hypr/poe-pc.conf", &p));
+        assert!(is_our_source_line("source = $HOME/.config/hypr/poe-pc.conf", &p));
+        assert!(is_our_source_line("source = poe-pc.conf", &p));
+        assert!(!is_our_source_line("# source = ~/.config/hypr/poe-pc.conf", &p));
+        assert!(!is_our_source_line("source = ~/.config/hypr/other.conf", &p));
+        assert!(!is_our_source_line("sourcex = ~/.config/hypr/poe-pc.conf", &p));
+        assert!(!is_our_source_line("exec-once = poe-pc daemon", &p));
+    }
+}

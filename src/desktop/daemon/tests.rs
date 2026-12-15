@@ -1,0 +1,645 @@
+//! Core loop tests with a fake desktop (Hyprland + clipboard) and a fake pricer.
+
+use super::*;
+use crate::model::{Price, PriceSource, Rarity};
+use std::sync::Mutex;
+
+const GAME_ADDR: &str = "0x5a1b2c3d4e50";
+const ITEM_TEXT: &str = "Item Class: Rings\nRarity: Rare\nHate Loop\nRuby Ring\n";
+const ITEM_TEXT_2: &str = "Item Class: Amulets\nRarity: Rare\nVictory Beads\nJade Amulet\n";
+
+fn window(class: &str, title: &str, addr: &str) -> ActiveWindow {
+    ActiveWindow {
+        address: addr.into(),
+        class: class.into(),
+        title: title.into(),
+        initial_class: class.into(),
+        initial_title: title.into(),
+        at: [0, 0],
+        size: [2560, 1440],
+        fullscreen: 0,
+        xwayland: true,
+        pid: 1,
+        monitor: 0,
+    }
+}
+
+fn game() -> ActiveWindow {
+    window("steam_app_2694490", "Path of Exile 2", GAME_ADDR)
+}
+
+#[derive(Default)]
+struct FakeState {
+    window: Option<ActiveWindow>,
+    clipboard: Option<String>,
+    /// What the game puts on the clipboard when it receives CTRL ALT, C.
+    on_copy: Option<String>,
+    calls: Vec<String>,
+    hypr_down: bool,
+}
+
+#[derive(Clone, Default)]
+struct FakeDesktop(Arc<Mutex<FakeState>>);
+
+impl FakeDesktop {
+    fn with(window: Option<ActiveWindow>, clipboard: Option<&str>, on_copy: Option<&str>) -> Self {
+        let st = FakeState {
+            window,
+            clipboard: clipboard.map(Into::into),
+            on_copy: on_copy.map(Into::into),
+            ..Default::default()
+        };
+        Self(Arc::new(Mutex::new(st)))
+    }
+    fn calls(&self) -> Vec<String> {
+        self.0.lock().unwrap().calls.clone()
+    }
+    fn clipboard(&self) -> Option<String> {
+        self.0.lock().unwrap().clipboard.clone()
+    }
+    fn log(&self, s: String) {
+        self.0.lock().unwrap().calls.push(s);
+    }
+    fn hypr(&self) -> Result<(), String> {
+        if self.0.lock().unwrap().hypr_down { Err("connection refused".into()) } else { Ok(()) }
+    }
+}
+
+impl Desktop for FakeDesktop {
+    async fn active_window(&self) -> Result<Option<ActiveWindow>, String> {
+        self.hypr()?;
+        Ok(self.0.lock().unwrap().window.clone())
+    }
+    async fn cursor_pos(&self) -> Result<CursorPos, String> {
+        Ok(CursorPos { x: 3000, y: 200 })
+    }
+    async fn monitors(&self) -> Result<Vec<Monitor>, String> {
+        Ok(vec![
+            Monitor {
+                name: "DP-1".into(),
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+                scale: 1.0,
+                transform: 0,
+                focused: true,
+            },
+            Monitor {
+                name: "DP-2".into(),
+                x: 2560,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                scale: 1.0,
+                transform: 0,
+                focused: false,
+            },
+        ])
+    }
+    async fn send_shortcut(&self, mods: &str, key: &str, address: &str) -> Result<(), String> {
+        self.hypr()?;
+        self.log(format!("sendshortcut {mods}, {key}, {address}"));
+        if mods == "CTRL ALT" && key == "C" {
+            let mut st = self.0.lock().unwrap();
+            if let Some(t) = st.on_copy.clone() {
+                st.clipboard = Some(t);
+            }
+        }
+        Ok(())
+    }
+    async fn submap(&self, name: &str) -> Result<(), String> {
+        self.hypr()?;
+        self.log(format!("submap {name}"));
+        Ok(())
+    }
+    async fn clip_read(&self) -> Result<Option<String>, String> {
+        self.log("clip read".into());
+        Ok(self.clipboard())
+    }
+    async fn clip_clear(&self) -> Result<(), String> {
+        self.log("clip clear".into());
+        self.0.lock().unwrap().clipboard = None;
+        Ok(())
+    }
+    async fn clip_write(&self, text: String) -> Result<(), String> {
+        self.log(format!("clip write {text}"));
+        self.0.lock().unwrap().clipboard = Some(text);
+        Ok(())
+    }
+    async fn wait_for_item(&self, header: &str) -> Result<Option<String>, String> {
+        let st = self.0.clone();
+        clip::wait_for_item_with(
+            move || {
+                let v = st.lock().unwrap().clipboard.clone();
+                async move { Ok(v) }
+            },
+            header,
+            clip::ITEM_TIMEOUT,
+            clip::ITEM_POLL,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mode {
+    Ok,
+    RateLimited,
+    Panic,
+}
+
+struct FakePricer {
+    delay: Duration,
+    mode: Mode,
+}
+
+fn item_for(text: &str) -> Item {
+    let lines: Vec<&str> = text.lines().collect();
+    Item {
+        item_class: lines[0].trim_start_matches("Item Class: ").into(),
+        rarity: Rarity::Rare,
+        name: Some(lines[2].into()),
+        base_type: lines[3].into(),
+        item_level: Some(80),
+        quality: None,
+        stack_size: None,
+        gem_level: None,
+        sockets: 0,
+        map_tier: None,
+        properties: vec![],
+        mods: vec![],
+        corrupted: false,
+        unidentified: false,
+        mirrored: false,
+        unmodifiable: false,
+        sanctified: false,
+        raw: text.into(),
+    }
+}
+
+fn plan_for(_item: &Item) -> QueryPlan {
+    QueryPlan {
+        league: "Test".into(),
+        base_type: None,
+        category: None,
+        name: None,
+        rarity: None,
+        item_level_min: None,
+        quality_min: None,
+        gem_level_min: None,
+        sockets_min: None,
+        corrupted: None,
+        filters: vec![],
+        count_min: None,
+        listing_status: "online".into(),
+    }
+}
+
+fn result_for(label: &str) -> PriceResult {
+    PriceResult {
+        source: PriceSource::Trade,
+        estimate: Some(Price { amount: 12.0, currency: "exalted".into() }),
+        low: None,
+        high: None,
+        total_listed: Some(3),
+        listings: vec![],
+        trade_url: None,
+        notes: vec![label.to_string()],
+        plan: None,
+    }
+}
+
+impl Pricer for FakePricer {
+    fn parse(&self, text: &str) -> Result<Item, String> {
+        if text.contains("PANIC") {
+            panic!("parser bug");
+        }
+        if text.starts_with("Item Class:") && text.lines().count() >= 4 {
+            Ok(item_for(text))
+        } else {
+            Err("clipboard does not contain a Path of Exile 2 item".into())
+        }
+    }
+    fn plan(&self, item: &Item) -> QueryPlan {
+        plan_for(item)
+    }
+    fn price(
+        &self,
+        item: &Item,
+        _plan: &QueryPlan,
+    ) -> impl Future<Output = Result<PriceResult, PriceError>> + Send {
+        let (delay, mode, label) = (self.delay, self.mode, item.label());
+        async move {
+            tokio::time::sleep(delay).await;
+            match mode {
+                Mode::Ok => Ok(result_for(&label)),
+                Mode::RateLimited => Err(PriceError::Trade(TradeError::RateLimited { retry_after_s: 42 })),
+                Mode::Panic => panic!("pricing bug"),
+            }
+        }
+    }
+}
+
+type TestCore = Core<FakePricer, FakeDesktop>;
+
+fn setup(
+    cfg: Config,
+    desktop: Option<FakeDesktop>,
+    mode: Mode,
+    delay_ms: u64,
+) -> (TestCore, async_channel::Receiver<UiEvent>) {
+    let (tx, rx) = async_channel::unbounded();
+    let mut core = Core::new(cfg, desktop, tx);
+    core.on_engine(EngineStatus::Ready(FakePricer { delay: Duration::from_millis(delay_ms), mode }));
+    (core, rx)
+}
+
+async fn command(core: &mut TestCore, c: Command) -> Reply {
+    let (tx, rx) = oneshot::channel();
+    core.handle_command(c, tx).await;
+    rx.await.unwrap()
+}
+
+fn drain(rx: &async_channel::Receiver<UiEvent>) -> Vec<UiEvent> {
+    let mut v = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        v.push(e);
+    }
+    v
+}
+
+fn ok() -> Reply {
+    Reply { ok: true, message: None }
+}
+
+#[tokio::test(start_paused = true)]
+async fn check_in_game_copies_and_prices() {
+    let d = FakeDesktop::with(Some(game()), Some("old"), Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 100);
+    assert_eq!(command(&mut core, Command::Check).await, ok());
+    assert_eq!(
+        d.calls(),
+        vec![
+            "clip clear".to_string(),
+            format!("sendshortcut CTRL ALT, C, {GAME_ADDR}"),
+            "submap poe-pc".to_string(),
+        ]
+    );
+    let ev = drain(&rx);
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    match &ev[0] {
+        UiEvent::Loading { item, anchor } => {
+            assert_eq!(item.label(), "Hate Loop Ruby Ring");
+            let a = anchor.as_ref().unwrap();
+            assert_eq!(a.monitor.as_deref(), Some("DP-2"));
+            assert_eq!((a.x, a.y, a.monitor_width, a.monitor_height), (440, 200, 1920, 1080));
+        }
+        other => panic!("{other:?}"),
+    }
+    core.pump().await;
+    let ev = drain(&rx);
+    match ev.as_slice() {
+        [UiEvent::Result { item, result, .. }] => {
+            assert_eq!(item.label(), "Hate Loop Ruby Ring");
+            assert_eq!(result.notes, vec!["Hate Loop Ruby Ring".to_string()]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn non_game_window_gets_hotkey_forwarded() {
+    let d = FakeDesktop::with(Some(window("firefox", "Mozilla Firefox", "0xf1")), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    assert_eq!(command(&mut core, Command::Check).await, ok());
+    assert_eq!(d.calls(), vec!["sendshortcut CTRL, D, 0xf1".to_string()]);
+    assert!(drain(&rx).is_empty());
+    // Details forwards its own hotkey.
+    assert_eq!(command(&mut core, Command::Details).await, ok());
+    assert_eq!(d.calls()[1], "sendshortcut CTRL ALT, D, 0xf1");
+    assert!(drain(&rx).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_active_window_does_nothing() {
+    let d = FakeDesktop::with(None, None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    command(&mut core, Command::Check).await;
+    assert!(d.calls().is_empty());
+    assert!(drain(&rx).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn title_match_when_class_differs() {
+    // Proton's Wayland driver: different class, same title.
+    let w = window("pathofexile2.exe", "Path of Exile 2", GAME_ADDR);
+    let d = FakeDesktop::with(Some(w), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    command(&mut core, Command::Check).await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }]));
+}
+
+#[test]
+fn game_window_matching() {
+    let cfg = Config::default();
+    assert!(is_game_window(&cfg, &game()));
+    assert!(is_game_window(&cfg, &window("x", "Path of Exile 2", "0x1")));
+    assert!(!is_game_window(&cfg, &window("kitty", "nvim", "0x1")));
+    let empty = Config { game_window_class: String::new(), game_window_title: " ".into(), ..cfg };
+    assert!(!is_game_window(&empty, &window("", "", "0x1")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_copied_shows_toast() {
+    let d = FakeDesktop::with(Some(game()), Some("previous"), None);
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    let start = tokio::time::Instant::now();
+    command(&mut core, Command::Check).await;
+    assert!(start.elapsed() <= clip::ITEM_TIMEOUT);
+    match drain(&rx).as_slice() {
+        [UiEvent::Toast { message, anchor }] => {
+            assert_eq!(message, "No item under cursor");
+            assert!(anchor.is_some());
+        }
+        other => panic!("{other:?}"),
+    }
+    // No submap without a card.
+    assert!(!d.calls().iter().any(|c| c.starts_with("submap")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn restore_clipboard() {
+    let cfg = Config { restore_clipboard: true, ..Config::default() };
+    let d = FakeDesktop::with(Some(game()), Some("my text"), Some(ITEM_TEXT));
+    let (mut core, _rx) = setup(cfg.clone(), Some(d.clone()), Mode::Ok, 0);
+    command(&mut core, Command::Check).await;
+    assert_eq!(d.clipboard().as_deref(), Some("my text"));
+    assert_eq!(d.calls()[0], "clip read");
+    assert_eq!(d.calls()[1], "clip clear");
+    assert!(d.calls().contains(&"clip write my text".to_string()));
+
+    // Empty clipboard before → empty after.
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, _rx) = setup(cfg, Some(d.clone()), Mode::Ok, 0);
+    command(&mut core, Command::Check).await;
+    assert_eq!(d.clipboard(), None);
+
+    // Disabled (default) → the item text stays on the clipboard.
+    let d = FakeDesktop::with(Some(game()), Some("my text"), Some(ITEM_TEXT));
+    let (mut core, _rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    command(&mut core, Command::Check).await;
+    assert_eq!(d.clipboard().as_deref(), Some(ITEM_TEXT));
+}
+
+#[tokio::test(start_paused = true)]
+async fn new_check_aborts_previous_pricing() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 1000);
+    command(&mut core, Command::Check).await;
+    d.0.lock().unwrap().on_copy = Some(ITEM_TEXT_2.into());
+    command(&mut core, Command::Check).await;
+    core.pump().await;
+    // Let any (wrongly) surviving first task finish too.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    while let Ok((g, ev)) = core.done_rx.try_recv() {
+        core.on_done(g, ev);
+    }
+    let ev = drain(&rx);
+    let labels: Vec<String> = ev
+        .iter()
+        .map(|e| match e {
+            UiEvent::Loading { item, .. } => format!("loading {}", item.label()),
+            UiEvent::Result { item, .. } => format!("result {}", item.label()),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        vec!["loading Hate Loop Ruby Ring", "loading Victory Beads Jade Amulet", "result Victory Beads Jade Amulet"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_results_are_dropped() {
+    let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
+    let stale = core.generation;
+    core.cancel_pricing();
+    core.on_done(stale, UiEvent::Close);
+    assert!(drain(&rx).is_empty());
+    core.on_done(core.generation, UiEvent::Close);
+    assert_eq!(drain(&rx).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_leaves_submap_and_cancels() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 1000);
+    command(&mut core, Command::Check).await;
+    assert_eq!(command(&mut core, Command::Close).await, ok());
+    assert_eq!(d.calls().last().unwrap(), "submap reset");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(core.done_rx.try_recv().is_err(), "pricing was not aborted");
+    let ev = drain(&rx);
+    assert!(matches!(ev.as_slice(), [UiEvent::Loading { .. }, UiEvent::Close]), "{ev:?}");
+    assert!(core.shown.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn details_with_and_without_card() {
+    // Without a card: copy + check, then ShowDetails.
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 10);
+    command(&mut core, Command::Details).await;
+    let ev = drain(&rx);
+    assert!(matches!(ev.as_slice(), [UiEvent::Loading { .. }, UiEvent::ShowDetails]), "{ev:?}");
+    let copies = d.calls().iter().filter(|c| c.contains("CTRL ALT, C")).count();
+    assert_eq!(copies, 1);
+    // With a card: no second copy keystroke.
+    command(&mut core, Command::Details).await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::ShowDetails]));
+    assert_eq!(d.calls().iter().filter(|c| c.contains("CTRL ALT, C")).count(), 1);
+    // UI entered details mode → submap left.
+    core.handle_request(UiRequest::DetailsOpened).await;
+    assert_eq!(d.calls().last().unwrap(), "submap reset");
+    // Nothing under the cursor → no ShowDetails.
+    let d = FakeDesktop::with(Some(game()), None, None);
+    let (mut core, rx) = setup(Config::default(), Some(d), Mode::Ok, 10);
+    command(&mut core, Command::Details).await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Toast { .. }]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn rate_limit_becomes_error_with_countdown() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d), Mode::RateLimited, 0);
+    command(&mut core, Command::Check).await;
+    core.pump().await;
+    match drain(&rx).as_slice() {
+        [UiEvent::Loading { .. }, UiEvent::Error { retry_after_s, message }] => {
+            assert_eq!(*retry_after_s, Some(42));
+            assert!(message.contains("rate limited"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn panics_never_kill_the_core() {
+    let d = FakeDesktop::with(Some(game()), None, Some("Item Class: PANIC\na\nb\nc"));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Panic, 0);
+    command(&mut core, Command::Check).await;
+    match drain(&rx).as_slice() {
+        [UiEvent::Toast { message, .. }] => assert!(message.contains("internal"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    // Pricing panic → Error event.
+    d.0.lock().unwrap().on_copy = Some(ITEM_TEXT.into());
+    command(&mut core, Command::Check).await;
+    core.pump().await;
+    match drain(&rx).as_slice() {
+        [UiEvent::Loading { .. }, UiEvent::Error { message, .. }] => {
+            assert!(message.contains("Internal error"), "{message}")
+        }
+        other => panic!("{other:?}"),
+    }
+    // Still answering.
+    let r = command(&mut core, Command::Ping).await;
+    assert!(r.ok);
+}
+
+#[tokio::test(start_paused = true)]
+async fn not_an_item_text() {
+    let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
+    let r = command(&mut core, Command::CheckText { text: "hello".into() }).await;
+    assert!(!r.ok);
+    assert_eq!(r.message.as_deref(), Some("Clipboard does not contain a Path of Exile 2 item"));
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Toast { .. }]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn check_text_command_and_window_request() {
+    // Socket CheckText in the daemon: anchor from the cursor, submap entered.
+    let d = FakeDesktop::with(Some(game()), None, None);
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    let r = command(&mut core, Command::CheckText { text: ITEM_TEXT.into() }).await;
+    assert_eq!(r, ok());
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { anchor: Some(_), .. }]));
+    assert_eq!(d.calls(), vec!["submap poe-pc".to_string()]);
+
+    // Fallback window (no desktop): no anchor, no Hyprland calls.
+    let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
+    core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into() }).await;
+    core.pump().await;
+    let ev = drain(&rx);
+    assert!(
+        matches!(ev.as_slice(), [UiEvent::Loading { anchor: None, .. }, UiEvent::Result { .. }]),
+        "{ev:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn search_request_reprices() {
+    let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
+    let item = Box::new(item_for(ITEM_TEXT_2));
+    let plan = Box::new(plan_for(&item));
+    core.handle_request(UiRequest::Search { item, plan }).await;
+    core.pump().await;
+    match drain(&rx).as_slice() {
+        [UiEvent::Result { item, .. }] => assert_eq!(item.label(), "Victory Beads Jade Amulet"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn engine_not_ready() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (tx, rx) = async_channel::unbounded();
+    let mut core: TestCore = Core::new(Config::default(), Some(d.clone()), tx);
+    command(&mut core, Command::Check).await;
+    match drain(&rx).as_slice() {
+        [UiEvent::Toast { message, .. }] => assert!(message.contains("still loading")),
+        other => panic!("{other:?}"),
+    }
+    // No copy keystroke while the engine is missing.
+    assert!(!d.calls().iter().any(|c| c.contains("CTRL ALT, C")));
+
+    core.on_engine(EngineStatus::Failed("network down".into()));
+    match drain(&rx).as_slice() {
+        [UiEvent::Error { message, .. }] => assert!(message.contains("network down")),
+        other => panic!("{other:?}"),
+    }
+    // Reported once only.
+    core.on_engine(EngineStatus::Failed("network down".into()));
+    assert!(drain(&rx).is_empty());
+    command(&mut core, Command::Check).await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Error { .. }]));
+
+    core.on_engine(EngineStatus::Ready(FakePricer { delay: Duration::ZERO, mode: Mode::Ok }));
+    command(&mut core, Command::Check).await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn hyprland_down_is_reported() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    d.0.lock().unwrap().hypr_down = true;
+    let (mut core, rx) = setup(Config::default(), Some(d), Mode::Ok, 0);
+    assert_eq!(command(&mut core, Command::Check).await, ok());
+    match drain(&rx).as_slice() {
+        [UiEvent::Error { message, .. }] => assert!(message.contains("Hyprland")),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn closed_request_and_open_url_validation() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 1000);
+    command(&mut core, Command::Check).await;
+    core.handle_request(UiRequest::Closed).await;
+    assert!(core.shown.is_none());
+    assert_eq!(d.calls().last().unwrap(), "submap reset");
+    drain(&rx);
+    // Non-web URLs are refused (and nothing is spawned).
+    core.handle_request(UiRequest::OpenUrl { url: "file:///etc/passwd".into() }).await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Error { .. }]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_loop_handles_channels_and_shutdown() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (ev_tx, ev_rx) = async_channel::unbounded();
+    let core: TestCore = Core::new(Config::default(), Some(d.clone()), ev_tx);
+    let (cmd_tx, cmd_rx) = mpsc::channel(4);
+    let (req_tx, req_rx) = async_channel::unbounded();
+    let (eng_tx, eng_rx) = mpsc::channel(4);
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let task = tokio::spawn(core.run(cmd_rx, req_rx, eng_rx, async {
+        let _ = stop_rx.await;
+        Exit::Requested
+    }));
+    eng_tx.send(EngineStatus::Ready(FakePricer { delay: Duration::from_millis(5), mode: Mode::Ok })).await.unwrap();
+    // Let the loop take the engine before the command (select! picks ready branches randomly).
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let (rtx, rrx) = oneshot::channel();
+    cmd_tx.send((Command::Check, rtx)).await.unwrap();
+    assert!(rrx.await.unwrap().ok);
+    // Loading then Result, delivered by the loop itself.
+    assert!(matches!(ev_rx.recv().await.unwrap(), UiEvent::Loading { .. }));
+    assert!(matches!(ev_rx.recv().await.unwrap(), UiEvent::Result { .. }));
+    // Closing the UI-request and engine channels must not end or spin the loop.
+    drop(req_tx);
+    drop(eng_tx);
+    let (rtx, rrx) = oneshot::channel();
+    cmd_tx.send((Command::Ping, rtx)).await.unwrap();
+    assert!(rrx.await.unwrap().ok);
+    stop_tx.send(()).unwrap();
+    assert_eq!(task.await.unwrap(), Exit::Requested);
+    // Card was shown → closed on shutdown, submap reset (first call is the startup reset).
+    assert!(matches!(ev_rx.recv().await.unwrap(), UiEvent::Close));
+    let calls = d.calls();
+    assert_eq!(calls.first().unwrap(), "submap reset");
+    assert_eq!(calls.last().unwrap(), "submap reset");
+}

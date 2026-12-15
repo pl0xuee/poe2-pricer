@@ -40,4 +40,6 @@ gui = ["dep:gtk", "dep:gtk4-layer-shell"]
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["json"] }
 tempfile = "3.27.0"
+# Paused clock (`#[tokio::test(start_paused = true)]`) for deterministic timing tests.
+tokio = { version = "1.54.2", features = ["full", "test-util"] }
 wiremock = "0.6.5"
