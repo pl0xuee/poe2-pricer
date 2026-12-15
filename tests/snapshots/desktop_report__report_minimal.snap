@@ -1,0 +1,8 @@
+---
+source: tests/desktop_report.rs
+assertion_line: 82
+expression: "render_check(&it, &r, NOW)"
+---
+Divine Orb (Currency, Stackable Currency, stack 3/20)
+Source:   poe.ninja
+Estimate: ~312 ex

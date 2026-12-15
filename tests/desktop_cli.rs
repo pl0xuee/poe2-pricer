@@ -1,0 +1,147 @@
+//! The `poe-pc` binary: trigger (against a fake daemon socket), setup --dry-run, argument errors.
+//! Every run gets a private XDG_RUNTIME_DIR/HOME, no Hyprland signature and a PATH without
+//! notify-send, so nothing touches the real desktop.
+
+use poe_pc::desktop::ipc::{IpcServer, Request};
+use poe_pc::protocol::{Command, Reply};
+use std::path::Path;
+use std::process::Output;
+use tokio::sync::mpsc;
+
+const BIN: &str = env!("CARGO_BIN_EXE_poe-pc");
+
+fn cmd(runtime: &Path, home: &Path) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new(BIN);
+    c.env_clear()
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("PATH", home.join("no-bin"))
+        .env("RUST_LOG", "warn");
+    c
+}
+
+async fn run(c: &mut tokio::process::Command) -> Output {
+    c.output().await.unwrap()
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+/// Fake daemon: records commands, answers like the real core.
+fn fake_core(mut rx: mpsc::Receiver<Request>) -> mpsc::UnboundedReceiver<Command> {
+    let (seen_tx, seen_rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some((c, reply)) = rx.recv().await {
+            let r = match &c {
+                Command::Ping => Reply { ok: true, message: Some("poe-pc test".into()) },
+                Command::CheckText { text } if !text.starts_with("Item Class:") => {
+                    Reply { ok: false, message: Some("not an item".into()) }
+                }
+                _ => Reply { ok: true, message: None },
+            };
+            let _ = seen_tx.send(c);
+            let _ = reply.send(r);
+        }
+    });
+    seen_rx
+}
+
+#[tokio::test]
+async fn trigger_talks_to_daemon() {
+    let rt = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let server = IpcServer::bind(&rt.path().join("poe-pc.sock")).await.unwrap();
+    let (tx, rx) = mpsc::channel(8);
+    let mut seen = fake_core(rx);
+    tokio::spawn(async move { server.serve(tx).await });
+
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "ping"])).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "poe-pc test\n");
+    assert_eq!(seen.recv().await.unwrap(), Command::Ping);
+
+    for (arg, expect) in [("check", Command::Check), ("details", Command::Details), ("close", Command::Close)] {
+        let out = run(cmd(rt.path(), home.path()).args(["trigger", arg])).await;
+        assert!(out.status.success(), "{arg}: {}", text(&out.stderr));
+        assert!(out.stdout.is_empty());
+        assert_eq!(seen.recv().await.unwrap(), expect);
+    }
+
+    let item = home.path().join("item.txt");
+    std::fs::write(&item, "Item Class: Rings\nRarity: Rare\n").unwrap();
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "check", "--text"]).arg(&item)).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        seen.recv().await.unwrap(),
+        Command::CheckText { text: "Item Class: Rings\nRarity: Rare\n".into() }
+    );
+
+    // Daemon-side failure → exit 1 with its message.
+    std::fs::write(&item, "hello").unwrap();
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "check", "--text"]).arg(&item)).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("not an item"), "{}", text(&out.stderr));
+}
+
+#[tokio::test]
+async fn trigger_without_daemon_fails() {
+    let rt = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "check"])).await;
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(err.contains("daemon is not running"), "{err}");
+}
+
+#[tokio::test]
+async fn text_only_with_check() {
+    let rt = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "close", "--text", "x"])).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("--text can only be used"), "{}", text(&out.stderr));
+    // Unknown action → clap usage error (exit 2 is clap's convention).
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "explode"])).await;
+    assert!(!out.status.success());
+}
+
+#[tokio::test]
+async fn setup_dry_run_in_temp_home() {
+    let rt = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let hypr = home.path().join(".config/hypr");
+    std::fs::create_dir_all(&hypr).unwrap();
+    std::fs::write(hypr.join("hyprland.conf"), "# mine\n").unwrap();
+    let out = run(cmd(rt.path(), home.path()).args(["setup", "--dry-run"])).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("[dry-run] would create ~/.config/hypr/poe-pc.conf"), "{stdout}");
+    assert!(stdout.contains("[dry-run] would update ~/.config/hypr/hyprland.conf"), "{stdout}");
+    assert!(stdout.contains("Hyprland is not running here"), "{stdout}");
+    // The test binary isn't in a system dir → absolute path in exec lines.
+    assert!(stdout.contains("exec-once = /"), "{stdout}");
+    assert_eq!(std::fs::read_to_string(hypr.join("hyprland.conf")).unwrap(), "# mine\n");
+    assert!(!hypr.join("poe-pc.conf").exists());
+
+    let out = run(cmd(rt.path(), home.path()).args(["setup"])).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(hypr.join("poe-pc.conf").exists());
+    let out = run(cmd(rt.path(), home.path()).args(["setup", "--uninstall"])).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(!hypr.join("poe-pc.conf").exists());
+    assert_eq!(std::fs::read_to_string(hypr.join("hyprland.conf")).unwrap(), "# mine\n");
+}
+
+#[tokio::test]
+async fn help_lists_subcommands() {
+    let rt = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let out = run(cmd(rt.path(), home.path()).arg("--help")).await;
+    assert!(out.status.success());
+    let s = text(&out.stdout);
+    for sub in ["parse", "check", "daemon", "trigger", "gui", "setup"] {
+        assert!(s.contains(sub), "{sub} missing in {s}");
+    }
+}

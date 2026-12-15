@@ -1,0 +1,18 @@
+---
+source: tests/desktop_report.rs
+assertion_line: 57
+expression: "render_check(&item(), &r, NOW)"
+---
+Hate Pelt Soldier Cuirass (Rare, Body Armours, ilvl 82, corrupted)
+Source:   trade search
+Estimate: ~12 ex
+Range:    9–15.5 ex
+Listed:   24
+Cheapest:
+  9 ex               2 min  seller#1234
+  10 ex                3 h  other#0001
+  1 div (≈ 15.5 ex)    3 d  rich#9
+  3 c                    ?  nodate#5
+Notes:
+  - widened search: 0 results with all mods
+Trade:    https://www.pathofexile.com/trade2/search/poe2/Standard/abc123
