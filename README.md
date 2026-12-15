@@ -5,9 +5,13 @@ Omarchy / Arch). Hover an item in the game, press a hotkey, and a small overlay 
 the cursor with a price estimate. Esc closes it, Enter opens a details view where you can
 toggle mods and search again.
 
+![poe2-pricer overlay cards: a corrupted unique at 3.2 divine, a rare with the details view open, a magic belt and a cheap normal helmet](docs/screenshots/showcase.png)
+
 - One Rust binary, GTK4 + `wlr-layer-shell` overlay. No Electron, no X11 tricks.
 - Prices from the official trade site (pathofexile.com/trade2) and poe.ninja for currency.
 - The game keeps keyboard focus while the compact overlay is open.
+- Styled to fit the game: rarity-coloured headers, Cinzel title font, currency orb icons,
+  a glow for valuable items and item tags (item level, quality, corrupted, ...).
 - Also works without the overlay: a paste window (`poe2-pricer gui`) and a CLI
   (`poe2-pricer check < item.txt`).
 
@@ -27,11 +31,26 @@ poe2-pricer is a fan-made tool. It is not affiliated with or endorsed by Grindin
 
 ## Install
 
+### Arch package (recommended)
+
+```sh
+git clone https://github.com/pl0xuee/poe2-pricer.git
+cd poe2-pricer/packaging
+makepkg -si
+poe2-pricer setup
+```
+
+`packaging/PKGBUILD` builds the tagged release (v0.1.0) from GitHub. It installs
+`/usr/bin/poe2-pricer`, this README, the licenses and an optional systemd user unit
+(`poe2-pricer.service`). To build the latest commit instead, use `packaging/git/PKGBUILD`
+(`poe2-pricer-git`): `cd packaging/git && makepkg -si` builds the committed `HEAD` of your
+clone, or set `POE2_PRICER_REPO=<git url or path>` to build from somewhere else.
+
 ### From source with cargo
 
 ```sh
 sudo pacman -S --needed rust gtk4 gtk4-layer-shell pkgconf git
-git clone <this repository> poe2-pricer && cd poe2-pricer
+git clone https://github.com/pl0xuee/poe2-pricer.git && cd poe2-pricer
 cargo install --locked --path .
 poe2-pricer setup
 ```
@@ -43,18 +62,6 @@ include `~/.cargo/bin`.
 A CLI-only build without GTK (no overlay, no `poe2-pricer gui`) is possible with
 `cargo install --locked --no-default-features --path .`; run the daemon with
 `poe2-pricer daemon --no-gui` then.
-
-### Arch package (PKGBUILD)
-
-```sh
-cd poe2-pricer/packaging
-makepkg -si
-poe2-pricer setup
-```
-
-The PKGBUILD (`poe2-pricer-git`) builds the committed `HEAD` of the clone it lives in. Set
-`POE2_PRICER_REPO=<git url or path>` to build from somewhere else. It installs `/usr/bin/poe2-pricer`,
-this README, the license and an optional systemd user unit (`poe2-pricer.service`).
 
 ## Setup: `poe2-pricer setup`
 
@@ -281,6 +288,17 @@ Only one daemon runs per session; the second one exits (status 0). If you use th
 unit, run `poe2-pricer setup` again (or `poe2-pricer setup --no-autostart`) so Hyprland doesn't start
 a second one.
 
+## Known limitations (v0.1.0)
+
+- Weapon DPS and armour/evasion/energy shield totals are calculated from the item text but
+  not yet used as trade filters; prices for weapons and armour bases are based on mods only.
+- Waystone properties (tier, item quantity, ...) are not used as trade filters yet.
+- The Hyprland 0.57+ Lua config was written against the Hyprland source and checked with
+  tests, not yet on a live 0.57 session. Please open an issue if `poe2-pricer setup` produces
+  a config error.
+- English game client only out of the box (`item_header` helps, but mod matching expects
+  English text).
+
 ## Terms of service
 
 poe2-pricer does the same thing as the long-standing community trade tools:
@@ -299,8 +317,12 @@ trademark of Grinding Gear Games.
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2) (MIT): reference for the
   trade API usage and source of item-text test fixtures.
 - [poe.ninja](https://poe.ninja): currency exchange rates.
-- Grinding Gear Games: the official trade API at pathofexile.com.
+- Grinding Gear Games: the official trade API at pathofexile.com. Currency icons are
+  downloaded at runtime from the game's CDN into `~/.cache/poe2-pricer/icons/` and are not
+  part of this repository.
+- [Cinzel](https://github.com/NDISCOVER/Cinzel), copyright The Cinzel Project Authors (SIL Open Font License 1.1,
+  `assets/fonts/Cinzel-OFL.txt`), embedded in the binary for titles.
 
 ## License
 
-MIT
+MIT, see `LICENSE`. The bundled Cinzel font is under the SIL Open Font License 1.1.

@@ -1,55 +1,45 @@
-# Maintainer: your name <you@example.com>
+# Maintainer: pl0xuee
 #
-# Builds poe2-pricer from a git checkout. By default the checkout this PKGBUILD lives in
-# (the parent of packaging/), so `cd packaging && makepkg -si` packages your local clone's
-# committed HEAD. Set POE2_PRICER_REPO to build from another clone or URL, e.g.
-#   POE2_PRICER_REPO=https://example.com/you/poe2-pricer.git makepkg -si
+# Builds the tagged release from GitHub. For the latest commit use packaging/git/PKGBUILD.
 
-pkgname=poe2-pricer-git
-_name=poe2-pricer
+pkgname=poe2-pricer
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="Native Path of Exile 2 price checker with a Hyprland overlay"
 arch=('x86_64' 'aarch64')
-url="https://www.pathofexile.com/trade2"
-license=('MIT')
+url="https://github.com/pl0xuee/poe2-pricer"
+license=('MIT' 'OFL-1.1')
 depends=('gtk4' 'gtk4-layer-shell' 'hyprland' 'gcc-libs' 'glibc')
-makedepends=('rust' 'cargo' 'git')
+makedepends=('rust' 'cargo')
 optdepends=('libnotify: "daemon not running" notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
-provides=("$_name")
-conflicts=("$_name")
-_repo="${POE2_PRICER_REPO:-${startdir%/*}}"
-case "$_repo" in
-  *://*) source=("$_name::git+$_repo") ;;
-  *) source=("$_name::git+file://$_repo") ;;
-esac
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
-pkgver() {
-  cd "$_name"
-  local v
-  v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
-  printf '%s.r%s.g%s' "$v" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
-}
-
 prepare() {
-  cd "$_name"
+  cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$_name"
+  cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo build --locked --release
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release --lib
 }
 
 package() {
-  cd "$_name"
-  install -Dm755 "target/release/$_name" "$pkgdir/usr/bin/$_name"
+  cd "$pkgname-$pkgver"
+  install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
   install -Dm644 packaging/poe2-pricer.service "$pkgdir/usr/lib/systemd/user/poe2-pricer.service"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 assets/fonts/Cinzel-OFL.txt "$pkgdir/usr/share/licenses/$pkgname/Cinzel-OFL.txt"
 }

@@ -12,7 +12,7 @@
 
 [Unit]
 Description=poe2-pricer Path of Exile 2 price checker daemon
-Documentation=file:///usr/share/doc/poe2-pricer-git/README.md
+Documentation=https://github.com/pl0xuee/poe2-pricer
 PartOf=graphical-session.target
 After=graphical-session.target
 # Give up after repeated failures (e.g. another daemon already owns the socket).
