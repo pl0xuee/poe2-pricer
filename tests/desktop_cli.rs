@@ -18,6 +18,10 @@ fn cmd(runtime: &Path, home: &Path) -> tokio::process::Command {
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("PATH", home.join("no-bin"))
         .env("RUST_LOG", "warn");
+    // Keep a non-standard library path (e.g. GTK installed in a local prefix) so the binary loads.
+    if let Some(p) = std::env::var_os("LD_LIBRARY_PATH") {
+        c.env("LD_LIBRARY_PATH", p);
+    }
     c
 }
 
