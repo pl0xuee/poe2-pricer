@@ -1,0 +1,15 @@
+Item Class: Two Hand Maces
+Rarity: Magic
+Crackling Temple Maul of the Brute
+--------
+Physical Damage: 35-72
+Lightning Damage: 1-50 (lightning)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.20
+--------
+Requires: Level 28, 57 (augmented) Str
+--------
+Item Level: 32
+--------
+Adds 1 to 50 Lightning Damage
++8 to Strength
