@@ -151,6 +151,9 @@ pub struct QueryPlan {
     pub sockets_min: Option<u32>,
     /// Some(true)/Some(false) filter on corrupted; None = any.
     pub corrupted: Option<bool>,
+    /// Some(false): only unidentified listings (the item is unidentified); None = any.
+    #[serde(default)]
+    pub identified: Option<bool>,
     pub filters: Vec<StatFilter>,
     /// Enabled filters are placed in a "count" group needing at least this many matches.
     /// None = "and" group (all enabled must match).

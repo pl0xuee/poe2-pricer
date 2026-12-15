@@ -216,3 +216,15 @@ fn unpriced_listings_are_skipped() {
     let p = build_listings(&[], &rates(), &Config::default(), &mut Vec::new());
     assert_eq!((p.listings.len(), p.estimate), (0, None));
 }
+
+#[test]
+fn stacked_listings_are_priced_per_unit() {
+    // 20 units for 10 ex is 0.5 ex each, not 10 ex.
+    let mut stack = listing(10.0, "exalted");
+    stack.item = json!({"stackSize": 20});
+    let fetched = vec![stack, listing(0.5, "exalted"), listing(0.6, "exalted")];
+    let mut notes = Vec::new();
+    let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert!(p.listings.iter().all(|l| l.price.amount <= 0.6), "{:?}", p.listings);
+    assert!(notes.iter().any(|n| n == "stacked listings shown per unit"), "{notes:?}");
+}

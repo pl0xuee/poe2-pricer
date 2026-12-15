@@ -64,6 +64,7 @@ fn plan() -> QueryPlan {
         gem_level_min: None,
         sockets_min: None,
         corrupted: None,
+        identified: None,
         filters: vec![
             f(
                 "pseudo.pseudo_total_life",
@@ -438,6 +439,7 @@ enum Req {
     OpenUrl,
     Closed(u64),
     DetailsOpened,
+    DetailsClosed,
 }
 
 fn kind(r: &UiRequest) -> Req {
@@ -446,7 +448,8 @@ fn kind(r: &UiRequest) -> Req {
         UiRequest::CheckText { .. } => Req::CheckText,
         UiRequest::OpenUrl { .. } => Req::OpenUrl,
         UiRequest::Closed { seq } => Req::Closed(*seq),
-        UiRequest::DetailsOpened => Req::DetailsOpened,
+        UiRequest::DetailsOpened { .. } => Req::DetailsOpened,
+        UiRequest::DetailsClosed { .. } => Req::DetailsClosed,
     }
 }
 

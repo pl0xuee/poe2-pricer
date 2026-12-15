@@ -294,7 +294,7 @@ league = {league}
 
 # Hyprland window class of the game (see `hyprctl activewindow` while the game is focused).
 game_window_class = {class}
-# Alternative match: the game is also detected when its window title contains this.
+# Alternative match: the game is also detected when its window title is exactly this.
 game_window_title = {title}
 
 # First line of copied item text. Change for localized game clients.

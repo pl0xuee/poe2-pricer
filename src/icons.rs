@@ -113,7 +113,7 @@ pub struct IconStore {
 impl IconStore {
     pub fn new(dir: PathBuf, base: &str, static_json: &str, user_agent: &str) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
-            .user_agent(user_agent)
+            .user_agent(crate::trade::client::sanitize_header_value(user_agent))
             .timeout(Duration::from_secs(5))
             .build()?;
         Ok(Self { dir, base: base.trim_end_matches('/').to_string(), paths: image_paths(static_json), http })

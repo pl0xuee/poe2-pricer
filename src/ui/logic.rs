@@ -44,6 +44,30 @@ pub fn currency_short(id: &str) -> &str {
     }
 }
 
+/// Full display name for a trade currency id ("exalted" → "Exalted Orb"). Unknown ids fall
+/// back to the short name.
+pub fn currency_name(id: &str) -> &str {
+    match id {
+        "exalted" => "Exalted Orb",
+        "divine" => "Divine Orb",
+        "chaos" => "Chaos Orb",
+        "regal" => "Regal Orb",
+        "alch" => "Orb of Alchemy",
+        "annul" => "Orb of Annulment",
+        "vaal" => "Vaal Orb",
+        "mirror" => "Mirror of Kalandra",
+        "chance" => "Orb of Chance",
+        "aug" => "Orb of Augmentation",
+        "transmute" => "Orb of Transmutation",
+        "wisdom" => "Scroll of Wisdom",
+        "artificers" => "Artificer's Orb",
+        "gcp" => "Gemcutter's Prism",
+        "bauble" => "Glassblower's Bauble",
+        "fracturing-orb" => "Fracturing Orb",
+        other => currency_short(other),
+    }
+}
+
 /// Trim a fixed-point decimal string: "12.50" → "12.5", "3.00" → "3". Strings without a
 /// decimal point are returned unchanged.
 fn trim_decimal(s: String) -> String {
@@ -582,7 +606,20 @@ pub fn parse_min(text: &str) -> Result<Option<f64>, InvalidNumber> {
     }
     let t = t.strip_suffix('%').unwrap_or(t).trim_end();
     let t = t.strip_prefix('+').unwrap_or(t);
-    let t = t.replace(',', ".");
+    // "1,000" and "1,000.5" use commas as thousands separators; "12,5" uses one as the
+    // decimal point.
+    let t = match t.matches(',').count() {
+        0 => t.to_string(),
+        1 if !t.contains('.') => {
+            let after = t.split(',').nth(1).unwrap_or_default();
+            if after.len() == 3 && after.bytes().all(|b| b.is_ascii_digit()) {
+                t.replace(',', "")
+            } else {
+                t.replace(',', ".")
+            }
+        }
+        _ => t.replace(',', ""),
+    };
     match t.parse::<f64>() {
         Ok(v) if v.is_finite() => Ok(Some(v)),
         _ => Err(InvalidNumber),
@@ -863,6 +900,13 @@ mod tests {
         );
         assert_eq!(format_range(None, Some(&p(1.0, "exalted"))), None);
         assert_eq!(format_range(Some(&p(1.0, "exalted")), None), None);
+    }
+
+    #[test]
+    fn currency_names_are_spelled_out() {
+        assert_eq!(currency_name("exalted"), "Exalted Orb");
+        assert_eq!(currency_name("divine"), "Divine Orb");
+        assert_eq!(currency_name("some-new-thing"), "some-new-thing");
     }
 
     #[test]
@@ -1220,6 +1264,10 @@ mod tests {
         assert_eq!(parse_min("+75"), Ok(Some(75.0)));
         assert_eq!(parse_min("12.5%"), Ok(Some(12.5)));
         assert_eq!(parse_min("12,5"), Ok(Some(12.5)));
+        assert_eq!(parse_min("1,000"), Ok(Some(1000.0)));
+        assert_eq!(parse_min("1,000,000"), Ok(Some(1_000_000.0)));
+        assert_eq!(parse_min("1,234.5"), Ok(Some(1234.5)));
+        assert_eq!(parse_min("0,25"), Ok(Some(0.25)));
         assert_eq!(parse_min("-3"), Ok(Some(-3.0)));
         assert_eq!(parse_min("abc"), Err(InvalidNumber));
         assert_eq!(parse_min("1e999"), Err(InvalidNumber));
@@ -1262,6 +1310,7 @@ mod tests {
             gem_level_min: None,
             sockets_min: None,
             corrupted: None,
+            identified: None,
             filters: vec![
                 filter("pseudo.pseudo_total_life", true, Some(67.5)),
                 filter("explicit.stat_a", true, Some(7.2000000001)),

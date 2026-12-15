@@ -14,6 +14,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "gem_level_min": null,
     "sockets_min": null,
     "corrupted": false,
+    "identified": false,
     "filters": [],
     "count_min": null,
     "listing_status": "online"
@@ -24,6 +25,9 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "misc_filters": {
           "filters": {
             "corrupted": {
+              "option": "false"
+            },
+            "identified": {
               "option": "false"
             }
           }

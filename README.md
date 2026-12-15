@@ -218,7 +218,7 @@ you where).
 |---|---|---|
 | `league` | `"auto"` | League id, or `"auto"` for the current softcore trade league. |
 | `game_window_class` | `"steam_app_2694490"` | Hyprland window class of the game (Steam/Proton under XWayland). |
-| `game_window_title` | `"Path of Exile 2"` | The game is also detected when the window title contains this (Proton's Wayland driver uses a different class). |
+| `game_window_title` | `"Path of Exile 2"` | The game is also detected when the window title is exactly this (Proton's Wayland driver uses a different class). |
 | `item_header` | `"Item Class:"` | First line of copied item text. Change it for localized game clients. |
 | `roll_tolerance` | `0.9` | Stat filter minimum = rolled value × this. |
 | `listing_status` | `"online"` | `"online"`, `"securable"` (instant buyout) or `"any"`. |
@@ -287,9 +287,9 @@ A Hyprland `bind` takes the key everywhere; poe2-pricer passes it on to non-game
 
 **Wrong window class / the game is not detected.**
 Focus the game, then in a terminal run `sleep 3; hyprctl activewindow` and switch back to the
-game within 3 seconds. Use the `class:` value for `game_window_class` (or part of the
-`title:` for `game_window_title`) in `config.toml`. Note that the title match is a
-"contains" match, so a browser tab titled "Path of Exile 2 …" also counts as the game.
+game within 3 seconds. Use the `class:` value for `game_window_class` (or the
+`title:` for `game_window_title`) in `config.toml`. The title must match exactly, so a
+browser tab titled "Path of Exile 2 …" does not count as the game.
 
 **"rate limited, retry in N s".**
 The trade API limits searches per IP address: at the time of writing 5 per 10 seconds, 15

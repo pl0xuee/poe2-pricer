@@ -68,6 +68,11 @@ impl FakeDesktop {
 }
 
 impl Desktop for FakeDesktop {
+    async fn exec(&self, cmd: &str) -> Result<(), String> {
+        self.hypr()?;
+        self.log(format!("exec {cmd}"));
+        Ok(())
+    }
     async fn active_window(&self) -> Result<Option<ActiveWindow>, String> {
         self.hypr()?;
         Ok(self.0.lock().unwrap().window.clone())
@@ -196,6 +201,7 @@ fn plan_for(_item: &Item) -> QueryPlan {
         gem_level_min: None,
         sockets_min: None,
         corrupted: None,
+        identified: None,
         filters: vec![],
         count_min: None,
         listing_status: "online".into(),
@@ -365,6 +371,7 @@ fn game_window_matching() {
     let cfg = Config::default();
     assert!(is_game_window(&cfg, &game()));
     assert!(is_game_window(&cfg, &window("x", "Path of Exile 2", "0x1")));
+    assert!(!is_game_window(&cfg, &window("firefox", "Path of Exile 2 Trade — Mozilla Firefox", "0x1")));
     assert!(!is_game_window(&cfg, &window("kitty", "nvim", "0x1")));
     let empty = Config { game_window_class: String::new(), game_window_title: " ".into(), ..cfg };
     assert!(!is_game_window(&empty, &window("", "", "0x1")));
@@ -482,8 +489,21 @@ async fn details_with_and_without_card() {
     assert!(matches!(drain(&rx).as_slice(), [UiEvent::ShowDetails]));
     assert_eq!(d.calls().iter().filter(|c| c.contains("CTRL ALT, C")).count(), 1);
     // UI entered details mode → details submap (mouse clicks and hotkeys only).
-    core.handle_request(UiRequest::DetailsOpened).await;
+    let seq = core.showing.load(Ordering::Relaxed);
+    core.handle_request(UiRequest::DetailsOpened { seq }).await;
     assert_eq!(d.calls().last().unwrap(), "submap poe2-pricer-details");
+    // Back to compact (a toast replaced the editor): the card submap again.
+    core.handle_request(UiRequest::DetailsClosed { seq }).await;
+    assert_eq!(d.calls().last().unwrap(), "submap poe2-pricer");
+    // A late DetailsOpened after the card was closed is ignored (no submap without Esc).
+    command(&mut core, Command::Close).await;
+    let n = d.calls().len();
+    core.handle_request(UiRequest::DetailsOpened { seq }).await;
+    assert_eq!(d.calls().len(), n, "{:?}", d.calls());
+    // One from an older showing too.
+    command(&mut core, check()).await;
+    core.handle_request(UiRequest::DetailsOpened { seq: seq.wrapping_sub(1) }).await;
+    assert_ne!(d.calls().last().unwrap(), "submap poe2-pricer-details");
     // Nothing under the cursor → no ShowDetails.
     let d = FakeDesktop::with(Some(game()), None, None);
     let (mut core, rx) = setup(Config::default(), Some(d), Mode::Ok, 10);

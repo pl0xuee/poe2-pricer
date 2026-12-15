@@ -65,6 +65,8 @@ pub enum PriceError {
 pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(300);
 /// An "auto" league is re-resolved from a fresh league list this often.
 pub const LEAGUE_REFRESH: Duration = Duration::from_secs(3600);
+/// Retry delay after a failed league refresh.
+pub const LEAGUE_RETRY: Duration = Duration::from_secs(60);
 /// A league-related search error forces a refresh only when the last one is at least this old.
 const LEAGUE_HINT_MIN_AGE: Duration = Duration::from_secs(60);
 /// League used when "auto" cannot be resolved.
@@ -153,10 +155,14 @@ impl Engine {
         };
 
         let auto_league = is_auto_league(&cfg.league);
+        let mut league_failed = false;
         let (league, startup_notes) = if auto_league {
             match resolve_league(&client, &cfg.endpoints.realm).await {
                 Ok(r) => r,
                 Err(e) => {
+                    // Usually the network is not up yet (started at login): try again on
+                    // the first price check instead of an hour later.
+                    league_failed = true;
                     tracing::warn!("cannot load trade leagues: {e}");
                     let note = format!(
                         "could not load the league list ({e}); using {FALLBACK_LEAGUE} (set league in the config)"
@@ -176,7 +182,7 @@ impl Engine {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .unwrap_or_default();
-        let checked = Instant::now().checked_sub(list_age);
+        let checked = if league_failed { None } else { Instant::now().checked_sub(list_age) };
         let league = LeagueState { id: league, notes: startup_notes, checked, previous: Vec::new() };
         Ok(Self {
             cfg,
@@ -211,9 +217,9 @@ impl Engine {
     }
 
     /// Re-resolve an "auto" league when the last attempt is older than `league_refresh` (or a
-    /// search hinted that the league is gone). The trade client serves `data/leagues` from
-    /// disk for 24 h, so its cache file is set aside for the request and put back when the
-    /// request fails. On failure the current league is kept.
+    /// search hinted that the league is gone). The list is downloaded fresh, bypassing the
+    /// client's 24 h disk cache. On failure the current league is kept and the refresh is
+    /// retried after `LEAGUE_RETRY`.
     async fn refresh_league(&self) {
         if !self.auto_league {
             return;
@@ -226,14 +232,10 @@ impl Engine {
         if !due(&self.league_state()) {
             return;
         }
-        let path = self.client.data_cache_path(DataKind::Leagues);
-        let old = std::fs::read(&path).ok();
-        if old.is_some()
-            && let Err(e) = std::fs::remove_file(&path)
-        {
-            tracing::warn!("cannot refresh the league list cache {}: {e}", path.display());
-        }
-        let result = resolve_league(&self.client, &self.cfg.endpoints.realm).await;
+        let result = match self.client.leagues_fresh().await {
+            Ok(list) => league_from_list(&list, &self.cfg.endpoints.realm),
+            Err(e) => Err(e),
+        };
         let mut st = self.league.write().unwrap_or_else(|e| e.into_inner());
         st.checked = Some(Instant::now());
         match result {
@@ -248,12 +250,10 @@ impl Engine {
             }
             Err(e) => {
                 tracing::warn!("cannot refresh trade leagues: {e}; keeping {}", st.id);
-                if let Some(body) = old
-                    && !path.exists()
-                    && let Err(e) = std::fs::write(&path, body)
-                {
-                    tracing::warn!("cannot restore {}: {e}", path.display());
-                }
+                // Due again after LEAGUE_RETRY rather than a full refresh interval.
+                st.checked = Instant::now()
+                    .checked_sub(self.league_refresh.saturating_sub(LEAGUE_RETRY))
+                    .or(st.checked);
             }
         }
     }
@@ -465,8 +465,12 @@ fn is_auto_league(league: &str) -> bool {
 
 /// Current trade league from the league list, with a note when falling back to Standard.
 async fn resolve_league(client: &TradeClient, realm: &str) -> Result<(String, Vec<String>), TradeError> {
-    let list = client.leagues().await?;
-    Ok(match pick_league(&list, realm) {
+    league_from_list(&client.leagues().await?, realm)
+}
+
+/// Pick the league from a list, or fall back to Standard with a note.
+fn league_from_list(list: &[League], realm: &str) -> Result<(String, Vec<String>), TradeError> {
+    Ok(match pick_league(list, realm) {
         Some(l) => (l, Vec::new()),
         None => (
             FALLBACK_LEAGUE.to_string(),
@@ -585,20 +589,28 @@ pub fn build_listings(
     cfg: &Config,
     notes: &mut Vec<String>,
 ) -> PricedListings {
+    // A listed price is for the whole stack; compare per-unit prices.
+    let mut stacked = false;
     let raw: Vec<(Price, Option<String>, String)> = fetched
         .iter()
         .filter_map(|r| {
             let p = r.listing.price.as_ref()?;
             let currency = p.currency.trim();
-            (p.amount.is_finite() && p.amount > 0.0 && !currency.is_empty()).then(|| {
+            let stack = r.item.get("stackSize").and_then(|v| v.as_u64()).filter(|n| *n > 1);
+            stacked |= stack.is_some();
+            let amount = p.amount / stack.unwrap_or(1) as f64;
+            (amount.is_finite() && amount > 0.0 && !currency.is_empty()).then(|| {
                 (
-                    Price { amount: p.amount, currency: currency.to_string() },
+                    Price { amount, currency: currency.to_string() },
                     r.listing.indexed.clone(),
                     r.listing.account.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
                 )
             })
         })
         .collect();
+    if stacked {
+        notes.push("stacked listings shown per unit".into());
+    }
     let unpriced = fetched.len() - raw.len();
     if unpriced > 0 {
         notes.push(format!("{unpriced} listing(s) without a usable price ignored"));

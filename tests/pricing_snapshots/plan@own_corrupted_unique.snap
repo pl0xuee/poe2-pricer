@@ -14,6 +14,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "gem_level_min": null,
     "sockets_min": 1,
     "corrupted": true,
+    "identified": null,
     "filters": [
       {
         "stat_id": "rune.stat_3523867985",

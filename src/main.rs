@@ -221,8 +221,8 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
         }
         (TriggerAction::Check, Some(p)) => Command::CheckText { text: read_input(Some(p))? },
         (_, Some(_)) => anyhow::bail!("--text can only be used with `trigger check`"),
-        (TriggerAction::Check, None) => Command::Check { forward },
-        (TriggerAction::Details, None) => Command::Details { forward },
+        (TriggerAction::Check, None) => Command::Check { forward: forward.clone() },
+        (TriggerAction::Details, None) => Command::Details { forward: forward.clone() },
         (TriggerAction::Close, None) => Command::Close,
         (TriggerAction::Click, None) => Command::Click,
         (TriggerAction::Ping, None) => Command::Ping,
@@ -241,17 +241,39 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
             Ok(ExitCode::from(code))
         }
         Err(e) => {
-            eprintln!("poe2-pricer: {e}");
-            if let ipc::IpcError::NotRunning { .. } = e {
-                notify("daemon not running — start it with: poe2-pricer daemon");
+            if let ipc::IpcError::NotRunning { .. } = e
+                && let Ok(h) = hypr::Hypr::from_env()
+            {
                 // The overlay submap may still be active from a daemon that died; leave it so
-                // Esc/Enter work again.
-                if let Ok(h) = hypr::Hypr::from_env() {
-                    let _ = rt.block_on(h.submap("reset"));
+                // Esc/Enter and the user's binds work again.
+                let _ = rt.block_on(h.submap("reset"));
+                // Without a daemon the hotkey must still reach other windows (Ctrl+D in a
+                // terminal or browser); only complain when it was pressed in the game.
+                if let Some(hk) = forward.as_deref()
+                    && rt.block_on(forward_unless_game(&h, hk))
+                {
+                    return Ok(ExitCode::from(EXIT_ERROR));
                 }
+                notify("daemon not running — start it with: poe2-pricer daemon");
             }
+            eprintln!("poe2-pricer: {e}");
             Ok(ExitCode::from(EXIT_ERROR))
         }
+    }
+}
+
+/// Send `hotkey` on to the focused window unless it is the game. True when forwarded.
+async fn forward_unless_game(h: &hypr::Hypr, hotkey: &str) -> bool {
+    let cfg = Config::load().unwrap_or_default();
+    let Ok(Some(w)) = h.active_window().await else {
+        return false;
+    };
+    if daemon::is_game_window(&cfg, &w) {
+        return false;
+    }
+    match hypr::split_hotkey(hotkey) {
+        Some((mods, key)) => h.send_shortcut(&mods, &key, &w.address).await.is_ok(),
+        None => false,
     }
 }
 

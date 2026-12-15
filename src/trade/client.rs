@@ -108,24 +108,8 @@ impl TradeClient {
         {
             return Ok(body.clone());
         }
-
-        let url = format!("{}/data/{}", self.api, kind.path());
-        let fetched = match self.execute(RequestKind::Data, self.http.get(&url)).await {
-            Ok(body) if is_json_object(&body) => Ok(body),
-            Ok(body) => Err(TradeError::Decode(format!(
-                "data/{} is not a JSON object: {}",
-                kind.path(),
-                truncate(&body, 120)
-            ))),
-            Err(e) => Err(e),
-        };
-        match fetched {
-            Ok(body) => {
-                if let Err(e) = write_atomic(&path, body.as_bytes()) {
-                    tracing::warn!("cannot write cache {}: {e}", path.display());
-                }
-                Ok(body)
-            }
+        match self.fetch_data(kind).await {
+            Ok(body) => Ok(body),
             Err(e) => match cached {
                 Some((body, _)) => {
                     tracing::warn!("data/{} refresh failed ({e}); using stale cache", kind.path());
@@ -136,8 +120,34 @@ impl TradeClient {
         }
     }
 
+    /// Download a data table, bypassing the disk cache (the cache is updated on success and
+    /// left alone on failure).
+    async fn fetch_data(&self, kind: DataKind) -> Result<String, TradeError> {
+        let path = self.data_cache_path(kind);
+        let url = format!("{}/data/{}", self.api, kind.path());
+        let body = self.execute(RequestKind::Data, self.http.get(&url)).await?;
+        if !is_json_object(&body) {
+            return Err(TradeError::Decode(format!(
+                "data/{} is not a JSON object: {}",
+                kind.path(),
+                truncate(&body, 120)
+            )));
+        }
+        if let Err(e) = write_atomic(&path, body.as_bytes()) {
+            tracing::warn!("cannot write cache {}: {e}", path.display());
+        }
+        Ok(body)
+    }
+
     pub async fn leagues(&self) -> Result<Vec<League>, TradeError> {
         let body = self.data(DataKind::Leagues).await?;
+        let list: ResultList<League> = decode(&body)?;
+        Ok(list.result)
+    }
+
+    /// The league list straight from the server (no cache, no stale fallback).
+    pub async fn leagues_fresh(&self) -> Result<Vec<League>, TradeError> {
+        let body = self.fetch_data(DataKind::Leagues).await?;
         let list: ResultList<League> = decode(&body)?;
         Ok(list.result)
     }
@@ -289,7 +299,7 @@ fn truncate(s: &str, max: usize) -> &str {
 
 /// Header values cannot contain control characters; a contact string with e.g. a newline must
 /// not make the client unbuildable.
-fn sanitize_header_value(s: &str) -> String {
+pub(crate) fn sanitize_header_value(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 

@@ -59,6 +59,7 @@ const HELP_TEXT_PREFIXES: &[&str] = &[
     "Place into",
     "Place one or more",
     "Place in",
+    "Place this",
     "Travel to",
     "Socket into",
     "Socket this",
@@ -455,7 +456,9 @@ fn parse_properties(item: &mut Item, section: &[&str]) {
         let value = value.trim().to_string();
 
         match name {
+            // Catalyst quality copies as "Quality (Attack Modifiers): +20%".
             "Quality" => item.quality = leading_u32(&value),
+            n if n.starts_with("Quality (") => item.quality = leading_u32(&value),
             "Stack Size" => item.stack_size = parse_stack_size(&value),
             "Level" if item.rarity == Rarity::Gem => item.gem_level = leading_u32(&value),
             "Waystone Tier" | "Map Tier" => item.map_tier = leading_u32(&value),

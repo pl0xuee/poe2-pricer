@@ -93,6 +93,7 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
         gem_level_min: None,
         sockets_min: None,
         corrupted: corrupted_filter(item),
+        identified: item.unidentified.then_some(false),
         filters: Vec::new(),
         count_min: None,
         listing_status: status_option(&cfg.listing_status).to_string(),
@@ -199,6 +200,9 @@ pub fn to_search_json(plan: &QueryPlan) -> Value {
     if let Some(c) = plan.corrupted {
         misc_f.insert("corrupted".into(), json!({"option": if c { "true" } else { "false" }}));
     }
+    if let Some(i) = plan.identified {
+        misc_f.insert("identified".into(), json!({"option": if i { "true" } else { "false" }}));
+    }
 
     let mut filters = Map::new();
     for (key, group) in [("type_filters", type_f), ("equipment_filters", equip_f), ("misc_filters", misc_f)] {
@@ -225,8 +229,9 @@ pub fn widen(plan: &QueryPlan) -> Option<(QueryPlan, String)> {
 ///   `(min, max) == bounds(value, tolerance)`) gets `bounds(value, tolerance − 0.1)`
 ///   (0.9 × roll → 0.8 × roll; small whole values stay exact); an edited filter, or one without
 ///   a value, has its bounds × [`WIDEN_FACTOR`], again keeping small whole values exact;
-/// - non-unique equipment searched by category drops the exact base type (not waystones:
-///   their base type is the tier);
+/// - magic/rare equipment with enabled mod filters, searched by category, drops the exact
+///   base type (not white items, which are priced by their base, and not waystones: their
+///   base type is the tier);
 /// - uniques drop the socket minimum; gems drop the quality minimum.
 ///
 /// Returns the new plan and a short description of what changed.
@@ -277,8 +282,12 @@ pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String
     }
 
     match p.rarity {
-        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare)
-            if p.category.is_some() && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
+        // Only with mods to search for: without them, "any base in the category" prices the
+        // cheapest junk instead of this item (white bases are priced by their base type).
+        Some(Rarity::Magic | Rarity::Rare)
+            if enabled > 0
+                && p.category.is_some()
+                && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
         {
             if let Some(base) = p.base_type.take() {
                 changes.push(format!("any base type (was {base})"));

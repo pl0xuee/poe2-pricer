@@ -3,7 +3,7 @@
 //! one and exits.
 
 use crate::protocol::{Command, Reply};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -103,6 +103,9 @@ pub async fn trigger(cmd: &Command) -> Result<Reply, IpcError> {
 pub struct IpcServer {
     listener: UnixListener,
     path: PathBuf,
+    /// Held for the daemon's lifetime: two daemons starting at once (systemd and the
+    /// Hyprland autostart) can't both probe, unlink and bind the socket.
+    _lock: std::fs::File,
 }
 
 impl IpcServer {
@@ -111,6 +114,21 @@ impl IpcServer {
     /// or answers garbage owns the socket and we refuse to start. Non-socket files are never
     /// removed.
     pub async fn bind(path: &Path) -> Result<Self, IpcError> {
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&lock_path)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(IpcError::AlreadyRunning(path.display().to_string()));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
         match std::fs::symlink_metadata(path) {
             Ok(meta) => {
                 if !meta.file_type().is_socket() {
@@ -139,7 +157,7 @@ impl IpcServer {
         if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
             tracing::warn!("cannot restrict permissions of {}: {e}", path.display());
         }
-        Ok(Self { listener, path: path.to_path_buf() })
+        Ok(Self { listener, path: path.to_path_buf(), _lock: lock })
     }
 
     pub fn path(&self) -> &Path {
@@ -347,6 +365,18 @@ mod tests {
         tokio::spawn(async move { server.serve(tx).await });
         let r = send(&path, &Command::Ping, Duration::from_millis(500)).await.unwrap();
         assert_eq!(r, ping_reply());
+    }
+
+    #[tokio::test]
+    async fn second_daemon_is_refused_by_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        let first = IpcServer::bind(&path).await.unwrap();
+        // Even with the socket file gone (nothing to probe), the lock refuses a second bind.
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(IpcServer::bind(&path).await, Err(IpcError::AlreadyRunning(_))));
+        drop(first);
+        assert!(IpcServer::bind(&path).await.is_ok());
     }
 
     #[tokio::test]

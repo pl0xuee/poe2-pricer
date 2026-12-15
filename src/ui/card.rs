@@ -169,6 +169,24 @@ fn price_widget(amount: &str, currency: &str, px: i32, classes: &[&str]) -> gtk:
     b
 }
 
+/// "12 [icon] Exalted Orb": a price with the currency's full name after the icon.
+fn named_price_widget(amount: &str, currency: &str, px: i32, classes: &[&str]) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+    b.add_css_class("price");
+    b.set_valign(gtk::Align::Center);
+    let a = label(amount, classes);
+    a.set_wrap(false);
+    b.append(&a);
+    if crate::icons::cached(currency).is_some() {
+        b.append(&currency_widget(currency, px, classes));
+    }
+    let name = label(logic::currency_name(currency), &["currency-name"]);
+    name.set_wrap(false);
+    name.set_valign(gtk::Align::Center);
+    b.append(&name);
+    b
+}
+
 fn clear_box(b: &gtk::Box) {
     while let Some(child) = b.first_child() {
         b.remove(&child);
@@ -591,12 +609,20 @@ impl Card {
             self.reset_search_button();
         }
         self.set_title(item);
+        // A new check always restarts the "slow" hint, even if the card was already loading.
+        self.was_loading.set(false);
         self.sync();
     }
 
     pub fn show_result(&self, item: &Item, plan: &QueryPlan, result: &PriceResult) {
         self.stop_countdown();
         let base = result.plan.clone().unwrap_or_else(|| plan.clone());
+        // Re-checking the same item with the editor open (not a search from the editor):
+        // keep the user's edits instead of rebuilding the editor from the default plan.
+        let keep_editor = {
+            let st = self.state.borrow();
+            st.details && !st.searching && !st.rows.is_empty() && self.is_same_item(item)
+        };
         {
             let mut st = self.state.borrow_mut();
             st.kind = CardKind::Result;
@@ -606,8 +632,10 @@ impl Card {
         }
         self.set_title(item);
         self.render_result(result);
-        self.state.borrow_mut().plan = Some(base.clone());
-        self.build_editor(&base);
+        if !keep_editor {
+            self.state.borrow_mut().plan = Some(base.clone());
+            self.build_editor(&base);
+        }
         self.reset_search_button();
         self.sync();
     }
@@ -716,7 +744,7 @@ impl Card {
             .set_visible(kind == CardKind::Error && st.countdown);
         self.result_box.set_visible(kind == CardKind::Result);
         let details_btn = kind == CardKind::Result && !st.details && st.plan.is_some();
-        let trade_btn = kind == CardKind::Result && st.trade_url.is_some();
+        let trade_btn = kind == CardKind::Result && !st.searching && st.trade_url.is_some();
         self.details_btn.set_visible(details_btn);
         self.trade_btn.set_visible(trade_btn);
         self.actions.set_visible(details_btn || trade_btn);
@@ -743,7 +771,7 @@ impl Card {
         match &result.estimate {
             Some(p) => {
                 let amount = format!("~{}", logic::format_amount(p.amount));
-                self.hero.append(&price_widget(&amount, &p.currency, 34, &["estimate"]));
+                self.hero.append(&named_price_widget(&amount, &p.currency, 34, &["estimate"]));
             }
             None => {
                 let text = if result.total_listed == Some(0) {
@@ -800,7 +828,7 @@ impl Card {
                 row.set_tooltip_text(Some("Not in the estimate: suspiciously cheap"));
             }
             let amount = logic::format_amount(l.price.amount);
-            row.append(&price_widget(&amount, &l.price.currency, 18, &["listing-price"]));
+            row.append(&named_price_widget(&amount, &l.price.currency, 18, &["listing-price"]));
             if let Some(n) = l.normalized.as_ref().filter(|n| n.currency != l.price.currency) {
                 let amount = format!("≈{}", logic::format_amount(n.amount));
                 row.append(&price_widget(&amount, &n.currency, 14, &["muted"]));

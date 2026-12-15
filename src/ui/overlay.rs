@@ -211,6 +211,11 @@ impl Overlay {
                     self.flip_y.set(None);
                 }
                 self.showing.borrow_mut().start(seq);
+                if keep_details {
+                    // The core entered the card submap (Esc/Enter bound) for the new check;
+                    // the editor still has the keyboard, so switch it back.
+                    send_request(&self.requests, UiRequest::DetailsOpened { seq });
+                }
                 self.card.show_loading(&item);
                 self.show();
                 let secs = if self.timeout_s == 0 {
@@ -247,10 +252,10 @@ impl Overlay {
                     tracing::debug!("late error for a closed check; not shown");
                     return;
                 }
-                if !pending {
+                if !pending && self.leave_details() {
                     // Not the answer to the shown check: a standalone message, which
                     // starts compact (no editor, no keyboard grab).
-                    self.leave_details();
+                    self.details_closed();
                 }
                 self.show();
                 self.arm_timer(self.timeout_s);
@@ -263,10 +268,13 @@ impl Overlay {
                 if let Some(a) = anchor {
                     *self.anchor.borrow_mut() = Some(a);
                 }
-                self.leave_details();
+                let was_details = self.leave_details();
                 self.details_pending.set(false);
                 self.flip_y.set(None);
                 self.showing.borrow_mut().start(seq);
+                if was_details {
+                    self.details_closed();
+                }
                 self.card.show_toast(&message);
                 self.show();
                 self.arm_timer(TOAST_TIMEOUT_S);
@@ -433,17 +441,27 @@ impl Overlay {
         }
         self.show();
         if !was {
-            send_request(&self.requests, UiRequest::DetailsOpened);
+            let seq = self.showing.borrow().seq();
+            send_request(&self.requests, UiRequest::DetailsOpened { seq });
         }
     }
 
-    fn leave_details(&self) {
-        if self.details.replace(false) {
+    /// Leave details mode (keyboard back to the game). True if it was in details mode.
+    fn leave_details(&self) -> bool {
+        let was = self.details.replace(false);
+        if was {
             self.card.set_details(false);
             if self.layer {
                 self.window.set_keyboard_mode(KeyboardMode::None);
             }
         }
+        was
+    }
+
+    /// Details mode ended but a card stays up: tell the core so Esc is bound again.
+    fn details_closed(&self) {
+        let seq = self.showing.borrow().seq();
+        send_request(&self.requests, UiRequest::DetailsClosed { seq });
     }
 
     /// Single close path: hides the window and, when `notify` (closed by the user or the

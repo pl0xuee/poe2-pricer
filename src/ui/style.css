@@ -338,6 +338,15 @@ window.poe2-pricer-overlay.background {
 .poe-card image.currency-icon {
   -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
+.poe-card label.currency-name {
+  color: #c9b48a;
+  margin-left: 2px;
+}
+.poe-card .hero label.currency-name {
+  font-size: 15px;
+  font-weight: bold;
+  color: @poepc_gold;
+}
 .poe-card .hero {
   padding: 2px 0;
 }

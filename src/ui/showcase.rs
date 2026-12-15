@@ -51,6 +51,7 @@ fn plan(base: Option<&str>, filters: Vec<StatFilter>) -> QueryPlan {
         gem_level_min: None,
         sockets_min: None,
         corrupted: None,
+        identified: None,
         count_min: None,
         filters,
         listing_status: "online".into(),

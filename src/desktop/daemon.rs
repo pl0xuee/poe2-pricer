@@ -12,7 +12,7 @@
 
 use crate::config::Config;
 use crate::desktop::hypr::{self, ActiveWindow, CursorPos, Hypr, Monitor};
-use crate::desktop::{clip, ipc, report};
+use crate::desktop::{clip, ipc, report, setup};
 use crate::model::{Item, PriceResult, QueryPlan};
 use crate::parser::ParseError;
 use crate::pricing::{Engine, PriceError};
@@ -130,6 +130,9 @@ pub(crate) trait Desktop: Send + Sync + 'static {
     async fn monitors(&self) -> Result<Vec<Monitor>, String>;
     async fn send_shortcut(&self, mods: &str, key: &str, address: &str) -> Result<(), String>;
     async fn submap(&self, name: &str) -> Result<(), String>;
+    /// Run a shell command through Hyprland (so it is not our child: a browser started from
+    /// the overlay must not live in the daemon's systemd cgroup).
+    async fn exec(&self, cmd: &str) -> Result<(), String>;
     async fn clip_read(&self) -> Result<Option<String>, String>;
     async fn clip_clear(&self) -> Result<(), String>;
     async fn clip_write(&self, text: String) -> Result<(), String>;
@@ -172,6 +175,9 @@ impl Desktop for RealDesktop {
     async fn submap(&self, name: &str) -> Result<(), String> {
         self.hypr()?.submap(name).await.map_err(|e| e.to_string())
     }
+    async fn exec(&self, cmd: &str) -> Result<(), String> {
+        self.hypr()?.exec(cmd).await.map_err(|e| e.to_string())
+    }
     async fn clip_read(&self) -> Result<Option<String>, String> {
         clip::read_text().await.map_err(|e| e.to_string())
     }
@@ -204,10 +210,12 @@ enum PricerState<P> {
 
 /// Is this the game window? Class must match exactly, or the title contain the configured
 /// title. Empty config values never match.
+/// The class must match, or the whole window title (an exact match, so a browser tab named
+/// "Path of Exile 2 Trade" is not mistaken for the game).
 pub fn is_game_window(cfg: &Config, w: &ActiveWindow) -> bool {
     let class = cfg.game_window_class.trim();
     let title = cfg.game_window_title.trim();
-    (!class.is_empty() && w.class == class) || (!title.is_empty() && w.title.contains(title))
+    (!class.is_empty() && w.class == class) || (!title.is_empty() && w.title.trim() == title)
 }
 
 /// UI event for a failed pricing run.
@@ -671,6 +679,20 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         }
     }
 
+    /// Open a web URL: through Hyprland's exec when available (the browser then belongs to
+    /// the session, not to the daemon's service), else `xdg-open` directly.
+    async fn open_url(&self, url: &str) -> Result<(), String> {
+        let u = web_url(url)?;
+        if let Some(d) = &self.desktop {
+            let cmd = format!("xdg-open {}", setup::shell_quote(u));
+            match d.exec(&cmd).await {
+                Ok(()) => return Ok(()),
+                Err(e) => tracing::debug!("exec through Hyprland failed ({e}); running xdg-open"),
+            }
+        }
+        open_url(u)
+    }
+
     pub(crate) async fn handle_request(&mut self, req: UiRequest) {
         match req {
             UiRequest::Search { item, plan } => match self.ready() {
@@ -685,7 +707,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 let _ = self.start_check(&text, None, enter).await;
             }
             UiRequest::OpenUrl { url } => {
-                if let Err(e) = open_url(&url) {
+                if let Err(e) = self.open_url(&url).await {
                     tracing::warn!("{e}");
                     self.error(e);
                 }
@@ -694,7 +716,25 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 self.close(false).await
             }
             UiRequest::Closed { seq } => tracing::debug!(seq, "ignoring Closed for an older showing"),
-            UiRequest::DetailsOpened => self.enter(SUBMAP_DETAILS).await,
+            // Stale (the card it belonged to was closed or replaced): ignore, or the user would
+            // sit in a submap without Esc while nothing is shown.
+            UiRequest::DetailsOpened { seq } | UiRequest::DetailsClosed { seq }
+                if seq != self.showing.load(Ordering::Relaxed) =>
+            {
+                tracing::debug!(seq, "ignoring details mode change for an older showing")
+            }
+            UiRequest::DetailsOpened { .. } => {
+                if self.shown.is_some() {
+                    self.enter(SUBMAP_DETAILS).await;
+                }
+            }
+            UiRequest::DetailsClosed { .. } => {
+                if self.shown.is_some() {
+                    self.enter_submap().await;
+                } else {
+                    self.leave_submap().await;
+                }
+            }
         }
     }
 
@@ -757,12 +797,19 @@ fn capitalize(s: &str) -> String {
     }
 }
 
+/// The URL if it is http(s), else the error to show.
+fn web_url(url: &str) -> Result<&str, String> {
+    let u = url.trim();
+    if u.starts_with("https://") || u.starts_with("http://") {
+        Ok(u)
+    } else {
+        Err(format!("Refusing to open non-web URL {u:?}"))
+    }
+}
+
 /// Open an http(s) URL with `xdg-open`, detached from the daemon's process group.
 fn open_url(url: &str) -> Result<(), String> {
-    let u = url.trim();
-    if !(u.starts_with("https://") || u.starts_with("http://")) {
-        return Err(format!("Refusing to open non-web URL {u:?}"));
-    }
+    let u = web_url(url)?;
     let mut cmd = tokio::process::Command::new("xdg-open");
     cmd.arg(u)
         .stdin(std::process::Stdio::null())

@@ -541,3 +541,10 @@ fn armour_defences_are_computed() {
                    --------\nItem Level: 80";
     assert_eq!(derived_stats(&parse_item(sceptre).unwrap()).spirit, Some(152.0));
 }
+
+#[test]
+fn catalyst_quality_is_read() {
+    let text = "Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nQuality (Attack Modifiers): +20% (augmented)\n--------\nItem Level: 80\n--------\n+30% to Fire Resistance\n";
+    let item = parse_item(text).unwrap();
+    assert_eq!(item.quality, Some(20));
+}

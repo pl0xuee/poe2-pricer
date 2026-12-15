@@ -87,7 +87,10 @@ pub enum UiRequest {
     /// the one of the last `Loading`/`Toast` the UI saw: a `Closed` that crossed a newer
     /// showing (sent before the UI got it) is stale and ignored by the core.
     Closed { seq: u64 },
-    /// UI entered details mode (keyboard exclusive); core switches to the details submap
-    /// (mouse clicks and the hotkeys only, so typed keys reach the editor).
-    DetailsOpened,
+    /// UI entered details mode (keyboard exclusive) for showing `seq`; core switches to the
+    /// details submap (mouse clicks and the hotkeys only, so typed keys reach the editor).
+    DetailsOpened { seq: u64 },
+    /// UI left details mode but still shows a card (a toast or message replaced it): core
+    /// goes back to the card submap, where Esc closes it.
+    DetailsClosed { seq: u64 },
 }
