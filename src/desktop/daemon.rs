@@ -87,21 +87,16 @@ impl Pricer for Engine {
     fn plan(&self, item: &Item) -> QueryPlan {
         Engine::plan(self, item)
     }
-    fn price(
-        &self,
-        item: &Item,
-        plan: &QueryPlan,
-    ) -> impl Future<Output = Result<PriceResult, PriceError>> + Send {
-        async move {
-            let result = Engine::price(self, item, plan).await?;
-            // Fetch any currency icon this result shows that isn't cached yet (normally
-            // none: the common ones are fetched at startup). Never hold the price up long.
-            if let Some(store) = crate::icons::global() {
-                let ids = crate::icons::result_currencies(&result);
-                let _ = tokio::time::timeout(std::time::Duration::from_millis(1500), store.ensure(ids)).await;
-            }
-            Ok(result)
+    async fn price(&self, item: &Item, plan: &QueryPlan) -> Result<PriceResult, PriceError> {
+        let result = Engine::price(self, item, plan).await?;
+        // Fetch any currency icon this result shows that isn't cached yet (normally none:
+        // the common ones are fetched at startup). Never hold the price up for long.
+        if let Some(store) = crate::icons::global() {
+            let ids = crate::icons::result_currencies(&result);
+            let wait = std::time::Duration::from_millis(1500);
+            let _ = tokio::time::timeout(wait, store.ensure(ids)).await;
         }
+        Ok(result)
     }
 }
 

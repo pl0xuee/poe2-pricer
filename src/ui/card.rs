@@ -184,6 +184,8 @@ fn toggle_group<T: Copy>(choices: &[(T, &str)]) -> (gtk::Box, Vec<(T, gtk::Toggl
 fn option_row(title: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let l = label(title, &["muted"]);
+    // Short fixed captions: never break them mid-word to make room for the control.
+    l.set_wrap(false);
     l.set_hexpand(true);
     l.set_valign(gtk::Align::Center);
     row.append(&l);
@@ -218,7 +220,9 @@ impl Card {
         loading.add_css_class("loading");
         loading.set_halign(gtk::Align::Center);
         loading.append(&spinner);
-        loading.append(&label("Divining the price…", &["loading-text"]));
+        let loading_text = label("Divining the price…", &["loading-text"]);
+        loading_text.set_wrap(false);
+        loading.append(&loading_text);
         root.append(&loading);
 
         let message = label("", &[]);

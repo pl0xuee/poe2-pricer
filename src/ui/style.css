@@ -82,6 +82,13 @@ window.poe-pc-overlay.background {
 .poe-card label.rarity-gem      { color: #2cc4bc; }
 .poe-card label.rarity-other    { color: @poepc_fg; }
 
+/* A faint glow in the rarity colour on the item name. */
+.poe-card label.title.rarity-magic    { text-shadow: 0 0 10px rgba(143, 147, 255, 0.35); }
+.poe-card label.title.rarity-rare     { text-shadow: 0 0 10px rgba(255, 255, 119, 0.25); }
+.poe-card label.title.rarity-unique   { text-shadow: 0 0 10px rgba(229, 136, 58, 0.40); }
+.poe-card label.title.rarity-gem      { text-shadow: 0 0 10px rgba(44, 196, 188, 0.35); }
+.poe-card label.title.rarity-currency { text-shadow: 0 0 10px rgba(214, 198, 154, 0.25); }
+
 /* ---- Ornamental divider ---- */
 
 .ornament {
