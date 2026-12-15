@@ -192,8 +192,18 @@ fn rare_body_armour() {
     assert_eq!(p.base_type.as_deref(), Some("Soldier Cuirass"));
     assert_eq!(p.category.as_deref(), Some("armour.chest"));
     assert_eq!(p.item_level_min, Some(80));
-    assert_eq!(p.corrupted, None);
+    // Uncorrupted: corrupted copies are excluded.
+    assert_eq!(p.corrupted, Some(false));
+    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "false");
     assert_eq!(p.sockets_min, None);
+    // +70 (explicit) and +256 (desecrated) to Armour are one explicit filter: 326 → 293.
+    let flat = filter(&p, "explicit.stat_3484657501");
+    assert_eq!((flat.min, flat.value, flat.enabled), (Some(293.0), Some(326.0), true));
+    assert_eq!(flat.label, "+326 to Armour");
+    // The desecrated mod is offered under its own id, disabled.
+    let des = filter(&p, "desecrated.stat_3484657501");
+    assert_eq!((des.min, des.enabled), (Some(230.0), false));
+    assert_eq!(des.label, "+256 to Armour (desecrated)");
     // "+32 to Strength" (T1) is folded into the strength total.
     let s = filter(&p, "pseudo.pseudo_total_strength");
     assert_eq!((s.min, s.enabled), (Some(28.0), true));
@@ -290,7 +300,7 @@ fn unique_focus() {
     let (_, p, body) = snapshot("unique_item");
     assert_eq!(p.name.as_deref(), Some("The Eternal Spark"));
     assert_eq!(p.base_type.as_deref(), Some("Crystal Focus"));
-    assert_eq!(p.corrupted, None);
+    assert_eq!(p.corrupted, Some(false));
     assert_eq!(p.sockets_min, None);
     assert_eq!(p.item_level_min, None);
     assert_eq!(p.filters.len(), 5);
@@ -299,7 +309,7 @@ fn unique_focus() {
     assert!(p.filters.iter().all(|f| !f.stat_id.starts_with("pseudo.")));
     assert_eq!(body["query"]["stats"], json!([{"type": "and", "filters": []}]));
     assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "unique");
-    assert!(body["query"]["filters"].get("misc_filters").is_none());
+    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "false");
 }
 
 #[test]
@@ -329,6 +339,8 @@ fn skill_gem() {
     assert_eq!(p.quality_min, Some(13));
     assert_eq!(p.sockets_min, None);
     assert!(p.filters.is_empty());
+    assert_eq!(p.corrupted, Some(false));
+    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "false");
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["gem_level"]["min"], 14);
     assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["quality"]["min"], 13);
     assert!(body["query"]["filters"]["type_filters"]["filters"].get("rarity").is_none());
@@ -406,13 +418,110 @@ fn widen_rare_steps() {
     assert_eq!(w.count_min, Some(n - 2));
     assert_eq!(w.base_type, None);
     assert_eq!(w.category.as_deref(), Some("armour.chest"));
-    // 129 × 8/9 = 114.67 → 114
-    assert_eq!(filter(&w, "explicit.stat_1062208444").min, Some(114.0));
+    // Recomputed from the roll: floor(144 × 0.8) = 115 (not 129 × 8/9 → 114).
+    assert_eq!(filter(&w, "explicit.stat_1062208444").min, Some(115.0));
+    // Strength total 32 → 25; flat Armour 326 → 260.
+    assert_eq!(filter(&w, "pseudo.pseudo_total_strength").min, Some(25.0));
+    assert_eq!(filter(&w, "explicit.stat_3484657501").min, Some(260.0));
     // Disabled filters are untouched.
     assert_eq!(filter(&w, "explicit.stat_1692879867").max, Some(-43.0));
     assert!(desc.contains("any base type (was Soldier Cuirass)"), "{desc}");
     assert!(desc.contains(&format!("{} of {n} mods required", n - 2)), "{desc}");
     assert!(desc.contains("80%"), "{desc}");
+}
+
+#[test]
+fn widen_keeps_small_whole_values_and_edited_bounds() {
+    let (_, mut p) = default_plan("own_plain_rare_amulet");
+    // +3 to Level of all … Skills: whole and small, stays 3 (not +2).
+    assert_eq!(filter(&p, "explicit.stat_124131830").min, Some(3.0));
+    let (w, _) = widen(&p).unwrap();
+    assert_eq!(filter(&w, "explicit.stat_124131830").min, Some(3.0));
+    // An edited bound (no longer the default for its value) is scaled by 8/9 instead.
+    let ele = p.filters.iter_mut().find(|f| f.stat_id == "pseudo.pseudo_total_elemental_resistance").unwrap();
+    ele.min = Some(45.0);
+    let (w, _) = widen(&p).unwrap();
+    assert_eq!(filter(&w, "pseudo.pseudo_total_elemental_resistance").min, Some(40.0));
+    // Same with the small-whole guard: an edited 5 stays 5.
+    let lvl = p.filters.iter_mut().find(|f| f.stat_id == "explicit.stat_124131830").unwrap();
+    lvl.min = Some(5.0);
+    let (w, _) = widen(&p).unwrap();
+    assert_eq!(filter(&w, "explicit.stat_124131830").min, Some(5.0));
+}
+
+#[test]
+fn widen_uses_the_configured_tolerance() {
+    let it = item("armour_high_value_rare_item");
+    let cfg = Config { roll_tolerance: 1.0, ..Config::default() };
+    let p = plan(&it, ctx(), &cfg, LEAGUE);
+    assert_eq!(filter(&p, "explicit.stat_1062208444").min, Some(144.0));
+    let (w, desc) = query::widen_with(&p, 1.0).unwrap();
+    // floor(144 × 0.9) = 129.
+    assert_eq!(filter(&w, "explicit.stat_1062208444").min, Some(129.0));
+    assert!(desc.contains("90%"), "{desc}");
+}
+
+/// Explicit, fractured and desecrated lines of one stat become one explicit filter with the
+/// summed value; the special mods are also offered as disabled filters under their own ids.
+#[test]
+fn fractured_and_desecrated_merge_into_the_explicit_stat() {
+    let text = "Item Class: Body Armours
+Rarity: Rare
+Hate Pelt
+Soldier Cuirass
+--------
+Armour: 3075 (augmented)
+--------
+Item Level: 80
+--------
+{ Prefix Modifier \"Hardened\" (Tier: 1) — Defences }
++70(70-86) to Armour
+{ Prefix Modifier \"Unmoving\" (Tier: 2) — Defences }
++256(226-256) to Armour (desecrated)
+{ Prefix Modifier \"Reinforced\" (Tier: 3) — Defences }
++50(45-60) to Armour (fractured)
+--------
+Fractured Item
+";
+    let mut it = parse_item(text).unwrap();
+    ctx().enrich(&mut it);
+    let p = plan(&it, ctx(), &Config::default(), LEAGUE);
+    let ids: Vec<&str> = p.filters.iter().map(|f| f.stat_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["explicit.stat_3484657501", "desecrated.stat_3484657501", "fractured.stat_3484657501"],
+        "{:?}",
+        p.filters
+    );
+    // 70 + 256 + 50 = 376 → floor(338.4) = 338.
+    let f = filter(&p, "explicit.stat_3484657501");
+    assert_eq!((f.min, f.value, f.enabled), (Some(338.0), Some(376.0), true));
+    assert_eq!(f.label, "+376 to Armour");
+    assert!(!filter(&p, "desecrated.stat_3484657501").enabled);
+    assert!(!filter(&p, "fractured.stat_3484657501").enabled);
+    let body = to_search_json(&p);
+    assert_valid_body(&body);
+    assert_eq!(body["query"]["stats"][0]["filters"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn waystone_keeps_its_tier_and_ignores_difficulty_mods() {
+    let (_, p, body) = snapshot("rare_map");
+    assert_eq!(p.base_type.as_deref(), Some("Waystone (Tier 14)"));
+    assert_eq!(p.category.as_deref(), Some("map.waystone"));
+    assert_eq!(p.corrupted, None);
+    assert!(!p.filters.is_empty());
+    assert!(p.filters.iter().all(|f| !f.enabled), "{:?}", p.filters);
+    assert_eq!(p.count_min, None);
+    assert_eq!(body["query"]["stats"], json!([{"type": "and", "filters": []}]));
+    // Nothing to widen: the tier is never dropped.
+    assert!(widen(&p).is_none());
+    // A user-enabled mod is relaxed, the tier kept.
+    let mut edited = p.clone();
+    edited.filters[1].enabled = true;
+    if let Some((w, _)) = widen(&edited) {
+        assert_eq!(w.base_type.as_deref(), Some("Waystone (Tier 14)"));
+    }
 }
 
 #[test]
@@ -468,7 +577,7 @@ fn count_clamped_and_disabled_filters_left_out() {
 
 #[test]
 fn default_count_rule() {
-    let f = |enabled: bool| StatFilter { stat_id: "x".into(), label: "x".into(), enabled, min: None, max: None };
+    let f = |enabled: bool| StatFilter { stat_id: "x".into(), label: "x".into(), enabled, min: None, max: None, value: None };
     assert_eq!(query::default_count(&[f(true), f(true)]), None);
     assert_eq!(query::default_count(&[f(true), f(true), f(false)]), None);
     assert_eq!(query::default_count(&[f(true), f(true), f(true)]), Some(2));

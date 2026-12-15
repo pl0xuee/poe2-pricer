@@ -48,6 +48,7 @@ fn plan() -> QueryPlan {
         enabled,
         min,
         max: None,
+        value: None,
     };
     QueryPlan {
         league: "Standard".into(),

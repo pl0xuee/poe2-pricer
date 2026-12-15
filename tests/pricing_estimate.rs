@@ -42,9 +42,9 @@ fn close(a: f64, b: f64) -> bool {
 fn median_odd_and_even() {
     let e = estimate(&[4.0, 2.0, 3.0]).unwrap();
     assert_eq!(e, Estimate { median: 3.0, low: 2.0, high: 4.0, dropped: 0, used: 3 });
-    // 1 is below half of median(2, 3) = 2.5 → an outlier.
+    // A normal 1-2-3 spread is not price-fixing bait: nothing is dropped below 5 listings.
     let e = estimate(&[3.0, 1.0, 2.0]).unwrap();
-    assert_eq!(e, Estimate { median: 2.5, low: 2.0, high: 3.0, dropped: 1, used: 2 });
+    assert_eq!(e, Estimate { median: 2.0, low: 1.0, high: 3.0, dropped: 0, used: 3 });
     let e = estimate(&[5.0, 2.0, 4.0, 3.0]).unwrap();
     assert_eq!((e.median, e.dropped, e.used), (3.5, 0, 4));
     assert_eq!(estimate(&[5.0]).unwrap().median, 5.0);
@@ -55,19 +55,36 @@ fn median_odd_and_even() {
 }
 
 #[test]
-fn cheap_outliers_are_dropped_up_to_two() {
-    // 1 is below half of median(10, 10, 11, 12) = 10.5 → dropped; 2 likewise.
-    let e = estimate(&[1.0, 2.0, 10.0, 10.0, 11.0, 12.0]).unwrap();
-    assert_eq!((e.dropped, e.used, e.low, e.median, e.high), (2, 4, 10.0, 10.5, 12.0));
-    // At most two are dropped even if a third one is cheap too.
-    let e = estimate(&[1.0, 1.0, 1.0, 10.0, 10.0, 10.0, 10.0]).unwrap();
-    assert_eq!((e.dropped, e.low), (2, 1.0));
-    // Exactly half the median is kept (strictly below is an outlier).
-    let e = estimate(&[5.0, 10.0, 10.0]).unwrap();
-    assert_eq!(e.dropped, 0);
-    // With two prices nothing is dropped.
+fn two_listings_use_the_cheapest() {
+    // Live case: 15 ex and 5 div (751.5 ex). The mean (383 ex) matches no listing.
+    let e = estimate(&[751.5, 15.0]).unwrap();
+    assert_eq!(e, Estimate { median: 15.0, low: 15.0, high: 751.5, dropped: 0, used: 2 });
     let e = estimate(&[1.0, 100.0]).unwrap();
-    assert_eq!((e.dropped, e.median), (0, 50.5));
+    assert_eq!((e.dropped, e.median), (0, 1.0));
+}
+
+#[test]
+fn cheap_outliers_single_pass() {
+    // n = 6 < 8: at most one dropped; m = median of all = 10.
+    let e = estimate(&[1.0, 2.0, 10.0, 10.0, 11.0, 12.0]).unwrap();
+    assert_eq!((e.dropped, e.used, e.low, e.median, e.high), (1, 5, 2.0, 10.0, 12.0));
+    // A cluster of cheap prices agrees with itself: nothing dropped.
+    let e = estimate(&[1.0, 1.0, 1.0, 10.0, 10.0, 10.0, 10.0]).unwrap();
+    assert_eq!((e.dropped, e.low, e.median), (0, 1.0, 10.0));
+    let e = estimate(&[20.0, 20.0, 45.0, 50.0, 55.0, 60.0, 70.0, 80.0, 90.0, 100.0]).unwrap();
+    assert_eq!((e.dropped, e.median), (0, 57.5));
+    // Fewer than 5 listings: nothing dropped.
+    assert_eq!(estimate(&[5.0, 10.0, 10.0]).unwrap().dropped, 0);
+    assert_eq!(estimate(&[5.0, 12.0, 30.0]).unwrap().dropped, 0);
+    // [6, 17, 35, 36, 80]: m = 35; 6 is dropped, 17 is not looked at (n < 8).
+    let e = estimate(&[6.0, 17.0, 35.0, 36.0, 80.0]).unwrap();
+    assert_eq!((e.dropped, e.used, e.median), (1, 4, 35.5));
+    // n >= 8: up to two, both below half of the median of all.
+    let e = estimate(&[1.0, 2.0, 10.0, 10.0, 10.0, 11.0, 12.0, 13.0]).unwrap();
+    assert_eq!((e.dropped, e.used, e.low), (2, 6, 10.0));
+    // Exactly half the median is kept (strictly below is an outlier).
+    let e = estimate(&[5.0, 10.0, 10.0, 10.0, 10.0]).unwrap();
+    assert_eq!(e.dropped, 0);
     // Expensive listings are never "outliers".
     let e = estimate(&[10.0, 10.0, 10.0, 1000.0]).unwrap();
     assert_eq!((e.dropped, e.median, e.high), (0, 10.0, 1000.0));
@@ -82,11 +99,12 @@ fn only_the_cheapest_ten_count() {
 }
 
 #[test]
-fn captured_listings_convert_and_drop_the_cheap_regal() {
+fn captured_listings_convert_and_keep_the_cheap_regal() {
     let cfg = Config::default();
     let mut notes = Vec::new();
     let p = build_listings(&captured_fetch(), &rates(), &cfg, &mut notes);
-    // 1 regal = 0.002994 divine = 0.002994 * 150.6 exalted ≈ 0.45 ex: below half of 1 ex.
+    // 1 regal = 0.002994 divine = 0.002994 * 150.6 exalted ≈ 0.45 ex. With only 3 listings
+    // nothing is treated as an outlier.
     assert_eq!(p.listings.len(), 3);
     assert_eq!(p.listings[0].price.currency, "regal");
     let n0 = p.listings[0].normalized.as_ref().unwrap();
@@ -97,13 +115,24 @@ fn captured_listings_convert_and_drop_the_cheap_regal() {
     let est = p.estimate.unwrap();
     assert_eq!(est.currency, "exalted");
     assert!(close(est.amount, 1.0));
-    assert!(close(p.low.unwrap().amount, 1.0));
+    assert!(close(p.low.unwrap().amount, 0.002994 * 150.6));
     assert!(close(p.high.unwrap().amount, 1.0));
+    assert_eq!(notes, vec!["estimate from only 3 listing(s): low confidence".to_string()]);
+}
+
+#[test]
+fn low_confidence_note_counts_the_listings_used() {
+    // 5 listings, one dropped as an outlier: the estimate comes from 4.
+    let fetched: Vec<FetchResult> = [1.0, 30.0, 31.0, 32.0, 33.0].iter().map(|a| listing(*a, "exalted")).collect();
+    let mut notes = Vec::new();
+    let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(p.listings.len(), 5);
+    assert!(close(p.estimate.unwrap().amount, 31.5));
     assert_eq!(
         notes,
         vec![
             "ignored 1 suspiciously cheap listing(s) (below half the median)".to_string(),
-            "only 3 priced listing(s): low confidence".to_string(),
+            "estimate from only 4 listing(s): low confidence".to_string(),
         ]
     );
 }
@@ -118,7 +147,7 @@ fn listings_are_sorted_by_converted_price() {
     assert_eq!(cur, vec!["exalted", "divine", "chaos"]);
     assert!(close(p.listings[2].normalized.as_ref().unwrap().amount, 30.0 / 26.26 * 150.6));
     assert!(close(p.estimate.unwrap().amount, 150.6));
-    assert_eq!(notes, vec!["only 3 priced listing(s): low confidence".to_string()]);
+    assert_eq!(notes, vec!["estimate from only 3 listing(s): low confidence".to_string()]);
 }
 
 #[test]
@@ -155,7 +184,8 @@ fn unknown_currencies_and_missing_rates() {
     assert_eq!(p.listings.len(), 3);
     assert_eq!(p.listings[2].price.currency, "mystery-orb");
     assert!(p.listings[2].normalized.is_none());
-    assert!(close(p.estimate.unwrap().amount, 5.5));
+    // Two converted prices (5, 6): the estimate is the cheapest.
+    assert!(close(p.estimate.unwrap().amount, 5.0));
     assert!(notes.iter().any(|n| n.contains("1 listing(s) in a currency without a known rate")), "{notes:?}");
 
     // No rates at all but a single currency: summarized as listed.

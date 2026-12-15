@@ -878,6 +878,7 @@ mod tests {
             enabled,
             min,
             max: None,
+            value: None,
         }
     }
 

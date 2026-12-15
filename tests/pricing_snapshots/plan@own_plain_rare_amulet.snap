@@ -13,63 +13,87 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "quality_min": null,
     "gem_level_min": null,
     "sockets_min": null,
-    "corrupted": null,
+    "corrupted": false,
     "filters": [
       {
         "stat_id": "pseudo.pseudo_total_elemental_resistance",
         "label": "+54% total Elemental Resistance",
         "enabled": true,
         "min": 48.0,
-        "max": null
+        "max": null,
+        "value": 54.0
       },
       {
         "stat_id": "pseudo.pseudo_total_chaos_resistance",
         "label": "+17% total to Chaos Resistance",
         "enabled": true,
         "min": 15.0,
-        "max": null
+        "max": null,
+        "value": 17.0
       },
       {
         "stat_id": "pseudo.pseudo_total_mana",
         "label": "+90 total maximum Mana",
         "enabled": false,
         "min": 81.0,
-        "max": null
+        "max": null,
+        "value": 90.0
       },
       {
         "stat_id": "enchant.stat_2954116742|56776",
         "label": "Allocates Cooked",
         "enabled": false,
         "min": null,
-        "max": null
+        "max": null,
+        "value": null
       },
       {
         "stat_id": "implicit.stat_3917489142",
         "label": "18% increased Rarity of Items found",
         "enabled": false,
         "min": 16.0,
-        "max": null
+        "max": null,
+        "value": 18.0
       },
       {
         "stat_id": "explicit.stat_3981240776",
         "label": "+30 to Spirit",
         "enabled": true,
         "min": 27.0,
-        "max": null
+        "max": null,
+        "value": 30.0
       },
       {
         "stat_id": "explicit.stat_2974417149",
         "label": "29% increased Spell Damage",
         "enabled": false,
         "min": 26.0,
-        "max": null
+        "max": null,
+        "value": 29.0
+      },
+      {
+        "stat_id": "fractured.stat_4220027924",
+        "label": "+37% to Cold Resistance (fractured)",
+        "enabled": false,
+        "min": 33.0,
+        "max": null,
+        "value": 37.0
       },
       {
         "stat_id": "explicit.stat_124131830",
         "label": "+3 to Level of all Spell Skills",
         "enabled": true,
         "min": 3.0,
-        "max": null
+        "max": null,
+        "value": 3.0
+      },
+      {
+        "stat_id": "desecrated.stat_378817135",
+        "label": "+17% to Fire and Chaos Resistances (desecrated)",
+        "enabled": false,
+        "min": 15.0,
+        "max": null,
+        "value": 17.0
       }
     ],
     "count_min": 3,
@@ -78,6 +102,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
   "body": {
     "query": {
       "filters": {
+        "misc_filters": {
+          "filters": {
+            "corrupted": {
+              "option": "false"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "category": {

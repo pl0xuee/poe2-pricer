@@ -193,7 +193,9 @@ async fn rare_is_searched_fetched_and_estimated_then_cached() {
         r.trade_url.as_deref(),
         Some(format!("{}/trade2/search/poe2/{LEAGUE_PATH}/{}", server.uri(), search_id()).as_str())
     );
-    assert!(r.notes.iter().any(|n| n.contains("suspiciously cheap")), "{:?}", r.notes);
+    // Three listings: too few to call the cheap regal one an outlier.
+    assert!(!r.notes.iter().any(|n| n.contains("suspiciously cheap")), "{:?}", r.notes);
+    assert!(r.notes.iter().any(|n| n == "estimate from only 3 listing(s): low confidence"), "{:?}", r.notes);
 
     // Same search again within 60 s: served from memory (search/fetch expect(1)).
     let r2 = e.price(&item, &plan).await.unwrap();
@@ -281,7 +283,7 @@ async fn fetch_failure_keeps_the_search_result() {
     Mock::given(method("POST"))
         .and(path(search_path()))
         .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
-        .expect(2)
+        .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -294,8 +296,59 @@ async fn fetch_failure_keeps_the_search_result() {
     assert_eq!(r.total_listed, Some(686));
     assert!(r.listings.is_empty());
     assert!(r.notes.iter().any(|n| n.starts_with("listings not loaded:")), "{:?}", r.notes);
-    // Incomplete results are not cached: the second call searches again.
+    // The search response is cached; the second call only redoes the fetch.
     let _ = e.price(&item, &plan).await.unwrap();
+}
+
+#[tokio::test]
+async fn rate_limit_on_the_widening_search_is_an_error() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("armour_high_value_rare_item")).unwrap();
+    let plan = e.plan(&item);
+    let (wider, _) = poe_pc::pricing::query::widen(&plan).unwrap();
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&plan)))
+        .respond_with(json_resp(200, json!({"id": "nothing", "result": [], "total": 0}).to_string()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&wider)))
+        .respond_with(ResponseTemplate::new(429).append_header("Retry-After", "20"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    match e.price(&item, &plan).await {
+        Err(PriceError::Trade(TradeError::RateLimited { retry_after_s })) => assert_eq!(retry_after_s, 20),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn rate_limit_on_the_fetch_is_an_error() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    let plan = e.plan(&item);
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/trade2/fetch/"))
+        .respond_with(ResponseTemplate::new(429).append_header("Retry-After", "7"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    match e.price(&item, &plan).await {
+        Err(PriceError::Trade(TradeError::RateLimited { retry_after_s })) => assert_eq!(retry_after_s, 7),
+        other => panic!("unexpected {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -339,4 +392,95 @@ async fn currency_without_ninja_price_uses_trade() {
     assert_eq!(r.estimate.as_ref().map(|p| (p.amount, p.currency.as_str())), Some((1.0, "exalted")));
     assert!(r.listings[2].normalized.is_none() && r.listings[2].price.currency == "regal");
     assert!(r.notes.iter().any(|n| n.starts_with("1 listing(s) in a currency without a known rate")), "{:?}", r.notes);
+}
+
+#[tokio::test]
+async fn ordinary_support_gem_gets_no_poe_ninja_note() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse("Item Class: Support Gems\nRarity: Gem\nFaster Projectiles\n--------\nLevel: 1\n").unwrap();
+    let plan = e.plan(&item);
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&plan)))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 1).await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.source, PriceSource::Trade);
+    assert!(!r.notes.iter().any(|n| n.contains("poe.ninja")), "{:?}", r.notes);
+}
+
+#[tokio::test]
+async fn edited_plan_for_a_ninja_item_searches_trade() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("own_stackable_currency")).unwrap();
+    let mut plan = e.plan(&item);
+    // Unedited: poe.ninja.
+    assert_eq!(e.price(&item, &plan).await.unwrap().source, PriceSource::Ninja);
+    // Edited in the details view ("Listed: Any"): a trade search with that plan.
+    plan.listing_status = "any".into();
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&plan)))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 1).await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.source, PriceSource::Trade);
+    assert_eq!(r.plan.as_ref(), Some(&plan));
+    assert!(!r.notes.iter().any(|n| n.contains("poe.ninja")), "{:?}", r.notes);
+}
+
+#[tokio::test]
+async fn auto_league_is_re_resolved_and_plans_follow_it() {
+    let server = MockServer::start().await;
+    for (kind, file) in [
+        ("stats", "trade_data_stats.json"),
+        ("items", "trade_data_items.json"),
+        ("static", "trade_data_static.json"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/trade2/data/{kind}")))
+            .respond_with(json_resp(200, read(&format!("tests/data/{file}"))))
+            .mount(&server)
+            .await;
+    }
+    let old = json!({"result": [{"id": "Old League", "realm": "poe2", "text": "Old League"}]}).to_string();
+    let new = json!({"result": [{"id": "New League", "realm": "poe2", "text": "New League"}]}).to_string();
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/leagues"))
+        .respond_with(json_resp(200, old))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/leagues"))
+        .respond_with(json_resp(200, new))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/search/poe2/New%20League"))
+        .respond_with(json_resp(200, json!({"id": "abc", "result": [], "total": 0}).to_string()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let e = Engine::new_with_cache_dir(config(&server.uri()), dir.path().join("cache")).await.unwrap();
+    assert_eq!(e.league(), "Old League");
+    let item = e.parse(&fixture_text("own_unidentified_unique")).unwrap();
+    let plan = e.plan(&item);
+    assert_eq!(plan.league, "Old League");
+    let e = e.with_league_refresh(std::time::Duration::ZERO);
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(e.league(), "New League");
+    assert_eq!(r.plan.as_ref().map(|p| p.league.as_str()), Some("New League"));
+    assert_eq!(e.plan(&item).league, "New League");
 }

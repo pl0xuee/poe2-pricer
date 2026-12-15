@@ -2,18 +2,20 @@
 //!
 //! # Default plans
 //!
-//! - **Unique**: `name` + `base_type`, rarity filter `unique`, `corrupted = Some(true)` only when
-//!   the item is corrupted, `sockets_min` = socket count when it has sockets. Every matched mod is
-//!   listed as a *disabled* filter (min = roll × tolerance) so the details view can enable it.
+//! - **Unique**: `name` + `base_type`, rarity filter `unique`, `corrupted = Some(item.corrupted)`
+//!   (an uncorrupted unique is not compared with cheaper corrupted copies; Exiled Exchange 2
+//!   sends `corrupted: false` too), `sockets_min` = socket count when it has sockets. Every
+//!   matched mod is listed as a *disabled* filter (min = roll × tolerance) so the details view
+//!   can enable it.
 //!   Unidentified uniques have no name and are searched by base type + rarity.
 //! - **Gem**: `base_type`, `gem_level_min` = level, `quality_min` when quality > 0,
-//!   `corrupted = Some(true)` when corrupted. No stat filters.
+//!   `corrupted = Some(item.corrupted)`. No stat filters.
 //! - **Normal / Magic / Rare**: `base_type` (the real base; `ParseContext::enrich` resolves magic
 //!   names) **and** trade `category`, `item_level_min = min(item_level, 82)` (item level 82 is
 //!   enough for every mod tier, so a higher floor would only hide equivalent items), rarity
 //!   filter `nonunique` for magic and rare items (like Exiled Exchange 2: magic and rare
 //!   listings with the same mods are comparable) and `normal` for normal items (a white base is
-//!   not priced like a rare of that base), `corrupted = Some(true)` only when corrupted.
+//!   not priced like a rare of that base), `corrupted = Some(item.corrupted)`.
 //!   Widening drops the base type and keeps the category.
 //!   - Pseudo totals: resistances, life, mana and attributes from implicit, explicit, fractured,
 //!     desecrated and crafted mods are summed into `pseudo.pseudo_total_*` filters (ids checked
@@ -26,15 +28,25 @@
 //!     Elemental, chaos and life totals are enabled; mana and attribute totals only when one of
 //!     their mods is tier 1–2. A total ≤ 0 is not created (its mods stay separate filters).
 //!   - Other matched mods: one filter per stat id (same-id mods summed, like the trade site
-//!     shows them), min = floor(value × tolerance); for negative values (a "reduced" line
-//!     matched to an "increased" stat) max = ceil(value × tolerance) instead, so lower stays
-//!     better. Integers are floored to integers, fractional values to one decimal; whole values
-//!     below 10 are kept exact (one unit is already more than the tolerance there).
+//!     shows them; fractured, desecrated and crafted mods use the explicit id when the trade
+//!     data has one, so they sum with a matching explicit mod, and fractured/desecrated mods
+//!     are also listed under their own id as a disabled filter), min = floor(value × tolerance);
+//!     for negative values (a "reduced" line matched to an "increased" stat)
+//!     max = ceil(value × tolerance) instead, so lower stays better. Integers are floored to
+//!     integers, fractional values to one decimal; whole values below 10 are kept exact (one
+//!     unit is already more than the tolerance there).
 //!     Enabled when the mod is an explicit/fractured/desecrated/crafted affix with tier ≤ 2, or
 //!     its stat is on the per-class valuable list ([`is_valuable`]). Implicit, rune, enchant
 //!     and skill mods start disabled.
 //!   - `count_min = Some(enabled − 1)` when 3 or more filters are enabled, else None ("and").
+//!   - Every stat filter stores the value its bounds came from (`StatFilter::value`), so
+//!     widening recomputes them from the roll ([`widen_with`]).
 //!   - Weapons: no DPS filter (the model has no DPS field; the parser does not compute it).
+//! - **Waystones** (item class "Waystones", category `map.waystone`): base type (= tier) and
+//!   category, `corrupted = Some(true)` only when corrupted; their mods (monster difficulty,
+//!   which buyers do not pay for) are listed as disabled filters, no count group. Widening
+//!   keeps the base type. (Pack size / rarity / rare monster property filters are not part of
+//!   the plan model yet.)
 //! - **Currency / other**: `base_type` only (used when poe.ninja has no price).
 //!
 //! # JSON (checked against tests/data/trade_data_filters.json, 2026-12-14)
@@ -80,7 +92,7 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
         quality_min: None,
         gem_level_min: None,
         sockets_min: None,
-        corrupted: item.corrupted.then_some(true),
+        corrupted: corrupted_filter(item),
         filters: Vec::new(),
         count_min: None,
         listing_status: status_option(&cfg.listing_status).to_string(),
@@ -95,6 +107,16 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
             p.gem_level_min = item.gem_level;
             p.quality_min = item.quality.filter(|q| *q > 0);
         }
+        Rarity::Normal | Rarity::Magic | Rarity::Rare if is_waystone(item) => {
+            // Waystone mods make the map harder; buyers pay for the tier (base type), not for
+            // them. They are offered as disabled filters only.
+            p.category = ctx.bases.category_for(item);
+            p.item_level_min = item.item_level.map(|l| l.min(ITEM_LEVEL_CAP));
+            p.filters = stat_filters(item, ctx, tol, false);
+            for f in &mut p.filters {
+                f.enabled = false;
+            }
+        }
         Rarity::Normal | Rarity::Magic | Rarity::Rare => {
             p.category = ctx.bases.category_for(item);
             p.item_level_min = item.item_level.map(|l| l.min(ITEM_LEVEL_CAP));
@@ -104,6 +126,24 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
         Rarity::Currency | Rarity::Other => {}
     }
     p
+}
+
+/// Trade category of waystones.
+pub const WAYSTONE_CATEGORY: &str = "map.waystone";
+
+fn is_waystone(item: &Item) -> bool {
+    item.item_class == "Waystones"
+}
+
+/// `corrupted` filter: equipment, uniques and gems search their own state (an uncorrupted item
+/// is not compared with cheaper corrupted copies), like Exiled Exchange 2. Waystones and
+/// currency only filter when corrupted.
+fn corrupted_filter(item: &Item) -> Option<bool> {
+    match item.rarity {
+        Rarity::Normal | Rarity::Magic | Rarity::Rare if is_waystone(item) => item.corrupted.then_some(true),
+        Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique | Rarity::Gem => Some(item.corrupted),
+        Rarity::Currency | Rarity::Other => item.corrupted.then_some(true),
+    }
 }
 
 /// Number of enabled filters required: N−1 of N when at least 3 are enabled, otherwise all
@@ -173,14 +213,26 @@ pub fn to_search_json(plan: &QueryPlan) -> Value {
     json!({"query": query, "sort": {"price": "asc"}})
 }
 
-/// One widening step, or None when there is nothing left to relax. Applied together:
+/// One widening step at the default tolerance ([`widen_with`] with [`DEFAULT_TOLERANCE`]).
+pub fn widen(plan: &QueryPlan) -> Option<(QueryPlan, String)> {
+    widen_with(plan, DEFAULT_TOLERANCE)
+}
+
+/// One widening step, or None when there is nothing left to relax. `tolerance` is the roll
+/// tolerance the plan was built with. Applied together:
 /// - stat group needs one match fewer (only while at least 2 are required);
-/// - enabled stat bounds × [`WIDEN_FACTOR`] (0.9 × roll → 0.8 × roll);
-/// - non-unique equipment searched by category drops the exact base type;
+/// - enabled stat bounds: a filter still at its default bounds (`value` known and
+///   `(min, max) == bounds(value, tolerance)`) gets `bounds(value, tolerance − 0.1)`
+///   (0.9 × roll → 0.8 × roll; small whole values stay exact); an edited filter, or one without
+///   a value, has its bounds × [`WIDEN_FACTOR`], again keeping small whole values exact;
+/// - non-unique equipment searched by category drops the exact base type (not waystones:
+///   their base type is the tier);
 /// - uniques drop the socket minimum; gems drop the quality minimum.
 ///
 /// Returns the new plan and a short description of what changed.
-pub fn widen(plan: &QueryPlan) -> Option<(QueryPlan, String)> {
+pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String)> {
+    let tol = self::tolerance(tolerance);
+    let wider_tol = (tol - 0.1).max(tol / 2.0);
     let mut p = plan.clone();
     let mut changes: Vec<String> = Vec::new();
 
@@ -195,6 +247,16 @@ pub fn widen(plan: &QueryPlan) -> Option<(QueryPlan, String)> {
 
     let mut relaxed = false;
     for f in p.filters.iter_mut().filter(|f| f.enabled) {
+        if let Some(v) = f.value
+            && (f.min, f.max) == bounds(v, tol)
+        {
+            let wider = bounds(v, wider_tol);
+            if wider != (f.min, f.max) {
+                (f.min, f.max) = wider;
+                relaxed = true;
+            }
+            continue;
+        }
         if let Some(min) = f.min {
             let new = relax(min, false);
             if new != min {
@@ -211,11 +273,13 @@ pub fn widen(plan: &QueryPlan) -> Option<(QueryPlan, String)> {
         }
     }
     if relaxed {
-        changes.push("mod values lowered to 80% of the rolls".into());
+        changes.push(format!("mod values lowered to {:.0}% of the rolls", wider_tol * 100.0));
     }
 
     match p.rarity {
-        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare) if p.category.is_some() => {
+        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare)
+            if p.category.is_some() && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
+        {
             if let Some(base) = p.base_type.take() {
                 changes.push(format!("any base type (was {base})"));
             }
@@ -305,8 +369,14 @@ pub fn bounds(value: f64, tol: f64) -> (Option<f64>, Option<f64>) {
     }
 }
 
+/// Lower an existing bound by [`WIDEN_FACTOR`]. Whole values below [`SMALL_WHOLE`] stay exact,
+/// as in [`bounds`] (+3 skill levels must not become +2).
 fn relax(v: f64, is_max: bool) -> f64 {
-    round_bound(v * WIDEN_FACTOR, is_max, v.fract() != 0.0)
+    let fractional = v.fract() != 0.0;
+    if !fractional && v.abs() < SMALL_WHOLE {
+        return v;
+    }
+    round_bound(v * WIDEN_FACTOR, is_max, fractional)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -437,6 +507,21 @@ fn folds_into_pseudo(s: ModSource) -> bool {
     )
 }
 
+/// The explicit trade id for a fractured/desecrated/crafted occurrence ("desecrated.stat_N" →
+/// "explicit.stat_N", any "|option" suffix kept) when the trade data has that explicit stat.
+fn explicit_id(ctx: &ParseContext, o: &Occ) -> Option<String> {
+    if !matches!(o.source, ModSource::Fractured | ModSource::Desecrated | ModSource::Crafted) {
+        return None;
+    }
+    let (group, rest) = o.stat_id.split_once('.')?;
+    if group == "explicit" {
+        return None;
+    }
+    let id = format!("explicit.{rest}");
+    let base = id.split('|').next().unwrap_or(&id);
+    (ctx.stats.text_of(&id).is_some() || ctx.stats.text_of(base).is_some()).then_some(id)
+}
+
 fn stat_number(id: &str) -> &str {
     let base = id.split('|').next().unwrap_or(id);
     base.split_once('.').map_or(base, |(_, n)| n)
@@ -492,25 +577,28 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
                 enabled: p.always_enabled() || *good,
                 min,
                 max,
+                value: Some(*total),
             });
         }
     }
 
-    // Merge the rest by stat id, keeping first-seen order.
+    // Merge the rest by stat id, keeping first-seen order. Fractured, desecrated and crafted
+    // mods use the explicit id when one exists (like Exiled Exchange 2), so they are summed
+    // with a matching explicit mod into one filter; trade matches the explicit id on any of
+    // them. Fractured and desecrated ones are also offered under their own id as a disabled
+    // filter, so the user can require the special mod.
     struct Merged {
         id: String,
         value: Option<f64>,
         has_none: bool,
         best_tier: Option<u32>,
         affix: bool,
+        /// Disabled-only copy under the fractured/desecrated id.
+        special: bool,
         texts: Vec<String>,
     }
-    let mut merged: Vec<Merged> = Vec::new();
-    for (i, o) in occs.iter().enumerate() {
-        if folded[i] {
-            continue;
-        }
-        match merged.iter_mut().find(|m| m.id == o.stat_id) {
+    fn add(merged: &mut Vec<Merged>, id: String, o: &Occ, special: bool) {
+        match merged.iter_mut().find(|m| m.id == id) {
             Some(m) => {
                 m.value = match (m.value, o.value) {
                     (Some(a), Some(b)) => Some(a + b),
@@ -525,13 +613,24 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
                 m.texts.push(o.text.clone());
             }
             None => merged.push(Merged {
-                id: o.stat_id.to_string(),
+                id,
                 value: o.value,
                 has_none: o.value.is_none(),
                 best_tier: o.tier,
                 affix: is_affix_source(o.source),
+                special,
                 texts: vec![o.text.clone()],
             }),
+        }
+    }
+    let mut merged: Vec<Merged> = Vec::new();
+    for (i, o) in occs.iter().enumerate() {
+        let explicit = explicit_id(ctx, o);
+        if !folded[i] {
+            add(&mut merged, explicit.clone().unwrap_or_else(|| o.stat_id.to_string()), o, false);
+        }
+        if explicit.is_some() && matches!(o.source, ModSource::Fractured | ModSource::Desecrated) {
+            add(&mut merged, o.stat_id.to_string(), o, true);
         }
     }
 
@@ -550,12 +649,24 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
         } else {
             match (trade_text, value) {
                 (Some(t), Some(v)) if t.matches('#').count() == 1 => {
-                    fill_template(t.strip_suffix(" (Local)").unwrap_or(t), v)
+                    let filled = fill_template(t.strip_suffix(" (Local)").unwrap_or(t), v);
+                    // Trade texts may lack the item's leading '+' ("# to Armour").
+                    if !filled.starts_with('+') && m.texts.iter().all(|x| x.starts_with('+')) {
+                        format!("+{filled}")
+                    } else {
+                        filled
+                    }
                 }
                 _ => m.texts.join(" + "),
             }
         };
-        out.push(StatFilter { stat_id: m.id, label, enabled, min, max });
+        let (label, enabled) = if m.special {
+            let group = m.id.split_once('.').map_or("", |(g, _)| g);
+            (format!("{label} ({group})"), false)
+        } else {
+            (label, enabled)
+        };
+        out.push(StatFilter { stat_id: m.id, label, enabled, min, max, value });
     }
     out
 }
@@ -666,6 +777,10 @@ mod tests {
         assert_eq!(relax(67.0, false), 59.0); // 59.55 floored
         assert_eq!(relax(-43.0, true), -38.0); // -38.2 ceiled (towards zero = wider)
         assert_eq!(relax(39.1, false), 34.7); // 34.755… floored to one decimal
+        // Small whole values stay exact, as in `bounds`.
+        assert_eq!(relax(3.0, false), 3.0);
+        assert_eq!(relax(-5.0, true), -5.0);
+        assert_eq!(relax(1.3, false), 1.1);
     }
 
     #[test]
