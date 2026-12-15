@@ -1,0 +1,33 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "armour.boots",
+  "item": {
+    "base_type": "Dunerunner Sandals",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Boots",
+    "item_level": 68,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Energy Shield",
+        "value": "58"
+      }
+    ],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<165 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": true,
+    "unmodifiable": false
+  }
+}

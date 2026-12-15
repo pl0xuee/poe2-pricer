@@ -1,0 +1,248 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.crossbow",
+  "item": {
+    "base_type": "Gemini Crossbow",
+    "corrupted": true,
+    "gem_level": null,
+    "item_class": "Crossbows",
+    "item_level": 80,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Enchant",
+        "stat_id": "enchant.stat_387439868",
+        "stat_value": 45.0,
+        "text": "45% increased Elemental Damage with Attacks",
+        "tier": null,
+        "values": [
+          45.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Rune",
+        "stat_id": "rune.stat_1509134228",
+        "stat_value": 18.0,
+        "text": "18% increased Physical Damage",
+        "tier": null,
+        "values": [
+          18.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Rune",
+        "stat_id": "rune.stat_1368271171",
+        "stat_value": 30.0,
+        "text": "Gain 30 Mana per enemy killed",
+        "tier": null,
+        "values": [
+          30.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_1967051901",
+        "stat_value": null,
+        "text": "Loads an additional bolt",
+        "tier": null,
+        "values": []
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Skill",
+        "stat_id": "skill.hyena_cackle",
+        "stat_value": 18.0,
+        "text": "Grants Skill: Level 18 Cackling Companions",
+        "tier": null,
+        "values": [
+          18.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Electrocuting",
+        "ranges": [
+          [
+            1.0,
+            16.0
+          ],
+          [
+            239.0,
+            300.0
+          ]
+        ],
+        "source": "Fractured",
+        "stat_id": "fractured.stat_3336890334",
+        "stat_value": 141.5,
+        "text": "Adds 10 to 273 Lightning Damage",
+        "tier": 2,
+        "values": [
+          10.0,
+          273.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Razor-sharp",
+        "ranges": [
+          [
+            23.0,
+            35.0
+          ],
+          [
+            39.0,
+            59.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1940865751",
+        "stat_value": 37.5,
+        "text": "Adds 24 to 51 Physical Damage",
+        "tier": 3,
+        "values": [
+          24.0,
+          51.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Overpowering",
+        "ranges": [
+          [
+            100.0,
+            119.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_387439868",
+        "stat_value": 109.0,
+        "text": "109% increased Elemental Damage with Attacks",
+        "tier": 2,
+        "values": [
+          109.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Drought",
+        "ranges": [
+          [
+            7.0,
+            7.9
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_669069897",
+        "stat_value": 7.59,
+        "text": "Leeches 7.59% of Physical Damage as Mana",
+        "tier": 1,
+        "values": [
+          7.59
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Siphoning",
+        "ranges": [
+          [
+            21.0,
+            27.0
+          ]
+        ],
+        "source": "Desecrated",
+        "stat_id": "desecrated.stat_1368271171",
+        "stat_value": 21.0,
+        "text": "Gain 21 Mana per enemy killed",
+        "tier": 3,
+        "values": [
+          21.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Acclaim",
+        "ranges": [
+          [
+            17.0,
+            19.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_210067635",
+        "stat_value": 18.0,
+        "text": "18% increased Attack Speed",
+        "tier": 1,
+        "values": [
+          18.0
+        ]
+      }
+    ],
+    "name": "Storm Core",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Quality",
+        "value": "+20%"
+      },
+      {
+        "augmented": true,
+        "name": "Physical Damage",
+        "value": "74-231"
+      },
+      {
+        "augmented": false,
+        "name": "Lightning Damage",
+        "value": "10-273 (lightning)"
+      },
+      {
+        "augmented": false,
+        "name": "Critical Hit Chance",
+        "value": "5.00%"
+      },
+      {
+        "augmented": true,
+        "name": "Attacks per Second",
+        "value": "1.89"
+      },
+      {
+        "augmented": true,
+        "name": "Reload Time",
+        "value": "0.93"
+      }
+    ],
+    "quality": 20,
+    "rarity": "Rare",
+    "raw": "<1379 bytes>",
+    "sanctified": false,
+    "sockets": 2,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

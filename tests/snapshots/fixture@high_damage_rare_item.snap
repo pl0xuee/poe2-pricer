@@ -1,0 +1,205 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.crossbow",
+  "item": {
+    "base_type": "Siege Crossbow",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Crossbows",
+    "item_level": 82,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Rune",
+        "stat_id": "rune.stat_1509134228",
+        "stat_value": 36.0,
+        "text": "36% increased Physical Damage",
+        "tier": null,
+        "values": [
+          36.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_1980802737",
+        "stat_value": null,
+        "text": "Grenade Skills Fire an additional Projectile",
+        "tier": null,
+        "values": []
+      },
+      {
+        "affix": "Prefix",
+        "name": "Merciless",
+        "ranges": [
+          [
+            170.0,
+            179.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1509134228",
+        "stat_value": 173.0,
+        "text": "173% increased Physical Damage",
+        "tier": 1,
+        "values": [
+          173.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Dictator's",
+        "ranges": [
+          [
+            75.0,
+            79.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1509134228",
+        "stat_value": 78.0,
+        "text": "78% increased Physical Damage",
+        "tier": 1,
+        "values": [
+          78.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Dictator's",
+        "ranges": [
+          [
+            175.0,
+            200.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_691932474",
+        "stat_value": 175.0,
+        "text": "+175 to Accuracy Rating",
+        "tier": 1,
+        "values": [
+          175.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Flaring",
+        "ranges": [
+          [
+            37.0,
+            55.0
+          ],
+          [
+            63.0,
+            94.0
+          ]
+        ],
+        "source": "Desecrated",
+        "stat_id": "desecrated.stat_1940865751",
+        "stat_value": 74.0,
+        "text": "Adds 54 to 94 Physical Damage",
+        "tier": 1,
+        "values": [
+          54.0,
+          94.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Infamy",
+        "ranges": [
+          [
+            23.0,
+            25.0
+          ]
+        ],
+        "source": "Fractured",
+        "stat_id": "fractured.stat_210067635",
+        "stat_value": 25.0,
+        "text": "25% increased Attack Speed",
+        "tier": null,
+        "values": [
+          25.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Sniper",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1202301673",
+        "stat_value": 7.0,
+        "text": "+7 to Level of all Projectile Skills",
+        "tier": 1,
+        "values": [
+          7.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Bursting",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1967051901",
+        "stat_value": 2.0,
+        "text": "Loads 2 additional bolts",
+        "tier": 1,
+        "values": [
+          2.0
+        ]
+      }
+    ],
+    "name": "Dragon Core",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Quality",
+        "value": "+29%"
+      },
+      {
+        "augmented": true,
+        "name": "Physical Damage",
+        "value": "414-1,043"
+      },
+      {
+        "augmented": false,
+        "name": "Critical Hit Chance",
+        "value": "5.00%"
+      },
+      {
+        "augmented": true,
+        "name": "Attacks per Second",
+        "value": "2.07"
+      },
+      {
+        "augmented": true,
+        "name": "Reload Time",
+        "value": "0.60"
+      }
+    ],
+    "quality": 29,
+    "rarity": "Rare",
+    "raw": "<1120 bytes>",
+    "sanctified": false,
+    "sockets": 2,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

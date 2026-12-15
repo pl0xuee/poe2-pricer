@@ -1,0 +1,109 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "armour.focus",
+  "item": {
+    "base_type": "Crystal Focus",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Foci",
+    "item_level": 81,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4015621042",
+        "stat_value": 56.0,
+        "text": "56% increased Energy Shield",
+        "tier": null,
+        "values": [
+          56.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3308030688",
+        "stat_value": 40.0,
+        "text": "40% increased Mana Regeneration Rate while stationary",
+        "tier": null,
+        "values": [
+          40.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1671376347",
+        "stat_value": 26.0,
+        "text": "+26% to Lightning Resistance",
+        "tier": null,
+        "values": [
+          26.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1011760251",
+        "stat_value": 5.0,
+        "text": "+5% to Maximum Lightning Resistance",
+        "tier": null,
+        "values": [
+          5.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_789117908",
+        "stat_value": 40.0,
+        "text": "40% increased Mana Regeneration Rate",
+        "tier": null,
+        "values": [
+          40.0
+        ]
+      }
+    ],
+    "name": "The Eternal Spark",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Energy Shield",
+        "value": "44"
+      }
+    ],
+    "quality": null,
+    "rarity": "Unique",
+    "raw": "<454 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

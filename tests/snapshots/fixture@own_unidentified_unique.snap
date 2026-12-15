@@ -1,0 +1,38 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "armour.helmet",
+  "item": {
+    "base_type": "Face Mask",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Helmets",
+    "item_level": 82,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Evasion Rating",
+        "value": "42"
+      },
+      {
+        "augmented": false,
+        "name": "Energy Shield",
+        "value": "16"
+      }
+    ],
+    "quality": null,
+    "rarity": "Unique",
+    "raw": "<180 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": true,
+    "unmodifiable": false
+  }
+}

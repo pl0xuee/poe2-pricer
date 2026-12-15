@@ -1,0 +1,36 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "currency",
+  "item": {
+    "base_type": "Exalted Orb",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Stackable Currency",
+    "item_level": null,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Stack Size",
+        "value": "3/20"
+      }
+    ],
+    "quality": null,
+    "rarity": "Currency",
+    "raw": "<280 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": [
+      3,
+      20
+    ],
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

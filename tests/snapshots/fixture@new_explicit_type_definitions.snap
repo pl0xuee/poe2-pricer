@@ -1,0 +1,162 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "accessory.amulet",
+  "item": {
+    "base_type": "Gold Amulet",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Amulets",
+    "item_level": 81,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [],
+        "source": "Enchant",
+        "stat_id": "enchant.stat_2954116742|56776",
+        "stat_value": null,
+        "text": "Allocates Cooked",
+        "tier": null,
+        "values": []
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          [
+            12.0,
+            20.0
+          ]
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_3917489142",
+        "stat_value": 18.0,
+        "text": "18% increased Rarity of Items found",
+        "tier": null,
+        "values": [
+          18.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Lady's",
+        "ranges": [
+          [
+            30.0,
+            33.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3981240776",
+        "stat_value": 30.0,
+        "text": "+30 to Spirit",
+        "tier": 5,
+        "values": [
+          30.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Gentian",
+        "ranges": [
+          [
+            90.0,
+            104.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1050105434",
+        "stat_value": 90.0,
+        "text": "+90 to maximum Mana",
+        "tier": 6,
+        "values": [
+          90.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Incanter's",
+        "ranges": [
+          [
+            27.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2974417149",
+        "stat_value": 29.0,
+        "text": "29% increased Spell Damage",
+        "tier": 1,
+        "values": [
+          29.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Ice",
+        "ranges": [
+          [
+            36.0,
+            40.0
+          ]
+        ],
+        "source": "Fractured",
+        "stat_id": "fractured.stat_4220027924",
+        "stat_value": 37.0,
+        "text": "+37% to Cold Resistance",
+        "tier": 2,
+        "values": [
+          37.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Sorcerer",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_124131830",
+        "stat_value": 3.0,
+        "text": "+3 to Level of all Spell Skills",
+        "tier": 1,
+        "values": [
+          3.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Amanamu",
+        "ranges": [
+          [
+            13.0,
+            17.0
+          ]
+        ],
+        "source": "Desecrated",
+        "stat_id": "desecrated.stat_378817135",
+        "stat_value": 17.0,
+        "text": "+17% to Fire and Chaos Resistances",
+        "tier": 1,
+        "values": [
+          17.0
+        ]
+      }
+    ],
+    "name": "Brood Locket",
+    "properties": [],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<832 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

@@ -1,0 +1,25 @@
+Item Class: Body Armours
+Rarity: Rare
+Hate Pelt
+Soldier Cuirass
+--------
+Quality: +20% (augmented)
+Armour: 3075 (augmented)
+--------
+Requires: Level 65, 121 (unmet) Str
+--------
+Sockets: S S S
+--------
+Item Level: 80
+--------
+54% increased Armour, Evasion and Energy Shield (rune)
+--------
+103% increased Armour
++70 to Armour
+41% increased Armour
++256 to Armour (desecrated)
++32 to Strength
+48% reduced Duration of Bleeding on You
+Hits against you have 44% reduced Critical Damage Bonus
+--------
+Note: ~b/o 10 divine

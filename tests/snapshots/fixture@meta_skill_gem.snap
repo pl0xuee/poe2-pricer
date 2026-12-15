@@ -1,0 +1,7 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "error": "clipboard does not contain a Path of Exile 2 item"
+}

@@ -1,0 +1,127 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.wand",
+  "item": {
+    "base_type": "Withered Wand",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Wands",
+    "item_level": 82,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Skill",
+        "stat_id": "skill.chaosbolt",
+        "stat_value": 20.0,
+        "text": "Grants Skill: Level 20 Chaos Bolt",
+        "tier": null,
+        "values": [
+          20.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Malignant",
+        "ranges": [
+          [
+            65.0,
+            74.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_736967255",
+        "stat_value": 71.0,
+        "text": "71% increased Chaos Damage",
+        "tier": 4,
+        "values": [
+          71.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Frostbound",
+        "ranges": [
+          [
+            28.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2505884597",
+        "stat_value": 28.0,
+        "text": "Gain 28% of Damage as Extra Cold Damage",
+        "tier": 1,
+        "values": [
+          28.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Hearth",
+        "ranges": [
+          [
+            18.0,
+            22.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_789117908",
+        "stat_value": 22.0,
+        "text": "22% increased Mana Regeneration Rate",
+        "tier": 1,
+        "values": [
+          22.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Hearth",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1263695895",
+        "stat_value": 15.0,
+        "text": "15% increased Light Radius",
+        "tier": 1,
+        "values": [
+          15.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Apt",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3639275092",
+        "stat_value": -20.0,
+        "text": "20% reduced Attribute Requirements",
+        "tier": 4,
+        "values": [
+          20.0
+        ]
+      }
+    ],
+    "name": "Doom Bite",
+    "properties": [],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<633 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

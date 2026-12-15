@@ -1,0 +1,43 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "gem.metagem",
+  "item": {
+    "base_type": "Mirage Archer",
+    "corrupted": false,
+    "gem_level": 14,
+    "item_class": "Skill Gems",
+    "item_level": null,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Level",
+        "value": "14"
+      },
+      {
+        "augmented": false,
+        "name": "Quality",
+        "value": "+13%"
+      },
+      {
+        "augmented": false,
+        "name": "Reservation",
+        "value": "60 Spirit"
+      }
+    ],
+    "quality": 13,
+    "rarity": "Gem",
+    "raw": "<705 bytes>",
+    "sanctified": false,
+    "sockets": 4,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

@@ -1,0 +1,186 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "map.waystone",
+  "item": {
+    "base_type": "Waystone (Tier 16)",
+    "corrupted": true,
+    "gem_level": null,
+    "item_class": "Waystones",
+    "item_level": 79,
+    "map_tier": 16,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": "Prefix",
+        "name": "Painful",
+        "ranges": [
+          [
+            26.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1890519597",
+        "stat_value": 30.0,
+        "text": "30% increased Monster Damage",
+        "tier": 1,
+        "values": [
+          30.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Enduring",
+        "ranges": [],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2539290279",
+        "stat_value": null,
+        "text": "Monsters are Armoured",
+        "tier": 1,
+        "values": []
+      },
+      {
+        "affix": "Prefix",
+        "name": "Slowing",
+        "ranges": [],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1629357380",
+        "stat_value": null,
+        "text": "Players are periodically Cursed with Temporal Chains",
+        "tier": 1,
+        "values": []
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Unwavering",
+        "ranges": [
+          [
+            70.0,
+            79.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1994551050",
+        "stat_value": 71.0,
+        "text": "Monsters have 71% increased Ailment Threshold",
+        "tier": 1,
+        "values": [
+          71.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Unwavering",
+        "ranges": [
+          [
+            70.0,
+            79.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4101943684",
+        "stat_value": 72.0,
+        "text": "Monsters have 72% increased Stun Threshold",
+        "tier": 1,
+        "values": [
+          72.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Drought",
+        "ranges": [
+          [
+            30.0,
+            35.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2549889921",
+        "stat_value": 33.0,
+        "text": "Players gain 33% reduced Flask Charges",
+        "tier": 1,
+        "values": [
+          33.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Shattering",
+        "ranges": [
+          [
+            30.0,
+            45.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1879340377",
+        "stat_value": 36.0,
+        "text": "Monsters Break Armour equal to 36% of Physical Damage dealt",
+        "tier": 1,
+        "values": [
+          36.0
+        ]
+      }
+    ],
+    "name": "Blasted Control",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Revives Available",
+        "value": "0"
+      },
+      {
+        "augmented": true,
+        "name": "Pack Size",
+        "value": "+20%"
+      },
+      {
+        "augmented": true,
+        "name": "Magic Monsters",
+        "value": "+30%"
+      },
+      {
+        "augmented": true,
+        "name": "Rare Monsters",
+        "value": "+71%"
+      },
+      {
+        "augmented": true,
+        "name": "Waystone Drop Chance",
+        "value": "+90%"
+      },
+      {
+        "augmented": true,
+        "name": "Item Rarity",
+        "value": "+17%"
+      },
+      {
+        "augmented": true,
+        "name": "Monster Rarity",
+        "value": "+32%"
+      },
+      {
+        "augmented": true,
+        "name": "Item Rarity",
+        "value": "+17%"
+      },
+      {
+        "augmented": true,
+        "name": "Monster Effectiveness",
+        "value": "+45%"
+      }
+    ],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<1136 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

@@ -1,0 +1,43 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.wand",
+  "item": {
+    "base_type": "Volatile Wand",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Wands",
+    "item_level": 69,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Skill",
+        "stat_id": "skill.volatile_dead",
+        "stat_value": 15.0,
+        "text": "Grants Skill: Level 15 Volatile Dead",
+        "tier": null,
+        "values": [
+          15.0
+        ]
+      }
+    ],
+    "name": null,
+    "properties": [],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<172 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": true,
+    "unmodifiable": false
+  }
+}

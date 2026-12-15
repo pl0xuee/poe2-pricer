@@ -1,0 +1,386 @@
+//! Targeted parser and stat matching tests: ranges, hybrid mods, sign flips, damage
+//! averages, local stats, CRLF, rejection of non-items, base resolution, categories.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use poe_pc::model::{AffixKind, Item, ItemMod, ModSource, Rarity};
+use poe_pc::parser::stats::split_option;
+use poe_pc::parser::{ParseContext, ParseError, parse_item};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn ctx() -> &'static ParseContext {
+    static CTX: OnceLock<ParseContext> = OnceLock::new();
+    CTX.get_or_init(|| {
+        let stats = std::fs::read_to_string(root().join("tests/data/trade_data_stats.json")).unwrap();
+        let items = std::fs::read_to_string(root().join("tests/data/trade_data_items.json")).unwrap();
+        ParseContext::from_trade_json(&stats, &items).unwrap()
+    })
+}
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(root().join("tests/fixtures").join(format!("{name}.txt"))).unwrap()
+}
+
+fn enriched(text: &str) -> Item {
+    let mut item = parse_item(text).unwrap();
+    ctx().enrich(&mut item);
+    item
+}
+
+fn find<'a>(item: &'a Item, text: &str) -> &'a ItemMod {
+    item.mods
+        .iter()
+        .find(|m| m.text == text)
+        .unwrap_or_else(|| panic!("no mod {text:?} in {:#?}", item.mods))
+}
+
+/// Minimal plain-copy rare with the given class, base and modifier lines.
+fn plain_rare(class: &str, base: &str, mods: &[&str]) -> String {
+    format!(
+        "Item Class: {class}\nRarity: Rare\nTest Name\n{base}\n--------\nItem Level: 80\n--------\n{}\n",
+        mods.join("\n")
+    )
+}
+
+#[test]
+fn roll_ranges_are_split_from_values() {
+    let item = parse_item(&fixture("magic_item")).unwrap();
+    let m = find(&item, "Adds 1 to 50 Lightning Damage");
+    assert_eq!(m.values, vec![1.0, 50.0]);
+    assert_eq!(m.ranges, vec![Some((1.0, 4.0)), Some((46.0, 66.0))]);
+    assert_eq!(m.source, ModSource::Explicit);
+    assert_eq!(m.affix, Some(AffixKind::Prefix));
+    assert_eq!(m.name.as_deref(), Some("Crackling"));
+    assert_eq!(m.tier, Some(7));
+
+    let m = find(&item, "+8 to Strength");
+    assert_eq!(m.values, vec![8.0]);
+    assert_eq!(m.ranges, vec![Some((5.0, 8.0))]);
+}
+
+#[test]
+fn reversed_and_decimal_ranges() {
+    let item = parse_item(&fixture("armour_high_value_rare_item")).unwrap();
+    // "48(50-46)% reduced ..." — range stored as (min, max).
+    let m = find(&item, "48% reduced Duration of Bleeding on You");
+    assert_eq!(m.values, vec![48.0]);
+    assert_eq!(m.ranges, vec![Some((46.0, 50.0))]);
+
+    let item = parse_item(&fixture("fractured_item")).unwrap();
+    let m = find(&item, "+4.4% to Critical Hit Chance");
+    assert_eq!(m.values, vec![4.4]);
+    assert_eq!(m.ranges, vec![Some((3.81, 4.4))]);
+}
+
+#[test]
+fn hybrid_mod_lines_share_header() {
+    let item = parse_item(&fixture("armour_high_value_rare_item")).unwrap();
+    let hardened: Vec<&ItemMod> = item.mods.iter().filter(|m| m.name.as_deref() == Some("Hardened")).collect();
+    assert_eq!(hardened.len(), 2);
+    assert_eq!(hardened[0].text, "+70 to Armour");
+    assert_eq!(hardened[1].text, "41% increased Armour");
+    for m in hardened {
+        assert_eq!(m.affix, Some(AffixKind::Prefix));
+        assert_eq!(m.tier, Some(1));
+        assert_eq!(m.source, ModSource::Explicit);
+    }
+}
+
+#[test]
+fn reduced_line_matches_increased_stat_with_negative_value() {
+    let item = enriched(&fixture("armour_high_value_rare_item"));
+    let m = find(&item, "48% reduced Duration of Bleeding on You");
+    assert_eq!(m.stat_id.as_deref(), Some("explicit.stat_1692879867"));
+    assert_eq!(m.stat_value, Some(-48.0));
+
+    // A "reduced" trade text that exists as such keeps its positive value.
+    let m = find(&item, "Hits against you have 44% reduced Critical Damage Bonus");
+    assert_eq!(m.stat_id.as_deref(), Some("explicit.stat_3855016469"));
+    assert_eq!(m.stat_value, Some(44.0));
+}
+
+#[test]
+fn adds_damage_value_is_average() {
+    let item = enriched(&fixture("magic_item"));
+    let m = find(&item, "Adds 1 to 50 Lightning Damage");
+    assert_eq!(m.stat_id.as_deref(), Some("explicit.stat_3336890334"));
+    assert_eq!(m.stat_value, Some(25.5));
+
+    let item = enriched(&fixture("rare_item"));
+    let m = find(&item, "Adds 9 to 13 Cold Damage");
+    assert_eq!(m.stat_value, Some(11.0));
+}
+
+#[test]
+fn local_stats_on_armour_and_weapons() {
+    let item = enriched(&fixture("armour_high_value_rare_item"));
+    assert_eq!(find(&item, "+70 to Armour").stat_id.as_deref(), Some("explicit.stat_3484657501"));
+    assert_eq!(find(&item, "103% increased Armour").stat_id.as_deref(), Some("explicit.stat_1062208444"));
+    assert_eq!(find(&item, "+256 to Armour").stat_id.as_deref(), Some("desecrated.stat_3484657501"));
+
+    let item = enriched(&fixture("high_damage_rare_item"));
+    assert_eq!(find(&item, "+175 to Accuracy Rating").stat_id.as_deref(), Some("explicit.stat_691932474"));
+    assert_eq!(find(&item, "25% increased Attack Speed").stat_id.as_deref(), Some("fractured.stat_210067635"));
+
+    // Same lines on jewellery are global.
+    let amulet = enriched(&plain_rare(
+        "Amulets",
+        "Gold Amulet",
+        &["+70 to Armour", "20% increased Armour", "+100 to Accuracy Rating", "7% increased Attack Speed"],
+    ));
+    assert_eq!(find(&amulet, "+70 to Armour").stat_id.as_deref(), Some("explicit.stat_809229260"));
+    assert_eq!(find(&amulet, "20% increased Armour").stat_id.as_deref(), Some("explicit.stat_2866361420"));
+    assert_eq!(find(&amulet, "+100 to Accuracy Rating").stat_id.as_deref(), Some("explicit.stat_803737631"));
+    assert_eq!(find(&amulet, "7% increased Attack Speed").stat_id.as_deref(), Some("explicit.stat_681332047"));
+
+    // Ring evasion is global, unique helmet evasion is local.
+    let ring = enriched(&fixture("rare_with_implicit"));
+    assert_eq!(find(&ring, "+143 to Evasion Rating").stat_id.as_deref(), Some("explicit.stat_2144192055"));
+    let helmet = enriched(&fixture("blood_magic_helmet"));
+    assert_eq!(find(&helmet, "+21 to Evasion Rating").stat_id.as_deref(), Some("explicit.stat_53045048"));
+}
+
+#[test]
+fn crlf_parses_like_lf() {
+    let lf = fixture("armour_high_value_rare_item");
+    let crlf = fixture("own_crlf_armour_high_value_rare_item");
+    assert!(crlf.contains("\r\n"), "CRLF fixture lost its line endings");
+    assert_eq!(enriched(&crlf), enriched(&lf));
+    // Converting on the fly gives the same result too.
+    assert_eq!(enriched(&lf.replace('\n', "\r\n")), enriched(&lf));
+}
+
+#[test]
+fn non_items_are_rejected() {
+    for text in [
+        "",
+        "   \n\n",
+        "hello world",
+        "Rarity: Rare\nFoo\nBar",
+        "https://www.pathofexile.com/trade2/search/poe2/Standard",
+        &fixture("meta_skill_gem"),
+    ] {
+        assert_eq!(parse_item(text), Err(ParseError::NotAnItem), "{text:?}");
+    }
+}
+
+#[test]
+fn magic_base_type_is_resolved() {
+    let item = enriched(&fixture("magic_item"));
+    assert_eq!(item.rarity, Rarity::Magic);
+    assert_eq!(item.base_type, "Temple Maul");
+    let item = enriched(&fixture("charm_quality"));
+    assert_eq!(item.base_type, "Silver Charm");
+    let item = enriched(&fixture("high_crit_weapon"));
+    assert_eq!(item.base_type, "Spiny Talisman");
+    // Rare names are left alone.
+    let item = enriched(&fixture("rare_item"));
+    assert_eq!(item.base_type, "Rider Bow");
+    assert!(ctx().bases.is_base("Rider Bow"));
+    assert!(!ctx().bases.is_base("Oblivion Strike"));
+}
+
+#[test]
+fn categories_from_item_class() {
+    let cases = [
+        ("normal_item", "armour.helmet"),
+        ("magic_item", "weapon.twomace"),
+        ("rare_item", "weapon.bow"),
+        ("unique_item", "armour.focus"),
+        ("rare_with_implicit", "accessory.ring"),
+        ("two_implicit_item", "accessory.belt"),
+        ("rare_map", "map.waystone"),
+        ("charm_quality", "flask.charm"),
+        ("high_crit_weapon", "weapon.talisman"),
+        ("uncut_skill_gem", "gem"),
+        ("own_skill_gem", "gem.metagem"),
+        ("own_stackable_currency", "currency"),
+    ];
+    for (name, cat) in cases {
+        let item = enriched(&fixture(name));
+        assert_eq!(ctx().bases.category_for(&item).as_deref(), Some(cat), "{name}");
+    }
+}
+
+#[test]
+fn header_flags_and_properties() {
+    let item = parse_item(&fixture("own_stackable_currency")).unwrap();
+    assert_eq!(item.rarity, Rarity::Currency);
+    assert_eq!(item.stack_size, Some((3, 20)));
+    assert!(item.mods.is_empty());
+
+    let item = parse_item(&fixture("own_skill_gem")).unwrap();
+    assert_eq!(item.rarity, Rarity::Gem);
+    assert_eq!(item.gem_level, Some(14));
+    assert_eq!(item.quality, Some(13));
+    assert!(item.mods.is_empty());
+
+    let item = parse_item(&fixture("normal_item")).unwrap();
+    assert_eq!(item.base_type, "Divine Crown");
+    assert_eq!(item.name, None);
+    assert_eq!(item.quality, Some(9));
+    assert_eq!(item.item_level, Some(81));
+
+    let item = parse_item(&fixture("own_unidentified_unique")).unwrap();
+    assert!(item.unidentified);
+    assert_eq!(item.name, None);
+    assert_eq!(item.base_type, "Face Mask");
+    assert!(item.mods.is_empty());
+
+    let item = parse_item(&fixture("own_corrupted_unique")).unwrap();
+    assert!(item.corrupted);
+    assert_eq!(item.name.as_deref(), Some("Mask of the Sanguimancer"));
+
+    let item = parse_item(&fixture("rare_map")).unwrap();
+    assert_eq!(item.map_tier, Some(14));
+    assert_eq!(item.sockets, 0);
+
+    let item = parse_item(&fixture("bow_three_augments")).unwrap();
+    assert_eq!(item.sockets, 3);
+    assert!(item.corrupted);
+}
+
+#[test]
+fn plain_copy_unique_skips_flavour_text() {
+    let item = enriched(&fixture("own_plain_unique_focus"));
+    let texts: Vec<&str> = item.mods.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec![
+            "56% increased Energy Shield",
+            "40% increased Mana Regeneration Rate while stationary",
+            "+26% to Lightning Resistance",
+            "+5% to Maximum Lightning Resistance",
+            "40% increased Mana Regeneration Rate",
+        ]
+    );
+    assert!(item.mods.iter().all(|m| m.source == ModSource::Explicit && m.stat_id.is_some()));
+}
+
+#[test]
+fn plain_copy_tags_apply_per_line() {
+    let item = enriched(&fixture("own_plain_rare_amulet"));
+    let src = |t: &str| find(&item, t).source;
+    assert_eq!(src("Allocates Cooked"), ModSource::Enchant);
+    assert_eq!(src("18% increased Rarity of Items found"), ModSource::Implicit);
+    assert_eq!(src("+30 to Spirit"), ModSource::Explicit);
+    assert_eq!(src("+37% to Cold Resistance"), ModSource::Fractured);
+    assert_eq!(src("+3 to Level of all Spell Skills"), ModSource::Explicit);
+    assert_eq!(src("+17% to Fire and Chaos Resistances"), ModSource::Desecrated);
+    assert_eq!(item.mods.len(), 8);
+
+    // Advanced and plain copies of the same item match the same stats.
+    let advanced = enriched(&fixture("new_explicit_type_definitions"));
+    let ids = |i: &Item| i.mods.iter().map(|m| (m.text.clone(), m.stat_id.clone())).collect::<Vec<_>>();
+    assert_eq!(ids(&item), ids(&advanced));
+}
+
+#[test]
+fn option_stat_ids_split() {
+    let item = enriched(&fixture("new_explicit_type_definitions"));
+    let m = find(&item, "Allocates Cooked");
+    let id = m.stat_id.as_deref().unwrap();
+    assert_eq!(split_option(id), ("enchant.stat_2954116742", Some("56776")));
+    assert_eq!(m.stat_value, None);
+}
+
+#[test]
+fn multi_line_stat_gets_one_id() {
+    let item = enriched(&fixture("two_line_one_implicit_item"));
+    let a = find(&item, "Adds a Mirror of Delirium to a Map");
+    let b = find(&item, "17 uses remaining");
+    assert_eq!(a.stat_id.as_deref(), Some("implicit.stat_3879011313"));
+    assert_eq!(b.stat_id, a.stat_id);
+    assert_eq!(a.stat_value, Some(17.0));
+}
+
+#[test]
+fn singular_plural_wording() {
+    let item = enriched(&fixture("two_implicit_item"));
+    let m = find(&item, "Has 2 Charm Slots");
+    assert_eq!(m.stat_id.as_deref(), Some("implicit.stat_1416292992"));
+    assert_eq!(m.stat_value, Some(2.0));
+
+    let item = enriched(&fixture("bow_three_augments"));
+    let m = find(&item, "Bow Attacks fire an additional Arrow");
+    assert_eq!(m.stat_id.as_deref(), Some("rune.stat_3885405204"));
+    assert_eq!(m.stat_value, Some(1.0));
+
+    let item = enriched(&fixture("high_damage_rare_item"));
+    let m = find(&item, "Loads 2 additional bolts");
+    assert_eq!(m.stat_id.as_deref(), Some("explicit.stat_1967051901"));
+    assert_eq!(m.stat_value, Some(2.0));
+}
+
+#[test]
+fn granted_skills() {
+    let item = enriched(&fixture("wand_rare_item"));
+    let m = find(&item, "Grants Skill: Level 20 Chaos Bolt");
+    assert_eq!(m.source, ModSource::Skill);
+    assert_eq!(m.stat_id.as_deref(), Some("skill.chaosbolt"));
+    assert_eq!(m.stat_value, Some(20.0));
+
+    let item = enriched(&fixture("normal_shield"));
+    let m = find(&item, "Grants Skill: Raise Shield");
+    assert_eq!(m.source, ModSource::Skill);
+    assert_eq!(m.stat_id.as_deref(), Some("skill.shield_block"));
+    assert_eq!(m.stat_value, None);
+}
+
+#[test]
+fn same_text_different_ids_resolved_by_class() {
+    // "#% increased Spirit" is local on sceptres.
+    let item = enriched(&fixture("spectre_inc_spirit"));
+    assert_eq!(find(&item, "52% increased Spirit").stat_id.as_deref(), Some("explicit.stat_3984865854"));
+    let amulet = enriched(&plain_rare("Amulets", "Gold Amulet", &["12% increased Spirit"]));
+    assert_eq!(find(&amulet, "12% increased Spirit").stat_id.as_deref(), Some("explicit.stat_1416406066"));
+}
+
+#[test]
+fn text_of_returns_trade_text() {
+    let stats = &ctx().stats;
+    assert_eq!(stats.text_of("explicit.stat_3299347043"), Some("# to maximum Life"));
+    assert_eq!(stats.text_of("explicit.stat_3484657501"), Some("# to Armour (Local)"));
+    assert_eq!(stats.text_of("enchant.stat_2954116742|56776"), Some("Allocates Cooked"));
+    assert_eq!(stats.text_of("explicit.stat_0"), None);
+}
+
+#[test]
+fn truncated_and_odd_input_never_panics() {
+    let dir = root().join("tests/fixtures");
+    let mut texts: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    texts.push(
+        "Item Class: Rings\nRarity: Rare\nÄ\n--------\n+€5(—-) to ü\n1-\n(5-\n-\n+\n#\n1,\n.5\n-(-)\n{ }\n{\n\u{200b}"
+            .to_string(),
+    );
+    texts.push("Item Class:\n--------\n--------".to_string());
+    for text in &texts {
+        // Every prefix ending on a char boundary.
+        for (end, _) in text.char_indices() {
+            if let Ok(mut item) = parse_item(&text[..end]) {
+                ctx().enrich(&mut item);
+            }
+        }
+        if let Ok(mut item) = parse_item(text) {
+            ctx().enrich(&mut item);
+        }
+    }
+}
+
+#[test]
+fn unmatched_mods_are_kept() {
+    let item = enriched(&plain_rare("Rings", "Ruby Ring", &["Your hair turns blue", "+10 to maximum Life"]));
+    let m = find(&item, "Your hair turns blue");
+    assert_eq!(m.stat_id, None);
+    assert_eq!(m.stat_value, None);
+    assert_eq!(find(&item, "+10 to maximum Life").stat_id.as_deref(), Some("explicit.stat_3299347043"));
+}

@@ -1,0 +1,154 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "accessory.belt",
+  "item": {
+    "base_type": "Ornate Belt",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Belts",
+    "item_level": 80,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          [
+            10.0,
+            15.0
+          ]
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_1570770415",
+        "stat_value": 14.0,
+        "text": "14% reduced Charm Charges used",
+        "tier": null,
+        "values": [
+          14.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          [
+            1.0,
+            3.0
+          ]
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_1416292992",
+        "stat_value": 2.0,
+        "text": "Has 2 Charm Slots",
+        "tier": null,
+        "values": [
+          2.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Transformative",
+        "ranges": [
+          [
+            10.0,
+            15.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1389754388",
+        "stat_value": 11.0,
+        "text": "11% increased Charm Effect Duration",
+        "tier": 4,
+        "values": [
+          11.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Fecund",
+        "ranges": [
+          [
+            150.0,
+            174.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3299347043",
+        "stat_value": 161.0,
+        "text": "+161 to maximum Life",
+        "tier": 1,
+        "values": [
+          161.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Volcano",
+        "ranges": [
+          [
+            31.0,
+            35.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3372524247",
+        "stat_value": 32.0,
+        "text": "+32% to Fire Resistance",
+        "tier": 3,
+        "values": [
+          32.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Titan",
+        "ranges": [
+          [
+            31.0,
+            33.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4080418644",
+        "stat_value": 33.0,
+        "text": "+33 to Strength",
+        "tier": 2,
+        "values": [
+          33.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Steel Skin",
+        "ranges": [
+          [
+            73.0,
+            97.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_915769802",
+        "stat_value": 94.0,
+        "text": "+94 to Stun Threshold",
+        "tier": 6,
+        "values": [
+          94.0
+        ]
+      }
+    ],
+    "name": "Corpse Snare",
+    "properties": [],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<675 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

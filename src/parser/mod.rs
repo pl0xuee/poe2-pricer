@@ -49,8 +49,6 @@ impl ParseContext {
 
 /// Base types and trade categories from `data/items`.
 pub struct BaseIndex {
-    // owner: parser agent
-    #[allow(dead_code)]
     inner: stats::BaseIndexInner,
 }
 

@@ -1,0 +1,27 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "gem",
+  "item": {
+    "base_type": "Uncut Skill Gem (Level 19)",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Uncut Skill Gems",
+    "item_level": null,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [],
+    "name": null,
+    "properties": [],
+    "quality": null,
+    "rarity": "Currency",
+    "raw": "<183 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

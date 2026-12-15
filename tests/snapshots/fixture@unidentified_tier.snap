@@ -1,0 +1,46 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "accessory.ring",
+  "item": {
+    "base_type": "Sapphire Ring",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Rings",
+    "item_level": 54,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          [
+            20.0,
+            30.0
+          ]
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_4220027924",
+        "stat_value": 23.0,
+        "text": "+23% to Cold Resistance",
+        "tier": null,
+        "values": [
+          23.0
+        ]
+      }
+    ],
+    "name": null,
+    "properties": [],
+    "quality": null,
+    "rarity": "Magic",
+    "raw": "<194 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": true,
+    "unmodifiable": false
+  }
+}

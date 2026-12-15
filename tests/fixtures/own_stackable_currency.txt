@@ -1,0 +1,9 @@
+Item Class: Stackable Currency
+Rarity: Currency
+Exalted Orb
+--------
+Stack Size: 3/20
+--------
+Augments a Magic or Rare item with a new random modifier
+--------
+Right click this item then left click a Magic or Rare item to apply it. Rare items can have up to six random modifiers.

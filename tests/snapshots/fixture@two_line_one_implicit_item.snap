@@ -1,0 +1,126 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "map.tablet",
+  "item": {
+    "base_type": "Delirium Precursor Tablet",
+    "corrupted": true,
+    "gem_level": null,
+    "item_class": "Tablet",
+    "item_level": 84,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_3879011313",
+        "stat_value": 17.0,
+        "text": "Adds a Mirror of Delirium to a Map",
+        "tier": null,
+        "values": []
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_3879011313",
+        "stat_value": 17.0,
+        "text": "17 uses remaining",
+        "tier": null,
+        "values": [
+          17.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Breeding",
+        "ranges": [
+          [
+            4.0,
+            10.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2017682521",
+        "stat_value": 7.0,
+        "text": "7% increased Pack Size in Map",
+        "tier": null,
+        "values": [
+          7.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Teeming",
+        "ranges": [
+          [
+            25.0,
+            70.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3873704640",
+        "stat_value": 16.0,
+        "text": "Map has 16% increased Magic Monsters",
+        "tier": null,
+        "values": [
+          16.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Simulacrum",
+        "ranges": [
+          [
+            10.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3836551197",
+        "stat_value": 6.0,
+        "text": "6% increased Stack size of Simulacrum Splinters found in Map",
+        "tier": 1,
+        "values": [
+          6.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Phobia",
+        "ranges": [
+          [
+            10.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3962960008",
+        "stat_value": 5.0,
+        "text": "Delirium Encounters in Map are 5% more likely to spawn Unique Bosses",
+        "tier": 1,
+        "values": [
+          5.0
+        ]
+      }
+    ],
+    "name": "Planar Challenge",
+    "properties": [],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<690 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

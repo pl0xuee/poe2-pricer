@@ -1,0 +1,151 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.bow",
+  "item": {
+    "base_type": "Rider Bow",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Bows",
+    "item_level": 80,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": "Prefix",
+        "name": "Shocking",
+        "ranges": [
+          [
+            1.0,
+            5.0
+          ],
+          [
+            62.0,
+            89.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3336890334",
+        "stat_value": 43.5,
+        "text": "Adds 5 to 82 Lightning Damage",
+        "tier": 4,
+        "values": [
+          5.0,
+          82.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Scorching",
+        "ranges": [
+          [
+            20.0,
+            30.0
+          ],
+          [
+            31.0,
+            46.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_709508406",
+        "stat_value": 31.5,
+        "text": "Adds 27 to 36 Fire Damage",
+        "tier": 5,
+        "values": [
+          27.0,
+          36.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Icy",
+        "ranges": [
+          [
+            6.0,
+            9.0
+          ],
+          [
+            10.0,
+            15.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1037193709",
+        "stat_value": 11.0,
+        "text": "Adds 9 to 13 Cold Damage",
+        "tier": 8,
+        "values": [
+          9.0,
+          13.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Radiance",
+        "ranges": [
+          [
+            41.0,
+            60.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_691932474",
+        "stat_value": 57.0,
+        "text": "+57 to Accuracy Rating",
+        "tier": 1,
+        "values": [
+          57.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Radiance",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1263695895",
+        "stat_value": 15.0,
+        "text": "15% increased Light Radius",
+        "tier": 1,
+        "values": [
+          15.0
+        ]
+      }
+    ],
+    "name": "Oblivion Strike",
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Physical Damage",
+        "value": "36-61"
+      },
+      {
+        "augmented": false,
+        "name": "Elemental Damage",
+        "value": "27-36 (fire), 9-13 (cold), 5-82 (lightning)"
+      },
+      {
+        "augmented": false,
+        "name": "Critical Hit Chance",
+        "value": "5.00%"
+      },
+      {
+        "augmented": false,
+        "name": "Attacks per Second",
+        "value": "1.20"
+      }
+    ],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<746 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

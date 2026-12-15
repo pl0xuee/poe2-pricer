@@ -1,0 +1,21 @@
+Item Class: Amulets
+Rarity: Rare
+Brood Locket
+Gold Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 81
+--------
+Allocates Cooked (enchant)
+--------
+18% increased Rarity of Items found (implicit)
+--------
++30 to Spirit
++90 to maximum Mana
+29% increased Spell Damage
++37% to Cold Resistance (fractured)
++3 to Level of all Spell Skills
++17% to Fire and Chaos Resistances (desecrated)
+--------
+Fractured Item

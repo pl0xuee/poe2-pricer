@@ -1,0 +1,213 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.bow",
+  "item": {
+    "base_type": "Obliterator Bow",
+    "corrupted": true,
+    "gem_level": null,
+    "item_class": "Bows",
+    "item_level": 80,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Rune",
+        "stat_id": "rune.stat_1509134228",
+        "stat_value": 38.0,
+        "text": "38% increased Physical Damage",
+        "tier": null,
+        "values": [
+          38.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [],
+        "source": "Rune",
+        "stat_id": "rune.stat_3885405204",
+        "stat_value": 1.0,
+        "text": "Bow Attacks fire an additional Arrow",
+        "tier": null,
+        "values": []
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_3398402065",
+        "stat_value": -50.0,
+        "text": "50% reduced Projectile Range",
+        "tier": null,
+        "values": [
+          50.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Cruel",
+        "ranges": [
+          [
+            135.0,
+            154.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1509134228",
+        "stat_value": 151.0,
+        "text": "151% increased Physical Damage",
+        "tier": 3,
+        "values": [
+          151.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Razor-sharp",
+        "ranges": [
+          [
+            16.0,
+            24.0
+          ],
+          [
+            28.0,
+            42.0
+          ]
+        ],
+        "source": "Desecrated",
+        "stat_id": "desecrated.stat_1940865751",
+        "stat_value": 30.0,
+        "text": "Adds 21 to 39 Physical Damage",
+        "tier": 3,
+        "values": [
+          21.0,
+          39.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Blasting",
+        "ranges": [
+          [
+            47.0,
+            59.0
+          ],
+          [
+            74.0,
+            97.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_709508406",
+        "stat_value": 69.5,
+        "text": "Adds 47 to 92 Fire Damage",
+        "tier": 3,
+        "values": [
+          47.0,
+          92.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Renown",
+        "ranges": [
+          [
+            14.0,
+            16.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_210067635",
+        "stat_value": 15.0,
+        "text": "15% increased Attack Speed",
+        "tier": 2,
+        "values": [
+          15.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Vampire",
+        "ranges": [
+          [
+            9.0,
+            9.9
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_55876295",
+        "stat_value": 9.6,
+        "text": "Leeches 9.6% of Physical Damage as Life",
+        "tier": 1,
+        "values": [
+          9.6
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Calamity",
+        "ranges": [
+          [
+            3.11,
+            3.8
+          ]
+        ],
+        "source": "Crafted",
+        "stat_id": "crafted.stat_518292764",
+        "stat_value": 3.45,
+        "text": "+3.45% to Critical Hit Chance",
+        "tier": 3,
+        "values": [
+          3.45
+        ]
+      }
+    ],
+    "name": "Oblivion Branch",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Quality",
+        "value": "+20%"
+      },
+      {
+        "augmented": true,
+        "name": "Physical Damage",
+        "value": "288-534"
+      },
+      {
+        "augmented": false,
+        "name": "Fire Damage",
+        "value": "47-92 (fire)"
+      },
+      {
+        "augmented": true,
+        "name": "Critical Hit Chance",
+        "value": "8.45%"
+      },
+      {
+        "augmented": true,
+        "name": "Attacks per Second",
+        "value": "1.27"
+      }
+    ],
+    "quality": 20,
+    "rarity": "Rare",
+    "raw": "<1178 bytes>",
+    "sanctified": false,
+    "sockets": 3,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

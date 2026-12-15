@@ -1,0 +1,133 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "accessory.ring",
+  "item": {
+    "base_type": "Prismatic Ring",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Rings",
+    "item_level": 79,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          [
+            7.0,
+            10.0
+          ]
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_2901986750",
+        "stat_value": 8.0,
+        "text": "+8% to all Elemental Resistances",
+        "tier": null,
+        "values": [
+          8.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Vaporous",
+        "ranges": [
+          [
+            124.0,
+            151.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2144192055",
+        "stat_value": 143.0,
+        "text": "+143 to Evasion Rating",
+        "tier": 3,
+        "values": [
+          143.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Wrestler",
+        "ranges": [
+          [
+            9.0,
+            12.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4080418644",
+        "stat_value": 12.0,
+        "text": "+12 to Strength",
+        "tier": 7,
+        "values": [
+          12.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Warmth",
+        "ranges": [
+          [
+            8.0,
+            12.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_789117908",
+        "stat_value": 8.0,
+        "text": "8% increased Mana Regeneration Rate",
+        "tier": 3,
+        "values": [
+          8.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Warmth",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1263695895",
+        "stat_value": 5.0,
+        "text": "5% increased Light Radius",
+        "tier": 3,
+        "values": [
+          5.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Penguin",
+        "ranges": [
+          [
+            11.0,
+            15.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4220027924",
+        "stat_value": 15.0,
+        "text": "+15% to Cold Resistance",
+        "tier": 7,
+        "values": [
+          15.0
+        ]
+      }
+    ],
+    "name": "Rune Loop",
+    "properties": [],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<634 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

@@ -1,0 +1,2 @@
+# Fixtures are byte-exact clipboard captures: never convert line endings.
+*.txt -text

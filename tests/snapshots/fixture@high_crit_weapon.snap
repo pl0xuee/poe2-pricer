@@ -1,0 +1,80 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.talisman",
+  "item": {
+    "base_type": "Spiny Talisman",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Talismans",
+    "item_level": 81,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": "Prefix",
+        "name": "Devastating",
+        "ranges": [
+          [
+            120.0,
+            139.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_387439868",
+        "stat_value": 121.0,
+        "text": "121% increased Elemental Damage with Attacks",
+        "tier": 1,
+        "values": [
+          121.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Unmaking",
+        "ranges": [
+          [
+            4.41,
+            5.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_518292764",
+        "stat_value": 4.95,
+        "text": "+4.95% to Critical Hit Chance",
+        "tier": 1,
+        "values": [
+          4.95
+        ]
+      }
+    ],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Physical Damage",
+        "value": "60-99"
+      },
+      {
+        "augmented": true,
+        "name": "Critical Hit Chance",
+        "value": "15.95%"
+      },
+      {
+        "augmented": false,
+        "name": "Attacks per Second",
+        "value": "1.25"
+      }
+    ],
+    "quality": null,
+    "rarity": "Magic",
+    "raw": "<520 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

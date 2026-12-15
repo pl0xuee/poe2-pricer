@@ -1,0 +1,90 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.twomace",
+  "item": {
+    "base_type": "Temple Maul",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Two Hand Maces",
+    "item_level": 32,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": "Prefix",
+        "name": "Crackling",
+        "ranges": [
+          [
+            1.0,
+            4.0
+          ],
+          [
+            46.0,
+            66.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3336890334",
+        "stat_value": 25.5,
+        "text": "Adds 1 to 50 Lightning Damage",
+        "tier": 7,
+        "values": [
+          1.0,
+          50.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Brute",
+        "ranges": [
+          [
+            5.0,
+            8.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4080418644",
+        "stat_value": 8.0,
+        "text": "+8 to Strength",
+        "tier": 8,
+        "values": [
+          8.0
+        ]
+      }
+    ],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Physical Damage",
+        "value": "35-72"
+      },
+      {
+        "augmented": false,
+        "name": "Lightning Damage",
+        "value": "1-50 (lightning)"
+      },
+      {
+        "augmented": false,
+        "name": "Critical Hit Chance",
+        "value": "5.00%"
+      },
+      {
+        "augmented": false,
+        "name": "Attacks per Second",
+        "value": "1.20"
+      }
+    ],
+    "quality": null,
+    "rarity": "Magic",
+    "raw": "<479 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

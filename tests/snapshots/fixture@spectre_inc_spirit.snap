@@ -1,0 +1,162 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.sceptre",
+  "item": {
+    "base_type": "Shrine Sceptre",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Sceptres",
+    "item_level": 79,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Skill",
+        "stat_id": "skill.purity_of_lightning",
+        "stat_value": 17.0,
+        "text": "Grants Skill: Level 17 Purity of Lightning",
+        "tier": null,
+        "values": [
+          17.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Duke's",
+        "ranges": [
+          [
+            51.0,
+            55.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3984865854",
+        "stat_value": 52.0,
+        "text": "52% increased Spirit",
+        "tier": 3,
+        "values": [
+          52.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Arcing",
+        "ranges": [
+          [
+            1.0,
+            2.0
+          ],
+          [
+            33.0,
+            40.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2854751904",
+        "stat_value": 18.0,
+        "text": "Allies in your Presence deal 2 to 34 added Attack Lightning Damage",
+        "tier": 4,
+        "values": [
+          2.0,
+          34.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Opalescent",
+        "ranges": [
+          [
+            80.0,
+            89.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1050105434",
+        "stat_value": 83.0,
+        "text": "+83 to maximum Mana",
+        "tier": 5,
+        "values": [
+          83.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Excitement",
+        "ranges": [
+          [
+            10.0,
+            19.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_789117908",
+        "stat_value": 18.0,
+        "text": "18% increased Mana Regeneration Rate",
+        "tier": 6,
+        "values": [
+          18.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Tutor",
+        "ranges": [
+          [
+            26.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_770672621",
+        "stat_value": 28.0,
+        "text": "Minions have 28% increased maximum Life",
+        "tier": 5,
+        "values": [
+          28.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Sage",
+        "ranges": [
+          [
+            25.0,
+            27.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_328541901",
+        "stat_value": 27.0,
+        "text": "+27 to Intelligence",
+        "tier": 3,
+        "values": [
+          27.0
+        ]
+      }
+    ],
+    "name": "Skull Song",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Spirit",
+        "value": "152"
+      }
+    ],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<839 bytes>",
+    "sanctified": false,
+    "sockets": 1,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

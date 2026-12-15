@@ -1,0 +1,81 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "flask.charm",
+  "item": {
+    "base_type": "Silver Charm",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Charms",
+    "item_level": 80,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_2778646494",
+        "stat_value": null,
+        "text": "Used when you are affected by a Slow",
+        "tier": null,
+        "values": []
+      },
+      {
+        "affix": "Prefix",
+        "name": "Sprouting",
+        "ranges": [
+          [
+            96.0,
+            130.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2365392475",
+        "stat_value": 106.0,
+        "text": "Recover 106 Life when Used",
+        "tier": 5,
+        "values": [
+          106.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Bountiful",
+        "ranges": [
+          [
+            47.0,
+            54.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": null,
+        "stat_value": null,
+        "text": "51% increased Charges",
+        "tier": 3,
+        "values": [
+          51.0
+        ]
+      }
+    ],
+    "name": null,
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Quality",
+        "value": "+14%"
+      }
+    ],
+    "quality": 14,
+    "rarity": "Magic",
+    "raw": "<690 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

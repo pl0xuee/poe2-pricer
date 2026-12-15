@@ -1,0 +1,129 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "map.waystone",
+  "item": {
+    "base_type": "Waystone (Tier 14)",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Waystones",
+    "item_level": 80,
+    "map_tier": 14,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": "Prefix",
+        "name": "Shocking",
+        "ranges": [],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3477720557",
+        "stat_value": null,
+        "text": "Area has patches of Shocked Ground",
+        "tier": 1,
+        "values": []
+      },
+      {
+        "affix": "Prefix",
+        "name": "Painful",
+        "ranges": [
+          [
+            26.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1890519597",
+        "stat_value": 28.0,
+        "text": "28% increased Monster Damage",
+        "tier": 1,
+        "values": [
+          28.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Splitting",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1309819744",
+        "stat_value": 2.0,
+        "text": "Monsters fire 2 additional Projectiles",
+        "tier": 2,
+        "values": [
+          2.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Destruction",
+        "ranges": [
+          [
+            260.0,
+            300.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2753083623",
+        "stat_value": 293.0,
+        "text": "Monsters have 293% increased Critical Hit Chance",
+        "tier": 1,
+        "values": [
+          293.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Destruction",
+        "ranges": [
+          [
+            26.0,
+            30.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": null,
+        "stat_value": null,
+        "text": "+26% to Monster Critical Damage Bonus",
+        "tier": 1,
+        "values": [
+          26.0
+        ]
+      }
+    ],
+    "name": "Desolate Route",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Revives Available",
+        "value": "2"
+      },
+      {
+        "augmented": true,
+        "name": "Pack Size",
+        "value": "+34%"
+      },
+      {
+        "augmented": true,
+        "name": "Rare Monsters",
+        "value": "+28%"
+      },
+      {
+        "augmented": true,
+        "name": "Waystone Drop Chance",
+        "value": "+75%"
+      }
+    ],
+    "quality": null,
+    "rarity": "Rare",
+    "raw": "<749 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

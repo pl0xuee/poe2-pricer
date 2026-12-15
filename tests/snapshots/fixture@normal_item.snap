@@ -1,0 +1,43 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "armour.helmet",
+  "item": {
+    "base_type": "Divine Crown",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Helmets",
+    "item_level": 81,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [],
+    "name": null,
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Quality",
+        "value": "+9%"
+      },
+      {
+        "augmented": true,
+        "name": "Armour",
+        "value": "174"
+      },
+      {
+        "augmented": true,
+        "name": "Energy Shield",
+        "value": "60"
+      }
+    ],
+    "quality": 9,
+    "rarity": "Normal",
+    "raw": "<236 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

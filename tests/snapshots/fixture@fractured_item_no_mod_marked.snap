@@ -1,0 +1,207 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "weapon.bow",
+  "item": {
+    "base_type": "Obliterator Bow",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Bows",
+    "item_level": 81,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Rune",
+        "stat_id": "rune.stat_1509134228",
+        "stat_value": 36.0,
+        "text": "36% increased Physical Damage",
+        "tier": null,
+        "values": [
+          36.0
+        ]
+      },
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Implicit",
+        "stat_id": "implicit.stat_3398402065",
+        "stat_value": -50.0,
+        "text": "50% reduced Projectile Range",
+        "tier": null,
+        "values": [
+          50.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Flaring",
+        "ranges": [
+          [
+            26.0,
+            39.0
+          ],
+          [
+            44.0,
+            66.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1940865751",
+        "stat_value": 45.5,
+        "text": "Adds 32 to 59 Physical Damage",
+        "tier": 1,
+        "values": [
+          32.0,
+          59.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Bloodthirsty",
+        "ranges": [
+          [
+            110.0,
+            134.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1509134228",
+        "stat_value": 134.0,
+        "text": "134% increased Physical Damage",
+        "tier": 4,
+        "values": [
+          134.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Champion's",
+        "ranges": [
+          [
+            45.0,
+            54.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1509134228",
+        "stat_value": 54.0,
+        "text": "54% increased Physical Damage",
+        "tier": 4,
+        "values": [
+          54.0
+        ]
+      },
+      {
+        "affix": "Prefix",
+        "name": "Champion's",
+        "ranges": [
+          [
+            98.0,
+            123.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_691932474",
+        "stat_value": 113.0,
+        "text": "+113 to Accuracy Rating",
+        "tier": 4,
+        "values": [
+          113.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Essence",
+        "ranges": [
+          [
+            20.0,
+            25.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_1881230714",
+        "stat_value": 20.0,
+        "text": "20% chance to gain Onslaught on Killing Hits with this Weapon",
+        "tier": null,
+        "values": [
+          20.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of the Essence",
+        "ranges": [
+          null
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_3035140377",
+        "stat_value": 3.0,
+        "text": "+3 to Level of all Attack Skills",
+        "tier": null,
+        "values": [
+          3.0
+        ]
+      },
+      {
+        "affix": "Suffix",
+        "name": "of Ruin",
+        "ranges": [
+          [
+            3.81,
+            4.4
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_518292764",
+        "stat_value": 4.4,
+        "text": "+4.4% to Critical Hit Chance",
+        "tier": 2,
+        "values": [
+          4.4
+        ]
+      }
+    ],
+    "name": "Miracle Siege",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Quality",
+        "value": "+25%"
+      },
+      {
+        "augmented": true,
+        "name": "Physical Damage",
+        "value": "381-705"
+      },
+      {
+        "augmented": true,
+        "name": "Critical Hit Chance",
+        "value": "9.40%"
+      },
+      {
+        "augmented": false,
+        "name": "Attacks per Second",
+        "value": "1.15"
+      }
+    ],
+    "quality": 25,
+    "rarity": "Rare",
+    "raw": "<1096 bytes>",
+    "sanctified": false,
+    "sockets": 2,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

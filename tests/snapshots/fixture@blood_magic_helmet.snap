@@ -1,0 +1,155 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "armour.helmet",
+  "item": {
+    "base_type": "Face Mask",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Helmets",
+    "item_level": 82,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [
+          null
+        ],
+        "source": "Rune",
+        "stat_id": "rune.stat_3523867985",
+        "stat_value": 18.0,
+        "text": "18% increased Armour, Evasion and Energy Shield",
+        "tier": null,
+        "values": [
+          18.0
+        ]
+      },
+      {
+        "affix": "Unique",
+        "name": null,
+        "ranges": [
+          [
+            10.0,
+            20.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4080418644",
+        "stat_value": 13.0,
+        "text": "+13 to Strength",
+        "tier": null,
+        "values": [
+          13.0
+        ]
+      },
+      {
+        "affix": "Unique",
+        "name": null,
+        "ranges": [
+          [
+            10.0,
+            20.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_328541901",
+        "stat_value": 17.0,
+        "text": "+17 to Intelligence",
+        "tier": null,
+        "values": [
+          17.0
+        ]
+      },
+      {
+        "affix": "Unique",
+        "name": null,
+        "ranges": [
+          [
+            20.0,
+            40.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_737908626",
+        "stat_value": 21.0,
+        "text": "21% increased Critical Hit Chance for Spells",
+        "tier": null,
+        "values": [
+          21.0
+        ]
+      },
+      {
+        "affix": "Unique",
+        "name": null,
+        "ranges": [],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_2801937280",
+        "stat_value": null,
+        "text": "Blood Magic",
+        "tier": null,
+        "values": []
+      },
+      {
+        "affix": "Unique",
+        "name": null,
+        "ranges": [
+          [
+            20.0,
+            25.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_53045048",
+        "stat_value": 21.0,
+        "text": "+21 to Evasion Rating",
+        "tier": null,
+        "values": [
+          21.0
+        ]
+      },
+      {
+        "affix": "Unique",
+        "name": null,
+        "ranges": [
+          [
+            10.0,
+            15.0
+          ]
+        ],
+        "source": "Explicit",
+        "stat_id": "explicit.stat_4052037485",
+        "stat_value": 11.0,
+        "text": "+11 to maximum Energy Shield",
+        "tier": null,
+        "values": [
+          11.0
+        ]
+      }
+    ],
+    "name": "Mask of the Sanguimancer",
+    "properties": [
+      {
+        "augmented": true,
+        "name": "Evasion Rating",
+        "value": "63"
+      },
+      {
+        "augmented": true,
+        "name": "Energy Shield",
+        "value": "32"
+      }
+    ],
+    "quality": null,
+    "rarity": "Unique",
+    "raw": "<780 bytes>",
+    "sanctified": false,
+    "sockets": 1,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

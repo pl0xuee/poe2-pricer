@@ -1,0 +1,55 @@
+---
+source: tests/parser_fixtures.rs
+expression: value
+---
+{
+  "category": "armour.shield",
+  "item": {
+    "base_type": "Polished Targe",
+    "corrupted": false,
+    "gem_level": null,
+    "item_class": "Shields",
+    "item_level": 54,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [
+      {
+        "affix": null,
+        "name": null,
+        "ranges": [],
+        "source": "Skill",
+        "stat_id": "skill.shield_block",
+        "stat_value": null,
+        "text": "Grants Skill: Raise Shield",
+        "tier": null,
+        "values": []
+      }
+    ],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Block chance",
+        "value": "25%"
+      },
+      {
+        "augmented": false,
+        "name": "Armour",
+        "value": "71"
+      },
+      {
+        "augmented": false,
+        "name": "Evasion Rating",
+        "value": "64"
+      }
+    ],
+    "quality": null,
+    "rarity": "Normal",
+    "raw": "<236 bytes>",
+    "sanctified": false,
+    "sockets": 0,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
+}

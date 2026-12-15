@@ -1,0 +1,12 @@
+Item Class: Helmets
+Rarity: Unique
+Face Mask
+--------
+Evasion Rating: 42
+Energy Shield: 16
+--------
+Requires: Level 30, 10 Dex, 10 Int
+--------
+Item Level: 82
+--------
+Unidentified
