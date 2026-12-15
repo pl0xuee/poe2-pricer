@@ -12,6 +12,8 @@ toggle mods and search again.
 - Searches like a trader would: weapons by their physical or elemental DPS, armour by its
   armour / evasion / energy shield totals, plus the mods that matter (all editable).
 - The game keeps keyboard focus while the compact overlay is open.
+- Starts from your app launcher and runs only while its window is open: no background
+  service, nothing started at login.
 - Styled to fit the game: rarity-coloured headers, Cinzel title font, currency orb icons,
   a glow for valuable items and item tags (item level, quality, corrupted, ...).
 - Also works without the overlay: a paste window (`poe2-pricer gui`) and a CLI
@@ -28,7 +30,7 @@ poe2-pricer is a fan-made tool. It is not affiliated with or endorsed by Grindin
 - The game in **Windowed Fullscreen / Borderless** mode. Layer-shell overlays are not shown
   over true exclusive fullscreen on every setup.
 - A compositor clipboard that supports `wlr-data-control` (Hyprland does).
-- Optional: `libnotify` (`notify-send`) for "daemon not running" notifications, `xdg-utils`
+- Optional: `libnotify` (`notify-send`) for "not running" and start-up error notifications, `xdg-utils`
   (`xdg-open`) to open trade links.
 
 ## Install
@@ -42,9 +44,9 @@ makepkg -si
 poe2-pricer setup
 ```
 
-`packaging/PKGBUILD` builds the tagged release (v0.2.0) from GitHub. It installs
-`/usr/bin/poe2-pricer`, this README, the licenses and an optional systemd user unit
-(`poe2-pricer.service`). To build the latest commit instead, use `packaging/git/PKGBUILD`
+`packaging/PKGBUILD` builds the tagged release (v0.3.0) from GitHub. It installs
+`/usr/bin/poe2-pricer`, the app launcher entry and icon, this README, the licenses and an
+optional systemd user unit (`poe2-pricer.service`, not enabled). To build the latest commit instead, use `packaging/git/PKGBUILD`
 (`poe2-pricer-git`): `cd packaging/git && makepkg -si` builds the committed `HEAD` of your
 clone, or set `POE2_PRICER_REPO=<git url or path>` to build from somewhere else.
 
@@ -58,8 +60,8 @@ poe2-pricer setup
 ```
 
 `cargo install` puts the binary in `~/.cargo/bin`. `poe2-pricer setup` writes the absolute path
-of that binary into the Hyprland config, so it works even if Hyprland's `PATH` doesn't
-include `~/.cargo/bin`.
+of that binary into the Hyprland config and the launcher entry, so both work even if
+Hyprland's `PATH` doesn't include `~/.cargo/bin`.
 
 A CLI-only build without GTK (no overlay, no `poe2-pricer gui`) is possible with
 `cargo install --locked --no-default-features --path .`; run the daemon with
@@ -68,11 +70,15 @@ A CLI-only build without GTK (no overlay, no `poe2-pricer gui`) is possible with
 ## Setup: `poe2-pricer setup`
 
 ```sh
-poe2-pricer setup                 # install
-poe2-pricer setup --dry-run       # print every change, write nothing
-poe2-pricer setup --no-autostart  # install without starting the daemon from Hyprland
-poe2-pricer setup --uninstall     # remove the Hyprland binds and autostart (keeps config.toml)
+poe2-pricer setup              # install
+poe2-pricer setup --dry-run    # print every change, write nothing
+poe2-pricer setup --autostart  # also start poe2-pricer (without a window) at every login
+poe2-pricer setup --uninstall  # remove the binds, launcher entry and autostart (keeps config.toml)
 ```
+
+Run it once after installing, and again after updating poe2-pricer or changing the hotkeys.
+It does not start poe2-pricer: open it from your app launcher (Super+Space on Omarchy,
+search "poe2-pricer"). It runs until you close its window.
 
 `setup` first picks the Hyprland config language: Lua when `~/.config/hypr/hyprland.lua`
 exists or the running Hyprland is 0.57 or later, hyprlang when only `hyprland.conf` exists
@@ -81,7 +87,8 @@ uses Lua. Hyprland 0.57 ignores `hyprland.conf`, so setup never edits a leftover
 `hyprland.conf` when `hyprland.lua` is in use. Then it does the following and prints each
 change:
 
-1. Writes the binds, the overlay submaps and the daemon autostart. With a Lua config this is
+1. Writes the binds and the overlay submaps (plus the autostart with `--autostart`). With a
+   Lua config this is
    `~/.config/hypr/poe2-pricer.lua`:
 
    ```lua
@@ -100,9 +107,6 @@ change:
        hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
        hl.bind("mouse:272", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
        hl.bind("mouse:273", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
-   end)
-   hl.on("hyprland.start", function()
-       hl.exec_cmd("poe2-pricer daemon")
    end)
    ```
 
@@ -125,37 +129,61 @@ change:
    bindn = , mouse:272, exec, poe2-pricer trigger click
    bindn = , mouse:273, exec, poe2-pricer trigger click
    submap = reset
-   exec-once = poe2-pricer daemon
    ```
 
    The hotkeys come from `hotkey_check` / `hotkey_details` in `config.toml`; run
    `poe2-pricer setup` again after changing them. Each bind passes its own hotkey with
    `--forward`, so the daemon passes exactly that key on to non-game windows.
-   The autostart (`hl.on("hyprland.start", ...)` / `exec-once`) is left out with
-   `--no-autostart`, and automatically when `poe2-pricer.service` is enabled in systemd.
+   With `--autostart` the snippet also ends with `hl.on("hyprland.start", ...)` /
+   `exec-once = poe2-pricer daemon` (left out when `poe2-pricer.service` is enabled in
+   systemd). Running setup again without the flag takes it out.
 2. Loads the snippet from your Hyprland config: appends `require("poe2-pricer")` to
    `~/.config/hypr/hyprland.lua`, or `source = ~/.config/hypr/poe2-pricer.conf` to
    `~/.config/hypr/hyprland.conf`, if no such line exists. The original file is backed up
    once to `hyprland.lua.poe2-pricer.bak` / `hyprland.conf.poe2-pricer.bak`. If the file doesn't
    exist, setup tells you which line to add instead of creating one.
-3. Writes `~/.config/poe2-pricer/config.toml` with every key and its default, only if it doesn't
+3. Writes the app launcher entry `~/.local/share/applications/poe2-pricer.desktop` and its
+   icon, unless the package installed them to `/usr/share` (a copy setup wrote earlier is
+   then removed so it doesn't hide the package's). A file of the same name you wrote
+   yourself is left alone.
+4. Writes `~/.config/poe2-pricer/config.toml` with every key and its default, only if it doesn't
    exist yet.
-4. If Hyprland is running: reloads its config and starts the daemon (unless one is already
-   running).
+5. If Hyprland is running: reloads its config (with `--autostart` it also starts the daemon
+   unless one is already running).
 
-`--uninstall` removes the `require` / `source` lines and `poe2-pricer.lua` / `poe2-pricer.conf` (both
-flavors, in case you migrated) and reloads Hyprland. Your `config.toml` stays. A running
-daemon keeps running until you log out (`pkill -x poe2-pricer` stops it).
+`--uninstall` removes the `require` / `source` lines, `poe2-pricer.lua` / `poe2-pricer.conf`
+(both flavors, in case you migrated) and the launcher entry and icon setup wrote, then
+reloads Hyprland. Your `config.toml` stays. A running poe2-pricer keeps running until you
+quit it (`poe2-pricer trigger quit`).
+
+### Starting and stopping
+
+- **Start:** open "poe2-pricer" from the app launcher (or run `poe2-pricer app`). A small
+  window says it is running and which hotkeys to use; you can move it to another
+  workspace.
+- **Stop:** close that window (or press its Quit button, or Ctrl+Q). Everything stops; the
+  hotkeys go back to doing nothing in the game.
+- Opening it again while it runs shows the running window instead of starting a second
+  copy (Hyprland may only mark it urgent if it is on another workspace). If a background
+  daemon (`poe2-pricer daemon`, from an older autostart or the systemd unit) is running,
+  the app asks it to quit and takes over.
+
+While poe2-pricer is not running, the hotkeys still reach other programs; in the game a
+notification says it is not running.
+
+**Upgrading from v0.2.0 or older:** run `poe2-pricer setup` again; it removes the old
+login autostart. If you enabled the systemd unit, disable it with
+`systemctl --user disable --now poe2-pricer.service`.
 
 ### systemd user unit (optional)
 
-Instead of the Hyprland autostart you can run the daemon as a systemd user service (Omarchy
-starts Hyprland through uwsm, which provides `graphical-session.target`). The PKGBUILD
-installs the unit to `/usr/lib/systemd/user/poe2-pricer.service`:
+Only if you want poe2-pricer running all the time without a window: run the daemon as a
+systemd user service (Omarchy starts Hyprland through uwsm, which provides
+`graphical-session.target`). The PKGBUILD installs the unit, not enabled, to
+`/usr/lib/systemd/user/poe2-pricer.service`:
 
 ```sh
 systemctl --user enable --now poe2-pricer.service
-poe2-pricer setup    # sees the enabled unit and leaves the autostart out of the snippet
 ```
 
 With a cargo install the unit is not installed. Copy it and point `ExecStart` at your binary:
@@ -166,14 +194,14 @@ sed "s|^ExecStart=.*|ExecStart=$HOME/.cargo/bin/poe2-pricer daemon|" packaging/p
   > ~/.config/systemd/user/poe2-pricer.service
 systemctl --user daemon-reload
 systemctl --user enable --now poe2-pricer.service
-poe2-pricer setup
 ```
 
-Run `poe2-pricer setup` after enabling the unit (or use `poe2-pricer setup --no-autostart`). If two
-daemons are started anyway, the second one sees the first, logs that and exits with status
-0, so systemd does not keep restarting it.
+If a second daemon is started anyway, it sees the first, logs that and exits with status 0,
+so systemd does not keep restarting it.
 
 ## Usage
+
+Start poe2-pricer from the app launcher first (see [Starting and stopping](#starting-and-stopping)).
 
 1. Hover an item in the game and press **Ctrl+D**. The overlay shows the item, a spinner,
    then the estimate, the price range, how many are listed, the cheapest listings and a link
@@ -245,16 +273,17 @@ live in `~/.cache/poe2-pricer/`.
 |---|---|
 | `poe2-pricer parse [FILE]` | Parse item text (file, or stdin when omitted / `-`) and print the item as JSON, with trade stat ids. |
 | `poe2-pricer check [FILE] [--json]` | Parse, build the trade query and price the item. Prints label, estimate, range, number listed, cheapest listings, notes and the trade URL; `--json` prints item, query plan and result. |
-| `poe2-pricer daemon [--no-gui]` | Run the daemon: socket, Hyprland integration, clipboard and the overlay. `--no-gui` logs results instead of showing the overlay. |
-| `poe2-pricer trigger <check\|details\|close\|click\|ping> [--text FILE] [--forward HOTKEY]` | Send one command to the daemon (this is what the Hyprland binds run). `check --text FILE` prices the text in FILE instead of copying from the game. `check`/`details --forward 'MODS, KEY'` names the hotkey that was pressed, which is passed on when the game is not focused (default: the hotkey from `config.toml`). `click` closes the overlay unless the pointer is over it (bound to mouse clicks by setup). `ping` prints the daemon version. |
+| `poe2-pricer app` | What the launcher runs: the daemon with the overlay plus a small window. Runs until that window is closed. Started again, it shows the running window. |
+| `poe2-pricer daemon [--no-gui]` | Run the daemon without a window: socket, Hyprland integration, clipboard and the overlay. `--no-gui` logs results instead of showing the overlay. |
+| `poe2-pricer trigger <check\|details\|close\|click\|show\|quit\|ping> [--text FILE] [--forward HOTKEY]` | Send one command to the daemon (this is what the Hyprland binds run). `check --text FILE` prices the text in FILE instead of copying from the game. `check`/`details --forward 'MODS, KEY'` names the hotkey that was pressed, which is passed on when the game is not focused (default: the hotkey from `config.toml`). `click` closes the overlay unless the pointer is over it (bound to mouse clicks by setup). `show` brings the app window to the front, `quit` stops the running poe2-pricer. `ping` prints the daemon version. |
 | `poe2-pricer gui` | Fallback window: paste item text and press Check. Needs no Hyprland. |
-| `poe2-pricer setup [--uninstall] [--dry-run] [--no-autostart]` | Install or remove the Hyprland integration (see above). |
+| `poe2-pricer setup [--uninstall] [--dry-run] [--autostart]` | Install or remove the Hyprland binds and the launcher entry (see above). |
 
 Exit codes:
 
 | Code | Meaning |
 |---|---|
-| `0` | Success. Also `daemon` when another daemon is already running. |
+| `0` | Success. Also `daemon` when another daemon is already running, and `app` when it showed the running window. |
 | `1` | Error (daemon not running, network, invalid config, unsupported item, ...). |
 | `2` | The input is not a Path of Exile 2 item (`parse`, `check`, `trigger check --text`). |
 
@@ -264,16 +293,17 @@ detail. The default level is `info`.
 ## Troubleshooting
 
 **Nothing happens when I press the hotkey.**
-Run `poe2-pricer trigger ping`. If it says the daemon is not running, start it with
-`poe2-pricer daemon` in a terminal and watch the log. Check that `hyprland.lua` has
+Is poe2-pricer running (its window open)? Run `poe2-pricer trigger ping`. To see the log,
+start it with `poe2-pricer app` in a terminal. Check that `hyprland.lua` has
 `require("poe2-pricer")` (Hyprland 0.57+) or `hyprland.conf` sources `~/.config/hypr/poe2-pricer.conf`
 (older versions; `poe2-pricer setup` adds either), that `hyprctl configerrors` is empty, and that
 no other bind uses the same keys (`hyprctl binds`). If you upgraded to Hyprland 0.57, run
 `poe2-pricer setup` again: the old `poe2-pricer.conf` is no longer read.
 
 **The overlay is not visible.**
-Switch the game to Windowed Fullscreen / Borderless. Make sure the daemon runs with the GUI
-(`poe2-pricer daemon`, not `--no-gui`) inside the Hyprland session, so `WAYLAND_DISPLAY` is set.
+Switch the game to Windowed Fullscreen / Borderless. Make sure poe2-pricer runs with the GUI
+(`poe2-pricer app` or `poe2-pricer daemon`, not `--no-gui`) inside the Hyprland session, so
+`WAYLAND_DISPLAY` is set.
 If the overlay still doesn't work on your setup, use `poe2-pricer gui` and paste the item text.
 
 **"No item under cursor".**
@@ -311,12 +341,16 @@ The overlay submap is still active (for example after the daemon crashed). Any
 `hyprctl dispatch 'hl.dsp.submap("reset")'` on Hyprland 0.57+ and
 `hyprctl dispatch submap reset` on older versions.
 
-**"another poe2-pricer daemon is already running".**
-Only one daemon runs per session; the second one exits (status 0). If you use the systemd
-unit, run `poe2-pricer setup` again (or `poe2-pricer setup --no-autostart`) so Hyprland doesn't start
-a second one.
+**"another poe2-pricer is already running and could not be stopped".**
+The app could not take over from a running daemon, usually one from v0.2.0 or older that
+doesn't understand the quit request. Stop it with `pkill -x poe2-pricer` and open the app
+again; run `poe2-pricer setup` so the old login autostart is gone.
 
-## Known limitations (v0.2.0)
+**poe2-pricer starts at login.**
+Run `poe2-pricer setup` (without `--autostart`), and if `systemctl --user is-enabled
+poe2-pricer.service` says enabled: `systemctl --user disable --now poe2-pricer.service`.
+
+## Known limitations (v0.3.0)
 
 - DPS and defence filters use the item's current values (not normalized to 20% quality).
 - Waystone properties (tier, item quantity, ...) are not used as trade filters yet.

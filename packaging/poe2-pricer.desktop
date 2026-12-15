@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=poe2-pricer
+GenericName=Price checker
+Comment=Path of Exile 2 price checker. Runs until you close its window.
+Exec=poe2-pricer app
+Icon=poe2-pricer
+Terminal=false
+Categories=Game;Utility;
+Keywords=poe;poe2;path of exile;price;trade;
+StartupWMClass=dev.poe2-pricer.App

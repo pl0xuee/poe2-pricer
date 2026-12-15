@@ -1,12 +1,10 @@
-
-
-# Alternative to the autostart written by `poe2-pricer setup` (exec-once / hyprland.start).
-# Installed by the PKGBUILD to /usr/lib/systemd/user. For a cargo install, copy it to
-# ~/.config/systemd/user/ and change ExecStart to the binary's path (e.g. ~/.cargo/bin/poe2-pricer).
+# Optional: starts the daemon (no window) at every login. Not needed for normal use: start
+# poe2-pricer from the app launcher instead (`poe2-pricer app`); it stops when you close its
+# window. Installed by the PKGBUILD to /usr/lib/systemd/user but not enabled. For a cargo
+# install, copy it to ~/.config/systemd/user/ and change ExecStart to the binary's path.
 #   systemctl --user enable --now poe2-pricer.service
-#   poe2-pricer setup        # sees the enabled unit and leaves the Hyprland autostart out
-# (or `poe2-pricer setup --no-autostart`). If both start a daemon anyway, the second one exits
-# with status 0 because one is already running.
+# If another instance is already running, the new one exits with status 0. Opening the app
+# from the launcher asks a running daemon to quit and takes over.
 # Needs HYPRLAND_INSTANCE_SIGNATURE / WAYLAND_DISPLAY in the systemd user environment
 # (uwsm, which Omarchy uses, exports them).
 

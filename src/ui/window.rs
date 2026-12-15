@@ -132,6 +132,7 @@ impl PasteWindow {
             }
             // The window is closed by the user, not by the daemon.
             UiEvent::Close | UiEvent::Click => {}
+            UiEvent::ShowWindow { .. } => self.window.present(),
         }
     }
 }

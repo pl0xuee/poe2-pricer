@@ -780,3 +780,32 @@ async fn click_is_passed_to_the_ui_which_decides() {
     // The core itself does not close or leave the submap on a click.
     assert_ne!(d.calls().last().map(String::as_str), Some("submap reset"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn show_needs_the_app_window() {
+    let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
+    let r = command(&mut core, Command::Show { token: None }).await;
+    assert!(!r.ok);
+    assert_eq!(r.message.as_deref(), Some(super::NO_WINDOW));
+    assert!(drain(&rx).is_empty());
+    let (core, rx) = setup(Config::default(), None, Mode::Ok, 0);
+    let mut core = core.with_window();
+    assert!(command(&mut core, Command::Show { token: Some("t1".into()) }).await.ok);
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::ShowWindow { token: Some(t) }] if t == "t1"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn quit_ends_the_run_loop() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (ev_tx, _ev_rx) = async_channel::unbounded();
+    let core: TestCore = Core::new(Config::default(), Some(d.clone()), ev_tx);
+    let (cmd_tx, cmd_rx) = mpsc::channel(4);
+    let (_req_tx, req_rx) = async_channel::unbounded();
+    let (_eng_tx, eng_rx) = mpsc::channel(4);
+    let task = tokio::spawn(core.run(cmd_rx, req_rx, eng_rx, std::future::pending()));
+    let (rtx, rrx) = oneshot::channel();
+    cmd_tx.send((Command::Quit, rtx)).await.unwrap();
+    assert!(rrx.await.unwrap().ok);
+    assert_eq!(task.await.unwrap(), Exit::Quit);
+    assert_eq!(d.calls().last().unwrap(), "submap reset");
+}

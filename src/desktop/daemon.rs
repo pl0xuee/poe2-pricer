@@ -277,6 +277,10 @@ pub(crate) struct Core<P: Pricer, D: Desktop> {
     /// False for `daemon --no-gui`: nothing is shown and nothing would ever close it, so the
     /// Hyprland submap is never entered.
     has_ui: bool,
+    /// `poe2-pricer app`: the UI has a window that `Command::Show` brings to the front.
+    has_window: bool,
+    /// `Command::Quit` arrived; the run loop ends after answering it.
+    quit: bool,
 }
 
 /// A check that showed a toast instead of a card.
@@ -291,7 +295,23 @@ pub(crate) struct CheckFailed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
     Signal,
+    /// The UI ended (window closed) or the caller stopped the core.
     Requested,
+    /// `Command::Quit` over the socket: the UI is still running and must be stopped.
+    Quit,
+}
+
+/// Which UI consumes the core's events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UiMode {
+    /// `daemon --no-gui`: events are only logged.
+    Headless,
+    /// `daemon`: the layer-shell overlay only.
+    Overlay,
+    /// `gui`: the paste window.
+    Window,
+    /// `app`: the overlay plus a window; closing the window stops everything.
+    App,
 }
 
 impl<P: Pricer, D: Desktop> Core<P, D> {
@@ -310,7 +330,15 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             showing: AtomicU64::new(0),
             reported_engine_failure: false,
             has_ui: true,
+            has_window: false,
+            quit: false,
         }
+    }
+
+    /// The UI has an app window (`poe2-pricer app`).
+    pub(crate) fn with_window(mut self) -> Self {
+        self.has_window = true;
+        self
     }
 
     /// No UI consumes the events (`daemon --no-gui`).
@@ -664,6 +692,24 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                     self.send(UiEvent::Click);
                 }
             }
+            Command::Show { token } => {
+                let r = if self.has_window {
+                    self.send(UiEvent::ShowWindow { token });
+                    ok
+                } else {
+                    Reply {
+                        ok: false,
+                        message: Some(NO_WINDOW.into()),
+                        not_an_item: false,
+                    }
+                };
+                let _ = reply.send(r);
+            }
+            Command::Quit => {
+                tracing::info!("quit requested");
+                let _ = reply.send(ok);
+                self.quit = true;
+            }
             Command::CheckText { text } => {
                 let a = match &self.desktop {
                     Some(d) => anchor(d).await,
@@ -764,7 +810,12 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             tokio::select! {
                 exit = &mut shutdown => break exit,
                 c = commands.recv(), if cmd_open => match c {
-                    Some((cmd, reply)) => self.handle_command(cmd, reply).await,
+                    Some((cmd, reply)) => {
+                        self.handle_command(cmd, reply).await;
+                        if self.quit {
+                            break Exit::Quit;
+                        }
+                    }
                     None => cmd_open = false,
                 },
                 r = requests.recv(), if req_open => match r {
@@ -893,7 +944,7 @@ async fn core_main<D: Desktop>(
     cfg: Config,
     desktop: Option<D>,
     server: Option<ipc::IpcServer>,
-    (ui, has_ui): (async_channel::Sender<UiEvent>, bool),
+    (ui, mode): (async_channel::Sender<UiEvent>, UiMode),
     requests: async_channel::Receiver<UiRequest>,
     stop: oneshot::Receiver<()>,
 ) -> Exit {
@@ -901,8 +952,10 @@ async fn core_main<D: Desktop>(
     let builder = tokio::spawn(build_engine(cfg.clone(), engine_tx));
     let (cmd_tx, cmd_rx) = mpsc::channel::<ipc::Request>(16);
     let mut core: Core<Engine, D> = Core::new(cfg, desktop, ui);
-    if !has_ui {
-        core = core.without_ui();
+    match mode {
+        UiMode::Headless => core = core.without_ui(),
+        UiMode::App => core = core.with_window(),
+        UiMode::Overlay | UiMode::Window => {}
     }
     let exit = match &server {
         Some(server) => {
@@ -954,86 +1007,157 @@ async fn log_events(events: async_channel::Receiver<UiEvent>) {
             UiEvent::Toast { message, .. } => tracing::info!("{message}"),
             UiEvent::ShowDetails => tracing::info!("details requested"),
             UiEvent::Close => tracing::info!("overlay closed"),
-            UiEvent::Click => {}
+            UiEvent::Click | UiEvent::ShowWindow { .. } => {}
         }
+    }
+}
+
+/// Bind the instance socket. `Ok(None)`: another instance owns it.
+fn bind_socket(rt: &tokio::runtime::Runtime) -> anyhow::Result<Option<ipc::IpcServer>> {
+    match rt.block_on(ipc::IpcServer::bind(&ipc::socket_path())) {
+        Ok(s) => Ok(Some(s)),
+        Err(ipc::IpcError::AlreadyRunning(_)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn no_gui_feature(hint: &str) -> anyhow::Result<()> {
+    if cfg!(feature = "gui") {
+        Ok(())
+    } else {
+        anyhow::bail!("this poe2-pricer was built without the \"gui\" feature; {hint}")
     }
 }
 
 /// `poe2-pricer daemon`: IPC socket + Hyprland + clipboard + core loop; GTK overlay on the calling
 /// (main) thread when `gui`, else results are logged.
 pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
-    if gui && !cfg!(feature = "gui") {
-        anyhow::bail!(
-            "this poe2-pricer was built without the \"gui\" feature; run `poe2-pricer daemon --no-gui`"
-        );
+    if gui {
+        no_gui_feature("run `poe2-pricer daemon --no-gui`")?;
     }
     let rt = runtime()?;
-    let path = ipc::socket_path();
-    let server = match rt.block_on(ipc::IpcServer::bind(&path)) {
-        Ok(s) => s,
-        // Not a failure: the daemon the user wants is running (e.g. both the systemd unit and
-        // Hyprland's autostart started one). Exit 0 so systemd doesn't restart-loop.
-        Err(e @ ipc::IpcError::AlreadyRunning(_)) => {
-            tracing::info!("{e}; nothing to do");
-            return Ok(());
-        }
-        Err(e) => return Err(e.into()),
+    let Some(server) = bind_socket(&rt)? else {
+        // Not a failure: the instance the user wants is running (e.g. both the systemd unit
+        // and Hyprland's autostart started one). Exit 0 so systemd doesn't restart-loop.
+        tracing::info!("poe2-pricer is already running; nothing to do");
+        return Ok(());
     };
-    let (ev_tx, ev_rx) = async_channel::unbounded::<UiEvent>();
-    let (req_tx, req_rx) = async_channel::unbounded::<UiRequest>();
-    let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let desktop = RealDesktop::from_env();
-
     if !gui {
+        let (ev_tx, ev_rx) = async_channel::unbounded::<UiEvent>();
+        let (req_tx, req_rx) = async_channel::unbounded::<UiRequest>();
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
         drop(req_tx);
         rt.spawn(log_events(ev_rx));
-        let exit =
-            rt.block_on(core_main(cfg, Some(desktop), Some(server), (ev_tx, false), req_rx, stop_rx));
+        let exit = rt.block_on(core_main(
+            cfg,
+            Some(desktop),
+            Some(server),
+            (ev_tx, UiMode::Headless),
+            req_rx,
+            stop_rx,
+        ));
         drop(stop_tx);
         tracing::info!("daemon stopped ({exit:?})");
         rt.shutdown_timeout(Duration::from_secs(1));
         return Ok(());
     }
-    run_with_ui(rt, cfg, Some(desktop), Some(server), (ev_tx, ev_rx), (req_tx, req_rx), (stop_tx, stop_rx), false)
+    run_with_ui(rt, cfg, Some(desktop), Some(server), UiMode::Overlay)
+}
+
+/// Message of a failed `Command::Show`: the running instance has no window.
+pub const NO_WINDOW: &str = "poe2-pricer is running without a window (`poe2-pricer daemon`)";
+
+/// How long `app` waits for a windowless instance to quit before giving up.
+const TAKEOVER_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// What `poe2-pricer app` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppOutcome {
+    /// Ran until the user quit.
+    Ran,
+    /// Another app instance was running; its window was brought to the front.
+    ShowedRunning,
+}
+
+/// `poe2-pricer app` (the desktop launcher): the daemon with the overlay plus a window; it
+/// runs until that window is closed. Launched again while running, it brings the running
+/// window to the front instead. A windowless `poe2-pricer daemon` (old autostart, systemd
+/// unit) is asked to quit so the launcher always gives a window.
+pub fn run_app(cfg: Config) -> anyhow::Result<AppOutcome> {
+    no_gui_feature("run `poe2-pricer daemon --no-gui`")?;
+    let rt = runtime()?;
+    let path = ipc::socket_path();
+    let show = Command::Show { token: std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty()) };
+    let deadline = std::time::Instant::now() + TAKEOVER_TIMEOUT;
+    // Reply to the last quit request, for the error message.
+    let mut quit: Option<Result<Reply, ipc::IpcError>> = None;
+    let mut last_show: Option<String> = None;
+    let server = loop {
+        if let Some(s) = bind_socket(&rt)? {
+            break s;
+        }
+        match rt.block_on(ipc::send(&path, &show, Duration::from_secs(2))) {
+            Ok(r) if r.ok => return Ok(AppOutcome::ShowedRunning),
+            // A windowless daemon (or an older version that doesn't know `show`): ask it to
+            // quit once and take over.
+            Ok(r) => {
+                if quit.is_none() {
+                    tracing::info!(
+                        "{}; asking it to quit",
+                        r.message.as_deref().unwrap_or("running instance has no window")
+                    );
+                    quit = Some(rt.block_on(ipc::send(&path, &Command::Quit, Duration::from_secs(2))));
+                }
+            }
+            // Still starting (e.g. another launch is binding a stale socket) or busy: ask
+            // again until the deadline, never quit it.
+            Err(e) => last_show = Some(e.to_string()),
+        }
+        if std::time::Instant::now() >= deadline {
+            let why = match quit {
+                Some(Ok(r)) if r.ok => "it did not stop".to_string(),
+                Some(Ok(r)) => r.message.unwrap_or_else(|| "it refused to quit".into()),
+                Some(Err(e)) => e.to_string(),
+                None => last_show.unwrap_or_else(|| "it did not answer".into()),
+            };
+            anyhow::bail!(
+                "another poe2-pricer is already running and could not be stopped ({why}); \
+                 stop it with `pkill -x poe2-pricer` and start the app again"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let desktop = RealDesktop::from_env();
+    run_with_ui(rt, cfg, Some(desktop), Some(server), UiMode::App)?;
+    Ok(AppOutcome::Ran)
 }
 
 /// `poe2-pricer gui`: fallback paste window with the same core loop, no Hyprland, no socket.
 pub fn run_window(cfg: Config) -> anyhow::Result<()> {
-    if !cfg!(feature = "gui") {
-        anyhow::bail!("this poe2-pricer was built without the \"gui\" feature; use `poe2-pricer check`");
-    }
+    no_gui_feature("use `poe2-pricer check`")?;
     let rt = runtime()?;
-    run_with_ui::<RealDesktop>(
-        rt,
-        cfg,
-        None,
-        None,
-        async_channel::unbounded(),
-        async_channel::unbounded(),
-        oneshot::channel(),
-        true,
-    )
+    run_with_ui::<RealDesktop>(rt, cfg, None, None, UiMode::Window)
 }
 
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "gui"), allow(unused_variables))]
 fn run_with_ui<D: Desktop>(
     rt: tokio::runtime::Runtime,
     cfg: Config,
     desktop: Option<D>,
     server: Option<ipc::IpcServer>,
-    (ev_tx, ev_rx): (async_channel::Sender<UiEvent>, async_channel::Receiver<UiEvent>),
-    (req_tx, req_rx): (async_channel::Sender<UiRequest>, async_channel::Receiver<UiRequest>),
-    (stop_tx, stop_rx): (oneshot::Sender<()>, oneshot::Receiver<()>),
-    window: bool,
+    mode: UiMode,
 ) -> anyhow::Result<()> {
     #[cfg(feature = "gui")]
     {
+        let (ev_tx, ev_rx) = async_channel::unbounded::<UiEvent>();
+        let (req_tx, req_rx) = async_channel::unbounded::<UiRequest>();
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let core_cfg = cfg.clone();
         let core = std::thread::Builder::new().name("poe2-pricer-core".into()).spawn(move || {
-            let exit = rt.block_on(core_main(core_cfg, desktop, server, (ev_tx, true), req_rx, stop_rx));
+            let exit = rt.block_on(core_main(core_cfg, desktop, server, (ev_tx, mode), req_rx, stop_rx));
             rt.shutdown_timeout(Duration::from_secs(1));
-            if exit == Exit::Signal {
+            if matches!(exit, Exit::Signal | Exit::Quit) {
                 // The UI quits when the event channel closes; if it doesn't, don't hang.
                 std::thread::spawn(|| {
                     std::thread::sleep(Duration::from_secs(3));
@@ -1042,10 +1166,10 @@ fn run_with_ui<D: Desktop>(
                 });
             }
         })?;
-        let ui = if window {
-            crate::ui::run_window(cfg, ev_rx, req_tx)
-        } else {
-            crate::ui::run_overlay(cfg, ev_rx, req_tx)
+        let ui = match mode {
+            UiMode::Window => crate::ui::run_window(cfg, ev_rx, req_tx),
+            UiMode::App => crate::ui::run_app(cfg, ev_rx, req_tx),
+            UiMode::Overlay | UiMode::Headless => crate::ui::run_overlay(cfg, ev_rx, req_tx),
         };
         let _ = stop_tx.send(());
         if core.join().is_err() {
@@ -1055,7 +1179,7 @@ fn run_with_ui<D: Desktop>(
     }
     #[cfg(not(feature = "gui"))]
     {
-        drop((rt, ev_tx, ev_rx, req_tx, req_rx, stop_tx, stop_rx));
+        drop((rt, cfg, desktop, server, mode));
         anyhow::bail!("this poe2-pricer was built without the \"gui\" feature")
     }
 }

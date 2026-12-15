@@ -298,6 +298,8 @@ impl Overlay {
             }
             // The core closed it already: no `Closed` echo.
             UiEvent::Close => self.close(false),
+            // For the app window (see `run_overlay`), not the card.
+            UiEvent::ShowWindow { .. } => {}
         }
     }
 

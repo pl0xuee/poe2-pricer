@@ -27,6 +27,16 @@ pub enum Command {
     Click,
     /// Price this text directly (used by tests and `poe2-pricer trigger --text`).
     CheckText { text: String },
+    /// Bring the app window (`poe2-pricer app`) to the front. Fails (`ok: false`) when the
+    /// running instance has no window (`poe2-pricer daemon`). `token` is the xdg-activation
+    /// token the launcher gave the second `app` process (`XDG_ACTIVATION_TOKEN`), so the
+    /// compositor lets the window take focus.
+    Show {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
+    /// Stop the running instance (daemon or app).
+    Quit,
     Ping,
 }
 
@@ -69,6 +79,9 @@ pub enum UiEvent {
     /// A mouse click happened somewhere while the card was up: close it unless the pointer
     /// is over the card.
     Click,
+    /// Bring the app window to the front (a second `poe2-pricer app` was launched), with the
+    /// launcher's activation token when there is one.
+    ShowWindow { token: Option<String> },
     /// The core already closed the card (pricing cancelled, submap left); the UI hides it
     /// without answering `Closed`.
     Close,

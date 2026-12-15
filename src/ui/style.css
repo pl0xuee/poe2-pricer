@@ -468,6 +468,23 @@ window.poe-window > box > box > button.suggested-action {
   border-color: #f0d48a;
 }
 
+/* ---- App window (`poe2-pricer app`) ---- */
+
+window.poe-app label.app-title {
+  font-family: "Cinzel", "Fontin SmallCaps", "Cormorant SC", serif;
+  font-size: 20px;
+  font-weight: 700;
+  color: @poepc_gold;
+}
+window.poe-app label.app-text {
+  font-size: 14px;
+}
+window.poe-app label.app-warning {
+  font-size: 13px;
+  font-weight: bold;
+  color: #e8a65a;
+}
+
 /* Showcase test window only (README screenshot): a dim, warm backdrop like a game scene. */
 window.poe-showcase {
   background-image: radial-gradient(ellipse at 30% 20%, #3a2f22, #15110d 55%, #070605);

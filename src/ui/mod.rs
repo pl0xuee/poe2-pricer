@@ -7,6 +7,8 @@
 //!   pub fn run_window(cfg: Config, events: async_channel::Receiver<UiEvent>,
 //!                     requests: async_channel::Sender<UiRequest>) -> anyhow::Result<()>
 //!     Fallback paste window, same protocol (sends UiRequest::CheckText).
+//!   pub fn run_app(...same...) -> anyhow::Result<()>
+//!     The overlay plus the `poe2-pricer app` window; returns when that window is closed.
 //!
 //! Layout: `logic` is display-independent (formatting, placement, plan editing) and unit
 //! tested; `card` is the result widget shared by `overlay` (layer-shell card) and `window`
@@ -15,6 +17,7 @@
 // `poe2_pricer_display_tests` gates the display smoke test (smoke.rs).
 #![allow(unexpected_cfgs)]
 
+mod app;
 mod card;
 mod fonts;
 pub mod logic;
@@ -38,6 +41,8 @@ use crate::protocol::{UiEvent, UiRequest};
 
 const OVERLAY_APP_ID: &str = "dev.poe2-pricer.Overlay";
 const WINDOW_APP_ID: &str = "dev.poe2-pricer.Window";
+/// Also `StartupWMClass` of the desktop entry (`setup::desktop_entry`).
+const APP_APP_ID: &str = "dev.poe2-pricer.App";
 const STYLE: &str = include_str!("style.css");
 
 /// Send a request to the core without blocking the GTK main loop. If a bounded channel is
@@ -114,10 +119,31 @@ pub fn run_overlay(
     events: async_channel::Receiver<UiEvent>,
     requests: async_channel::Sender<UiRequest>,
 ) -> anyhow::Result<()> {
+    run_overlay_app(cfg, events, requests, false)
+}
+
+/// `poe2-pricer app`: the overlay plus a window; GTK quits when the window is closed.
+pub fn run_app(
+    cfg: Config,
+    events: async_channel::Receiver<UiEvent>,
+    requests: async_channel::Sender<UiRequest>,
+) -> anyhow::Result<()> {
+    run_overlay_app(cfg, events, requests, true)
+}
+
+fn run_overlay_app(
+    cfg: Config,
+    events: async_channel::Receiver<UiEvent>,
+    requests: async_channel::Sender<UiRequest>,
+    with_window: bool,
+) -> anyhow::Result<()> {
     init_gtk()?;
-    let app = gtk::Application::new(Some(OVERLAY_APP_ID), gio::ApplicationFlags::NON_UNIQUE);
+    let id = if with_window { APP_APP_ID } else { OVERLAY_APP_ID };
+    let app = gtk::Application::new(Some(id), gio::ApplicationFlags::NON_UNIQUE);
     let setup = RefCell::new(Some((events, requests)));
+    let app_window: Rc<RefCell<Option<gtk::ApplicationWindow>>> = Rc::new(RefCell::new(None));
     let timeout_s = cfg.overlay_timeout_s;
+    let shown = app_window.clone();
     app.connect_startup(move |app| {
         let Some((events, requests)) = setup.borrow_mut().take() else {
             return;
@@ -125,20 +151,40 @@ pub fn run_overlay(
         load_css();
         let overlay = overlay::Overlay::new(app, timeout_s, requests);
         let window = overlay.window();
+        let shown = shown.clone();
         spawn_event_loop(
             app,
             events,
-            move |ev| overlay.handle(ev),
+            move |ev| match ev {
+                UiEvent::ShowWindow { token } => {
+                    if let Some(w) = shown.borrow().as_ref() {
+                        // With the launcher's token the compositor allows the focus change.
+                        if let Some(t) = token.as_deref() {
+                            w.set_startup_id(t);
+                        }
+                        w.present();
+                    }
+                }
+                ev => overlay.handle(ev),
+            },
             move || window.destroy(),
         );
     });
-    // Nothing to do on activation: the overlay is shown by events. A handler is still
-    // needed so GApplication doesn't warn.
-    app.connect_activate(|_| {});
-    // Stay alive with no window shown until the event channel closes.
+    // Without the app window nothing happens on activation: the overlay is shown by events.
+    // A handler is still needed so GApplication doesn't warn.
+    app.connect_activate(move |app| {
+        if !with_window {
+            return;
+        }
+        let mut slot = app_window.borrow_mut();
+        let w = slot.get_or_insert_with(|| app::AppWindow::new(app, &cfg).window);
+        w.present();
+    });
+    // Stay alive with no window shown until the event channel closes (or, for the app, until
+    // its window is closed).
     let _hold = app.hold();
     let code = app.run_with_args(&[] as &[&str]);
-    exit_result(code, "overlay")
+    exit_result(code, if with_window { "app" } else { "overlay" })
 }
 
 pub fn run_window(

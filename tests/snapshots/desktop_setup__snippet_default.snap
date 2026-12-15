@@ -24,4 +24,3 @@ bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'
 bindn = , mouse:272, exec, poe2-pricer trigger click
 bindn = , mouse:273, exec, poe2-pricer trigger click
 submap = reset
-exec-once = poe2-pricer daemon

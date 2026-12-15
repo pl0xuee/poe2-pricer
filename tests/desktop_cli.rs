@@ -16,6 +16,8 @@ fn cmd(runtime: &Path, home: &Path) -> tokio::process::Command {
         .env("XDG_RUNTIME_DIR", runtime)
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        // No packaged launcher entry is seen, wherever the tests run.
+        .env("XDG_DATA_DIRS", home.join("no-share"))
         .env("PATH", home.join("no-bin"))
         .env("RUST_LOG", "warn");
     // Keep a non-standard library path (e.g. GTK installed in a local prefix) so the binary loads.
@@ -162,7 +164,7 @@ async fn setup_dry_run_in_temp_home() {
     let hypr = home.path().join(".config/hypr");
     std::fs::create_dir_all(&hypr).unwrap();
     std::fs::write(hypr.join("hyprland.conf"), "# mine\n").unwrap();
-    let out = run(cmd(rt.path(), home.path()).args(["setup", "--dry-run"])).await;
+    let out = run(cmd(rt.path(), home.path()).args(["setup", "--dry-run", "--autostart"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
     assert!(stdout.contains("[dry-run] would create ~/.config/hypr/poe2-pricer.conf"), "{stdout}");
@@ -173,12 +175,21 @@ async fn setup_dry_run_in_temp_home() {
     assert_eq!(std::fs::read_to_string(hypr.join("hyprland.conf")).unwrap(), "# mine\n");
     assert!(!hypr.join("poe2-pricer.conf").exists());
 
+    assert!(!home.path().join(".local").exists());
+
     let out = run(cmd(rt.path(), home.path()).args(["setup"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(hypr.join("poe2-pricer.conf").exists());
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("Start poe2-pricer from your app launcher"), "{stdout}");
+    let snip = std::fs::read_to_string(hypr.join("poe2-pricer.conf")).unwrap();
+    assert!(!snip.contains("exec-once"), "{snip}");
+    let entry = home.path().join(".local/share/applications/poe2-pricer.desktop");
+    let e = std::fs::read_to_string(&entry).unwrap();
+    assert!(e.lines().any(|l| l.starts_with("Exec=/") && l.ends_with("/poe2-pricer app")), "{e}");
     let out = run(cmd(rt.path(), home.path()).args(["setup", "--uninstall"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(!hypr.join("poe2-pricer.conf").exists());
+    assert!(!entry.exists());
     assert_eq!(std::fs::read_to_string(hypr.join("hyprland.conf")).unwrap(), "# mine\n");
 }
 
@@ -189,7 +200,7 @@ async fn help_lists_subcommands() {
     let out = run(cmd(rt.path(), home.path()).arg("--help")).await;
     assert!(out.status.success());
     let s = text(&out.stdout);
-    for sub in ["parse", "check", "daemon", "trigger", "gui", "setup"] {
+    for sub in ["parse", "check", "app", "daemon", "trigger", "gui", "setup"] {
         assert!(s.contains(sub), "{sub} missing in {s}");
     }
 }

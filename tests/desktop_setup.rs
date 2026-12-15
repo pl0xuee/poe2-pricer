@@ -264,22 +264,78 @@ fn uninstall_cleans_up_both_flavors() {
 }
 
 #[test]
-fn no_autostart_leaves_the_daemon_start_out() {
+fn autostart_is_opt_in() {
     let (_home, p) = with_hyprland_conf("");
-    let out = run_with(&p, Options { no_autostart: true, ..Options::default() });
+    let out = install(&p, false);
     assert!(out.contains("(no autostart)"), "{out}");
     let snip = read(&p.snippet);
     assert!(!snip.contains("exec-once"), "{snip}");
     assert!(snip.contains("trigger check"), "{snip}");
-    // Without the flag the autostart comes back.
-    install(&p, false);
+    let out = run_with(&p, Options { autostart: true, ..Options::default() });
+    assert!(out.contains("binds, submap and autostart"), "{out}");
     assert!(read(&p.snippet).contains("exec-once = poe2-pricer daemon\n"));
+    // Running setup again without the flag takes the autostart out again.
+    install(&p, false);
+    assert!(!read(&p.snippet).contains("exec-once"));
 
     let (_home, p) = with_hyprland_lua("");
-    run_with(&p, Options { no_autostart: true, ..Options::default() });
+    install(&p, false);
     let snip = read(&p.snippet_lua);
     assert!(!snip.contains("hyprland.start"), "{snip}");
     assert!(snip.contains("hl.define_submap"), "{snip}");
+    run_with(&p, Options { autostart: true, ..Options::default() });
+    assert!(read(&p.snippet_lua).contains("hl.on(\"hyprland.start\""));
+}
+
+#[test]
+fn launcher_entry_and_icon_are_installed_and_removed() {
+    let (_home, p) = with_hyprland_conf("");
+    let out = install(&p, false);
+    assert!(out.contains("create ~/.local/share/applications/poe2-pricer.desktop: app launcher entry"), "{out}");
+    assert!(out.contains("create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon"), "{out}");
+    let entry = read(&p.desktop_file);
+    assert_eq!(entry, setup::desktop_entry("poe2-pricer", true));
+    assert!(entry.contains("\nExec=poe2-pricer app\n"), "{entry}");
+    assert_eq!(read(&p.icon_file), setup::ICON_SVG);
+    let out = install(&p, false);
+    assert!(out.contains("poe2-pricer.desktop is up to date"), "{out}");
+
+    let out = uninstall(&p, false);
+    assert!(out.contains("remove ~/.local/share/applications/poe2-pricer.desktop"), "{out}");
+    assert!(!p.desktop_file.exists() && !p.icon_file.exists());
+
+    // A file the user wrote is neither replaced nor removed.
+    std::fs::create_dir_all(p.desktop_file.parent().unwrap()).unwrap();
+    std::fs::write(&p.desktop_file, "[Desktop Entry]\nName=mine\n").unwrap();
+    let out = install(&p, false);
+    assert!(out.contains("kept your own ~/.local/share/applications/poe2-pricer.desktop"), "{out}");
+    uninstall(&p, false);
+    assert_eq!(read(&p.desktop_file), "[Desktop Entry]\nName=mine\n");
+}
+
+#[test]
+fn packaged_launcher_entry_replaces_the_user_copy() {
+    let (home, mut p) = with_hyprland_conf("");
+    install(&p, false);
+    assert!(p.desktop_file.exists());
+    let sys = home.path().join("usr/share");
+    std::fs::create_dir_all(sys.join("applications")).unwrap();
+    std::fs::write(sys.join("applications/poe2-pricer.desktop"), setup::desktop_entry("poe2-pricer", false)).unwrap();
+    p.system_data_dirs = vec![home.path().join("nowhere"), sys.clone()];
+    let out = install(&p, false);
+    assert!(out.contains("remove ~/.local/share/applications/poe2-pricer.desktop"), "{out}");
+    assert!(out.contains("(from the package)"), "{out}");
+    assert!(!p.desktop_file.exists());
+    // The icon is still the user copy: the package's icon is not there in this test.
+    assert!(p.icon_file.exists());
+}
+
+#[test]
+fn launcher_entry_quotes_odd_paths() {
+    let (_home, p) = with_hyprland_conf("");
+    setup::apply(&setup::plan(&p, Options::default(), "/opt/my apps/poe2-pricer").unwrap(), &p, false, &mut Vec::new())
+        .unwrap();
+    assert!(read(&p.desktop_file).contains("\nExec=\"/opt/my apps/poe2-pricer\" app\n"));
 }
 
 #[test]
@@ -330,7 +386,7 @@ fn invalid_config_is_an_error() {
 #[test]
 fn exec_lines_use_the_given_command() {
     let (_home, p) = with_hyprland_conf("");
-    let changes = setup::plan(&p, Options::default(), "'/opt/my apps/poe2-pricer'").unwrap();
+    let changes = setup::plan(&p, Options { autostart: true, ..Options::default() }, "/opt/my apps/poe2-pricer").unwrap();
     let snip = changes
         .iter()
         .find_map(|c| match c {

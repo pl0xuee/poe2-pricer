@@ -200,6 +200,23 @@ pub const RARITY_CLASSES: [&str; 7] = [
     "rarity-other",
 ];
 
+/// "CTRL ALT, D" -> "Ctrl+Alt+D" for display. A value not in "MODS, KEY" form is shown as is.
+pub fn format_hotkey(hotkey: &str) -> String {
+    let Some((mods, key)) = hotkey.split_once(',') else {
+        return hotkey.trim().to_string();
+    };
+    let key = key.trim();
+    let word = |w: &str| match w.to_ascii_uppercase().as_str() {
+        "CTRL" | "CONTROL" => "Ctrl".to_string(),
+        "ALT" | "MOD1" => "Alt".to_string(),
+        "SHIFT" => "Shift".to_string(),
+        "SUPER" | "WIN" | "LOGO" | "MOD4" => "Super".to_string(),
+        _ => w.to_string(),
+    };
+    let key = if key.chars().count() == 1 { key.to_uppercase() } else { key.to_string() };
+    mods.split_whitespace().map(word).chain(std::iter::once(key)).collect::<Vec<_>>().join("+")
+}
+
 /// Countdown line under a rate-limit error.
 pub fn format_retry(remaining_s: u64) -> String {
     if remaining_s == 0 {
@@ -1506,5 +1523,14 @@ mod tests {
         item.stack_size = Some((3, 20));
         let t: Vec<String> = item_tags(&item).into_iter().map(|(s, _)| s).collect();
         assert_eq!(t, vec!["Item Level 82", "Quality +20%", "Stack 3/20"]);
+    }
+
+    #[test]
+    fn hotkeys_for_display() {
+        assert_eq!(format_hotkey("CTRL, D"), "Ctrl+D");
+        assert_eq!(format_hotkey("CTRL ALT, d"), "Ctrl+Alt+D");
+        assert_eq!(format_hotkey("SUPER SHIFT, F5"), "Super+Shift+F5");
+        assert_eq!(format_hotkey(", F5"), "F5");
+        assert_eq!(format_hotkey("weird"), "weird");
     }
 }

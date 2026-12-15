@@ -1,6 +1,6 @@
 //! CLI entry point (owner: desktop agent).
 //!
-//! Subcommands: parse, check, daemon, trigger, gui, setup.
+//! Subcommands: parse, check, app, daemon, trigger, gui, setup.
 //! Exit codes: 0 ok, 1 error, 2 no item (input is not a Path of Exile 2 item).
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -35,7 +35,10 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Run the background daemon (hotkeys, clipboard, overlay).
+    /// Start poe2-pricer with a window (what the desktop launcher runs). The hotkeys work
+    /// while it runs; closing the window stops it. Launched again, it shows the window.
+    App,
+    /// Run the background daemon without a window (hotkeys, clipboard, overlay).
     Daemon {
         /// Don't show the overlay; log results instead.
         #[arg(long)]
@@ -55,17 +58,20 @@ enum Cmd {
     },
     /// Fallback window: paste item text and press Check (no Hyprland needed).
     Gui,
-    /// Install the Hyprland binds, autostart and default config.
+    /// Install the Hyprland binds, the app launcher entry and the default config.
     Setup {
-        /// Remove the Hyprland binds and autostart (keeps config.toml).
+        /// Remove the Hyprland binds, launcher entry and autostart (keeps config.toml).
         #[arg(long)]
         uninstall: bool,
         /// Print every change without writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Don't autostart the daemon from Hyprland (e.g. the systemd user unit starts it).
-        /// Implied when poe2-pricer.service is enabled.
-        #[arg(long)]
+        /// Also start the daemon at every Hyprland login (off by default: start poe2-pricer
+        /// from the app launcher instead).
+        #[arg(long, conflicts_with = "no_autostart")]
+        autostart: bool,
+        /// No autostart at login (the default; kept for older scripts).
+        #[arg(long, hide = true)]
         no_autostart: bool,
     },
 }
@@ -77,6 +83,10 @@ enum TriggerAction {
     Close,
     /// Close the overlay if the pointer is not over it (bound to mouse clicks by `setup`).
     Click,
+    /// Bring the `poe2-pricer app` window to the front.
+    Show,
+    /// Stop the running poe2-pricer.
+    Quit,
     Ping,
 }
 
@@ -127,6 +137,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let cfg = Config::load()?;
             current_thread()?.block_on(check(cfg, &text, json))
         }
+        Cmd::App => app(),
         Cmd::Daemon { no_gui } => {
             let cfg = Config::load()?;
             daemon::run(cfg, !no_gui)?;
@@ -138,12 +149,34 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Trigger { action, text, forward } => trigger(action, text.as_deref(), forward),
-        Cmd::Setup { uninstall, dry_run, no_autostart } => {
-            let opts = setup::Options { uninstall, dry_run, no_autostart, flavor: None };
+        Cmd::Setup { uninstall, dry_run, autostart, no_autostart: _ } => {
+            let opts = setup::Options { uninstall, dry_run, autostart, flavor: None };
             current_thread()?.block_on(setup::run(opts))?;
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// `poe2-pricer app`. Started from the launcher there is no terminal, so failures are also
+/// shown as a desktop notification.
+fn app() -> anyhow::Result<ExitCode> {
+    let r = Config::load().and_then(daemon::run_app);
+    match r {
+        Ok(daemon::AppOutcome::Ran) => Ok(ExitCode::SUCCESS),
+        Ok(daemon::AppOutcome::ShowedRunning) => {
+            eprintln!("poe2-pricer is already running; showed its window");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            notify(&format!("could not start: {e:#}"));
+            Err(e)
+        }
+    }
+}
+
+/// The xdg-activation token a launcher passed to this process, if any.
+fn activation_token() -> Option<String> {
+    std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|t| !t.is_empty())
 }
 
 fn current_thread() -> anyhow::Result<tokio::runtime::Runtime> {
@@ -225,6 +258,8 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
         (TriggerAction::Details, None) => Command::Details { forward: forward.clone() },
         (TriggerAction::Close, None) => Command::Close,
         (TriggerAction::Click, None) => Command::Click,
+        (TriggerAction::Show, None) => Command::Show { token: activation_token() },
+        (TriggerAction::Quit, None) => Command::Quit,
         (TriggerAction::Ping, None) => Command::Ping,
     };
     let rt = current_thread()?;
@@ -254,7 +289,11 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
                 {
                     return Ok(ExitCode::from(EXIT_ERROR));
                 }
-                notify("daemon not running — start it with: poe2-pricer daemon");
+                // Only the hotkey actions need a notification; `show`/`quit`/`ping` run from a
+                // terminal or script.
+                if matches!(action, TriggerAction::Check | TriggerAction::Details) {
+                        notify("poe2-pricer is not running — start it from the app launcher");
+                }
             }
             eprintln!("poe2-pricer: {e}");
             Ok(ExitCode::from(EXIT_ERROR))
