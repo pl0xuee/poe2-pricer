@@ -1,10 +1,10 @@
 //! Messages between the daemon core (tokio side), the GTK UI (main thread), and the
-//! `poe-pc trigger` CLI (unix socket). Always compiled, independent of the `gui` feature.
+//! `poe2-pricer trigger` CLI (unix socket). Always compiled, independent of the `gui` feature.
 
 use crate::model::{Item, PriceResult, QueryPlan};
 use serde::{Deserialize, Serialize};
 
-/// Socket command from `poe-pc trigger <cmd>`: one JSON line in, one JSON line (`Reply`) out.
+/// Socket command from `poe2-pricer trigger <cmd>`: one JSON line in, one JSON line (`Reply`) out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
@@ -22,7 +22,7 @@ pub enum Command {
     },
     /// Close the overlay.
     Close,
-    /// Price this text directly (used by tests and `poe-pc trigger --text`).
+    /// Price this text directly (used by tests and `poe2-pricer trigger --text`).
     CheckText { text: String },
     Ping,
 }

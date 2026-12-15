@@ -1,14 +1,14 @@
-//! The `poe-pc` binary: trigger (against a fake daemon socket), setup --dry-run, argument errors.
+//! The `poe2-pricer` binary: trigger (against a fake daemon socket), setup --dry-run, argument errors.
 //! Every run gets a private XDG_RUNTIME_DIR/HOME, no Hyprland signature and a PATH without
 //! notify-send, so nothing touches the real desktop.
 
-use poe_pc::desktop::ipc::{IpcServer, Request};
-use poe_pc::protocol::{Command, Reply};
+use poe2_pricer::desktop::ipc::{IpcServer, Request};
+use poe2_pricer::protocol::{Command, Reply};
 use std::path::Path;
 use std::process::Output;
 use tokio::sync::mpsc;
 
-const BIN: &str = env!("CARGO_BIN_EXE_poe-pc");
+const BIN: &str = env!("CARGO_BIN_EXE_poe2-pricer");
 
 fn cmd(runtime: &Path, home: &Path) -> tokio::process::Command {
     let mut c = tokio::process::Command::new(BIN);
@@ -58,7 +58,7 @@ fn fake_core(mut rx: mpsc::Receiver<Request>) -> mpsc::UnboundedReceiver<Command
 async fn trigger_talks_to_daemon() {
     let rt = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let server = IpcServer::bind(&rt.path().join("poe-pc.sock")).await.unwrap();
+    let server = IpcServer::bind(&rt.path().join("poe2-pricer.sock")).await.unwrap();
     let (tx, rx) = mpsc::channel(8);
     let mut seen = fake_core(rx);
     tokio::spawn(async move { server.serve(tx).await });
@@ -66,7 +66,7 @@ async fn trigger_talks_to_daemon() {
     // Ping is answered by the socket server itself (works while the core is busy).
     let out = run(cmd(rt.path(), home.path()).args(["trigger", "ping"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), format!("{}\n", poe_pc::desktop::ipc::ping_reply().message.unwrap()));
+    assert_eq!(text(&out.stdout), format!("{}\n", poe2_pricer::desktop::ipc::ping_reply().message.unwrap()));
 
     for (arg, expect) in [
         ("check", Command::Check { forward: None }),
@@ -165,20 +165,20 @@ async fn setup_dry_run_in_temp_home() {
     let out = run(cmd(rt.path(), home.path()).args(["setup", "--dry-run"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
-    assert!(stdout.contains("[dry-run] would create ~/.config/hypr/poe-pc.conf"), "{stdout}");
+    assert!(stdout.contains("[dry-run] would create ~/.config/hypr/poe2-pricer.conf"), "{stdout}");
     assert!(stdout.contains("[dry-run] would update ~/.config/hypr/hyprland.conf"), "{stdout}");
     assert!(stdout.contains("Hyprland is not running here"), "{stdout}");
     // The test binary isn't in a system dir → absolute path in exec lines.
     assert!(stdout.contains("exec-once = /"), "{stdout}");
     assert_eq!(std::fs::read_to_string(hypr.join("hyprland.conf")).unwrap(), "# mine\n");
-    assert!(!hypr.join("poe-pc.conf").exists());
+    assert!(!hypr.join("poe2-pricer.conf").exists());
 
     let out = run(cmd(rt.path(), home.path()).args(["setup"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(hypr.join("poe-pc.conf").exists());
+    assert!(hypr.join("poe2-pricer.conf").exists());
     let out = run(cmd(rt.path(), home.path()).args(["setup", "--uninstall"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(!hypr.join("poe-pc.conf").exists());
+    assert!(!hypr.join("poe2-pricer.conf").exists());
     assert_eq!(std::fs::read_to_string(hypr.join("hyprland.conf")).unwrap(), "# mine\n");
 }
 

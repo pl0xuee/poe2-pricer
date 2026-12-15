@@ -1,4 +1,4 @@
-//! Plain-text rendering of a price check for the CLI (`poe-pc check`) and daemon logs.
+//! Plain-text rendering of a price check for the CLI (`poe2-pricer check`) and daemon logs.
 
 use crate::model::{Item, Listing, Price, PriceResult, PriceSource, Rarity};
 use std::fmt::Write as _;
@@ -185,7 +185,7 @@ pub fn summary_line(item: &Item, r: &PriceResult) -> String {
     s
 }
 
-/// Full human-readable report for `poe-pc check`.
+/// Full human-readable report for `poe2-pricer check`.
 pub fn render_check(item: &Item, r: &PriceResult, now_unix: i64) -> String {
     let mut s = String::new();
     let mut desc = vec![rarity_name(item.rarity).to_string()];

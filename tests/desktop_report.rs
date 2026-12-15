@@ -1,7 +1,7 @@
-//! Human-readable `poe-pc check` output.
+//! Human-readable `poe2-pricer check` output.
 
-use poe_pc::desktop::report::{render_check, summary_line};
-use poe_pc::model::{Item, Listing, Price, PriceResult, PriceSource, Rarity};
+use poe2_pricer::desktop::report::{render_check, summary_line};
+use poe2_pricer::model::{Item, Listing, Price, PriceResult, PriceSource, Rarity};
 
 fn item() -> Item {
     Item {

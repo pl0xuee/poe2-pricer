@@ -303,7 +303,7 @@ async fn check_in_game_copies_and_prices() {
     assert!(is_sentinel_write(&calls[0]), "{calls:?}");
     assert_eq!(
         calls[1..],
-        [format!("sendshortcut CTRL ALT, C, {GAME_ADDR}"), "submap poe-pc".to_string()]
+        [format!("sendshortcut CTRL ALT, C, {GAME_ADDR}"), "submap poe2-pricer".to_string()]
     );
     assert!(!calls.iter().any(|c| c == "clip clear"), "{calls:?}");
     let ev = drain(&rx);
@@ -556,7 +556,7 @@ async fn check_text_command_and_window_request() {
     let r = command(&mut core, Command::CheckText { text: ITEM_TEXT.into() }).await;
     assert_eq!(r, ok());
     assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { anchor: Some(_), .. }]));
-    assert_eq!(d.calls(), vec!["submap poe-pc".to_string()]);
+    assert_eq!(d.calls(), vec!["submap poe2-pricer".to_string()]);
 
     // Fallback window (no desktop): no anchor, no Hyprland calls.
     let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
@@ -662,7 +662,7 @@ async fn without_ui_the_submap_is_never_entered() {
     command(&mut core, check()).await;
     command(&mut core, Command::CheckText { text: ITEM_TEXT_2.into() }).await;
     core.pump().await;
-    assert!(!d.calls().iter().any(|c| c == "submap poe-pc"), "{:?}", d.calls());
+    assert!(!d.calls().iter().any(|c| c == "submap poe2-pricer"), "{:?}", d.calls());
     // Still priced (and logged by the no-GUI daemon).
     assert!(drain(&rx).iter().any(|e| matches!(e, UiEvent::Result { .. })));
 }

@@ -3,9 +3,9 @@
 //! "j/monitors", "j/version" and dispatches.
 //!
 //! Dispatch syntax depends on the Hyprland version (`Flavor`). Up to 0.56 (hyprlang config)
-//! the IPC takes "dispatch submap poe-pc" / "dispatch sendshortcut CTRL ALT, C, address:0x...".
+//! the IPC takes "dispatch submap poe2-pricer" / "dispatch sendshortcut CTRL ALT, C, address:0x...".
 //! From 0.57 on (Lua-only config) `dispatch X` evaluates `return hl.dispatch(X)` as Lua, so
-//! the request is `dispatch hl.dsp.submap("poe-pc")` etc. The flavor is detected once per
+//! the request is `dispatch hl.dsp.submap("poe2-pricer")` etc. The flavor is detected once per
 //! client from `j/version`; a hyprlang dispatch answered with Hyprland's "syntax might need to
 //! be updated" hint switches to Lua and is retried.
 //!
@@ -723,12 +723,12 @@ mod tests {
         assert_eq!(rx.recv().await.unwrap(), "j/activewindow");
         assert_eq!(h.cursor_pos().await.unwrap(), CursorPos { x: 5, y: 6 });
         assert_eq!(h.monitors().await.unwrap().len(), 2);
-        h.submap("poe-pc").await.unwrap();
+        h.submap("poe2-pricer").await.unwrap();
         rx.recv().await.unwrap();
         rx.recv().await.unwrap();
         // First dispatch detects the version (unreadable here → hyprlang, remembered).
         assert_eq!(rx.recv().await.unwrap(), "j/version");
-        assert_eq!(rx.recv().await.unwrap(), "dispatch submap poe-pc");
+        assert_eq!(rx.recv().await.unwrap(), "dispatch submap poe2-pricer");
         h.reload().await.unwrap();
         assert_eq!(rx.recv().await.unwrap(), "reload");
         let err = h.send_shortcut("CTRL ALT", "C", "0x1").await.unwrap_err();
@@ -737,7 +737,7 @@ mod tests {
     }
 
     /// What Hyprland 0.57.2 answers to a hyprlang dispatch (src/ipc/s1/Commands.cpp).
-    const LUA_REFUSAL: &str = "error: [string \"return hl.dispatch(submap poe-pc)\"]:1: ')' expected near 'poe'\n\n → Note: dispatch in lua is a shorthand for hl.dispatch(...), your syntax might need to be updated.";
+    const LUA_REFUSAL: &str = "error: [string \"return hl.dispatch(submap poe2-pricer)\"]:1: ')' expected near 'poe'\n\n → Note: dispatch in lua is a shorthand for hl.dispatch(...), your syntax might need to be updated.";
 
     /// Fake Hyprland 0.57: only Lua dispatches are accepted.
     fn lua_hyprland(version_reply: &'static str) -> impl Fn(&str) -> String + Send + 'static {
@@ -767,33 +767,33 @@ mod tests {
     fn lua_requests_are_quoted() {
         assert_eq!(lua_str(r#"a "b" \c"#), r#""a \"b\" \\c""#);
         assert_eq!(lua_str("x\ny\u{1}"), r#""x\ny\001""#);
-        assert_eq!(Dispatch::Submap("poe-pc").request(Flavor::Lua), r#"dispatch hl.dsp.submap("poe-pc")"#);
+        assert_eq!(Dispatch::Submap("poe2-pricer").request(Flavor::Lua), r#"dispatch hl.dsp.submap("poe2-pricer")"#);
         assert_eq!(Dispatch::Submap("reset").request(Flavor::Hyprlang), "dispatch submap reset");
         assert_eq!(
             Dispatch::SendShortcut { mods: "CTRL  ALT", key: "C", address: "5a1b" }.request(Flavor::Lua),
             r#"dispatch hl.dsp.send_shortcut({mods = "CTRL ALT", key = "C", window = "address:0x5a1b"})"#
         );
         assert_eq!(
-            Dispatch::Exec("'/a b/poe-pc' daemon").request(Flavor::Lua),
-            r#"dispatch hl.dsp.exec_cmd("'/a b/poe-pc' daemon")"#
+            Dispatch::Exec("'/a b/poe2-pricer' daemon").request(Flavor::Lua),
+            r#"dispatch hl.dsp.exec_cmd("'/a b/poe2-pricer' daemon")"#
         );
-        assert_eq!(Dispatch::Exec("poe-pc daemon").request(Flavor::Hyprlang), "dispatch exec poe-pc daemon");
+        assert_eq!(Dispatch::Exec("poe2-pricer daemon").request(Flavor::Hyprlang), "dispatch exec poe2-pricer daemon");
     }
 
     #[tokio::test]
     async fn hyprland_057_gets_lua_dispatches() {
         let dir = tempfile::tempdir().unwrap();
         let (h, mut rx) = fake_hypr(dir.path(), lua_hyprland(r#"{"version": "0.57.2", "tag": "v0.57.2"}"#)).await;
-        h.submap("poe-pc").await.unwrap();
+        h.submap("poe2-pricer").await.unwrap();
         assert_eq!(rx.recv().await.unwrap(), "j/version");
-        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("poe-pc")"#);
+        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("poe2-pricer")"#);
         h.send_shortcut("CTRL ALT", "C", "0x5a1b").await.unwrap();
         assert_eq!(
             rx.recv().await.unwrap(),
             r#"dispatch hl.dsp.send_shortcut({mods = "CTRL ALT", key = "C", window = "address:0x5a1b"})"#
         );
-        h.exec("poe-pc daemon").await.unwrap();
-        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.exec_cmd("poe-pc daemon")"#);
+        h.exec("poe2-pricer daemon").await.unwrap();
+        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.exec_cmd("poe2-pricer daemon")"#);
         // Clones share the detected flavor: no second version request.
         h.clone().submap("reset").await.unwrap();
         assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("reset")"#);
@@ -812,8 +812,8 @@ mod tests {
             r#"dispatch hl.dsp.send_shortcut({mods = "CTRL", key = "D", window = "address:0xf1"})"#
         );
         assert_eq!(h.flavor().await, Flavor::Lua);
-        h.submap("poe-pc").await.unwrap();
-        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("poe-pc")"#);
+        h.submap("poe2-pricer").await.unwrap();
+        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("poe2-pricer")"#);
     }
 
     #[tokio::test]

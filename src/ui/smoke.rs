@@ -1,8 +1,8 @@
 //! Display smoke test. Needs a running Wayland compositor with wlr-layer-shell (e.g. a
 //! headless sway: `WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 sway`, outputs named
-//! HEADLESS-1/2), so it is compiled only with `--cfg poe_pc_display_tests` and `#[ignore]`d:
-//! `RUSTFLAGS="--cfg poe_pc_display_tests" WAYLAND_DISPLAY=… cargo test ui::smoke -- --ignored --nocapture`.
-//! Set `POE_PC_SMOKE_SHOTS=<dir>` to also save `grim` screenshots at each step.
+//! HEADLESS-1/2), so it is compiled only with `--cfg poe2_pricer_display_tests` and `#[ignore]`d:
+//! `RUSTFLAGS="--cfg poe2_pricer_display_tests" WAYLAND_DISPLAY=… cargo test ui::smoke -- --ignored --nocapture`.
+//! Set `POE2_PRICER_SMOKE_SHOTS=<dir>` to also save `grim` screenshots at each step.
 //!
 //! Everything GTK runs on the test thread; a feeder thread plays the daemon.
 
@@ -126,7 +126,7 @@ fn result() -> PriceResult {
 }
 
 fn shot(name: &str) {
-    if let Ok(dir) = std::env::var("POE_PC_SMOKE_SHOTS") {
+    if let Ok(dir) = std::env::var("POE2_PRICER_SMOKE_SHOTS") {
         let path = format!("{dir}/{name}.png");
         let ok = std::process::Command::new("grim")
             .arg(&path)
@@ -295,7 +295,7 @@ fn card_count_flow() {
 /// Overlay driven directly (no feeder thread): trade button, keyboard modes, placement.
 fn overlay_direct_flow() {
     let app = gtk::Application::new(
-        Some("dev.poe-pc.SmokeDirect"),
+        Some("dev.poe2-pricer.SmokeDirect"),
         gtk::gio::ApplicationFlags::NON_UNIQUE,
     );
     app.register(None::<&gtk::gio::Cancellable>)

@@ -69,17 +69,17 @@ impl Overlay {
     ) -> Rc<Overlay> {
         let window = gtk::Window::new();
         window.set_application(Some(app));
-        window.set_title(Some("poe-pc"));
+        window.set_title(Some("poe2-pricer"));
         window.set_decorated(false);
         window.set_resizable(false);
-        window.add_css_class("poe-pc-overlay");
+        window.add_css_class("poe2-pricer-overlay");
 
         let mut layer = false;
         if gtk4_layer_shell::is_supported() {
             window.init_layer_shell();
             if window.is_layer_window() {
                 layer = true;
-                window.set_namespace(Some("poe-pc"));
+                window.set_namespace(Some("poe2-pricer"));
                 window.set_layer(Layer::Overlay);
                 window.set_keyboard_mode(KeyboardMode::None);
                 // -1: ignore other surfaces' exclusive zones (bars), so margins are measured
@@ -190,7 +190,7 @@ impl Overlay {
     }
 
     /// The card, for the display smoke test.
-    #[cfg(all(test, poe_pc_display_tests))]
+    #[cfg(all(test, poe2_pricer_display_tests))]
     pub(super) fn test_card(&self) -> Rc<Card> {
         self.card.clone()
     }

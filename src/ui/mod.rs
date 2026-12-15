@@ -12,18 +12,18 @@
 //! tested; `card` is the result widget shared by `overlay` (layer-shell card) and `window`
 //! (paste window).
 
-// `poe_pc_display_tests` gates the display smoke test (smoke.rs).
+// `poe2_pricer_display_tests` gates the display smoke test (smoke.rs).
 #![allow(unexpected_cfgs)]
 
 mod card;
 mod fonts;
 pub mod logic;
 mod overlay;
-// Display smoke test, compiled only with `RUSTFLAGS="--cfg poe_pc_display_tests"` so the
+// Display smoke test, compiled only with `RUSTFLAGS="--cfg poe2_pricer_display_tests"` so the
 // normal test binary does not link GTK at all (see smoke.rs).
-#[cfg(all(test, poe_pc_display_tests))]
+#[cfg(all(test, poe2_pricer_display_tests))]
 mod smoke;
-#[cfg(all(test, poe_pc_display_tests))]
+#[cfg(all(test, poe2_pricer_display_tests))]
 mod showcase;
 mod window;
 
@@ -36,8 +36,8 @@ use gtk::{gdk, gio, glib};
 use crate::config::Config;
 use crate::protocol::{UiEvent, UiRequest};
 
-const OVERLAY_APP_ID: &str = "dev.poe-pc.Overlay";
-const WINDOW_APP_ID: &str = "dev.poe-pc.Window";
+const OVERLAY_APP_ID: &str = "dev.poe2-pricer.Overlay";
+const WINDOW_APP_ID: &str = "dev.poe2-pricer.Window";
 const STYLE: &str = include_str!("style.css");
 
 /// Send a request to the core without blocking the GTK main loop. If a bounded channel is

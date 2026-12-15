@@ -1,5 +1,5 @@
-//! Unix socket $XDG_RUNTIME_DIR/poe-pc.sock: newline-delimited JSON `protocol::Command` in,
-//! `protocol::Reply` out. Several commands per connection are allowed; `poe-pc trigger` sends
+//! Unix socket $XDG_RUNTIME_DIR/poe2-pricer.sock: newline-delimited JSON `protocol::Command` in,
+//! `protocol::Reply` out. Several commands per connection are allowed; `poe2-pricer trigger` sends
 //! one and exits.
 
 use crate::protocol::{Command, Reply};
@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
-/// Timeout used by `poe-pc trigger`.
+/// Timeout used by `poe2-pricer trigger`.
 pub const TRIGGER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Largest accepted request line (CheckText carries a whole item, a few KiB).
 pub const MAX_LINE: usize = 1024 * 1024;
@@ -21,7 +21,7 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Answer to `Command::Ping`.
 pub fn ping_reply() -> Reply {
-    Reply { ok: true, message: Some(format!("poe-pc {}", env!("CARGO_PKG_VERSION"))), not_an_item: false }
+    Reply { ok: true, message: Some(format!("poe2-pricer {}", env!("CARGO_PKG_VERSION"))), not_an_item: false }
 }
 
 /// Does a Ping result mean a daemon owns the socket? A timeout or garbled answer counts as
@@ -40,32 +40,32 @@ pub type Request = (Command, oneshot::Sender<Reply>);
 #[derive(Debug, thiserror::Error)]
 pub enum IpcError {
     /// Nothing listens on the socket (no file, or connection refused).
-    #[error("poe-pc daemon is not running ({path}: {source})")]
+    #[error("poe2-pricer daemon is not running ({path}: {source})")]
     NotRunning {
         path: String,
         #[source]
         source: std::io::Error,
     },
-    #[error("poe-pc daemon did not answer within {0:?}")]
+    #[error("poe2-pricer daemon did not answer within {0:?}")]
     Timeout(Duration),
     #[error("socket error: {0}")]
     Io(#[from] std::io::Error),
     #[error("bad reply from daemon: {0}")]
     Protocol(String),
-    #[error("another poe-pc daemon is already running on {0}")]
+    #[error("another poe2-pricer daemon is already running on {0}")]
     AlreadyRunning(String),
     #[error("{0} exists and is not a socket; refusing to remove it")]
     NotASocket(String),
 }
 
-/// Default socket path: `$XDG_RUNTIME_DIR/poe-pc.sock`, or `/tmp/poe-pc-<uid>.sock` when
+/// Default socket path: `$XDG_RUNTIME_DIR/poe2-pricer.sock`, or `/tmp/poe2-pricer-<uid>.sock` when
 /// XDG_RUNTIME_DIR is unset.
 pub fn socket_path() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join("poe-pc.sock"),
+        Some(dir) => PathBuf::from(dir).join("poe2-pricer.sock"),
         None => {
             let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
-            PathBuf::from(format!("/tmp/poe-pc-{uid}.sock"))
+            PathBuf::from(format!("/tmp/poe2-pricer-{uid}.sock"))
         }
     }
 }
@@ -94,7 +94,7 @@ pub async fn send(path: &Path, cmd: &Command, timeout: Duration) -> Result<Reply
     tokio::time::timeout(timeout, fut).await.map_err(|_| IpcError::Timeout(timeout))?
 }
 
-/// `poe-pc trigger`: send to the default socket with the 2 s timeout.
+/// `poe2-pricer trigger`: send to the default socket with the 2 s timeout.
 pub async fn trigger(cmd: &Command) -> Result<Reply, IpcError> {
     send(&socket_path(), cmd, TRIGGER_TIMEOUT).await
 }
@@ -207,7 +207,7 @@ async fn handle_conn(stream: UnixStream, requests: mpsc::Sender<Request>) -> std
         let reply = match serde_json::from_str::<Command>(line) {
             Err(e) => failure(format!("invalid command: {e}")),
             // Answered here, not by the core: a busy core (mid-check) must still count as
-            // running for a second daemon or `poe-pc setup`.
+            // running for a second daemon or `poe2-pricer setup`.
             Ok(Command::Ping) => ping_reply(),
             Ok(cmd) => {
                 let (tx, rx) = oneshot::channel();
@@ -255,7 +255,7 @@ mod tests {
     #[tokio::test]
     async fn roundtrip() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("poe-pc.sock");
+        let path = dir.path().join("poe2-pricer.sock");
         let server = IpcServer::bind(&path).await.unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);

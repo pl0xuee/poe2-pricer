@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use poe_pc::config::Config;
-use poe_pc::trade::ratelimit::{Clock, FETCH_POLICY, ManualClock, SEARCH_POLICY};
-use poe_pc::trade::{DataKind, TradeClient, TradeError};
+use poe2_pricer::config::Config;
+use poe2_pricer::trade::ratelimit::{Clock, FETCH_POLICY, ManualClock, SEARCH_POLICY};
+use poe2_pricer::trade::{DataKind, TradeClient, TradeError};
 use serde_json::json;
 use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -114,7 +114,7 @@ async fn search_and_fetch_decode_captured_responses() {
     let reqs = s.server.received_requests().await.unwrap();
     for r in &reqs {
         let ua = r.headers.get("user-agent").unwrap().to_str().unwrap();
-        assert_eq!(ua, format!("poe-pc/{} (contact: test@example.invalid)", env!("CARGO_PKG_VERSION")));
+        assert_eq!(ua, format!("poe2-pricer/{} (contact: test@example.invalid)", env!("CARGO_PKG_VERSION")));
         let ae = r.headers.get("accept-encoding").unwrap().to_str().unwrap();
         assert!(ae.contains("gzip"), "accept-encoding: {ae}");
     }
@@ -345,7 +345,7 @@ async fn exchange_posts_to_encoded_league_and_learns_policy() {
     let v = s.client.exchange(LEAGUE, &body).await.unwrap();
     assert_eq!(v["id"], "ex");
     assert_eq!(
-        s.client.limiters().policy_for(poe_pc::trade::ratelimit::RequestKind::Exchange).as_deref(),
+        s.client.limiters().policy_for(poe2_pricer::trade::ratelimit::RequestKind::Exchange).as_deref(),
         Some("trade-exchange-request-limit")
     );
 }

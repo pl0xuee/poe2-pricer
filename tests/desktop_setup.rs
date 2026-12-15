@@ -1,8 +1,8 @@
-//! `poe-pc setup` against a temporary HOME.
+//! `poe2-pricer setup` against a temporary HOME.
 
-use poe_pc::config::Config;
-use poe_pc::desktop::hypr::Flavor;
-use poe_pc::desktop::setup::{self, Change, Options, SetupPaths};
+use poe2_pricer::config::Config;
+use poe2_pricer::desktop::hypr::Flavor;
+use poe2_pricer::desktop::setup::{self, Change, Options, SetupPaths};
 use std::path::Path;
 
 const HYPRLAND_CONF: &str = "# Omarchy\nsource = ~/.local/share/omarchy/default/hypr/autostart.conf\nmonitor = , preferred, auto, 1\n";
@@ -17,7 +17,7 @@ fn run(p: &SetupPaths, uninstall: bool, dry_run: bool) -> String {
 
 fn run_with(p: &SetupPaths, opts: Options) -> String {
     let dry_run = opts.dry_run;
-    let changes = setup::plan(p, opts, "poe-pc").unwrap();
+    let changes = setup::plan(p, opts, "poe2-pricer").unwrap();
     let mut out = Vec::new();
     setup::apply(&changes, p, dry_run, &mut out).unwrap();
     String::from_utf8(out).unwrap()
@@ -47,13 +47,13 @@ fn read(p: &Path) -> String {
 fn install_writes_everything_once() {
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
     let out = install(&p, false);
-    assert!(out.contains("create ~/.config/hypr/poe-pc.conf"), "{out}");
+    assert!(out.contains("create ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert!(out.contains("back up ~/.config/hypr/hyprland.conf"), "{out}");
-    assert!(out.contains("append `source = ~/.config/hypr/poe-pc.conf`"), "{out}");
-    assert!(out.contains("create ~/.config/poe-pc/config.toml"), "{out}");
+    assert!(out.contains("append `source = ~/.config/hypr/poe2-pricer.conf`"), "{out}");
+    assert!(out.contains("create ~/.config/poe2-pricer/config.toml"), "{out}");
 
     let conf = read(&p.hyprland_conf);
-    assert_eq!(conf, format!("{HYPRLAND_CONF}source = ~/.config/hypr/poe-pc.conf\n"));
+    assert_eq!(conf, format!("{HYPRLAND_CONF}source = ~/.config/hypr/poe2-pricer.conf\n"));
     assert_eq!(read(&p.backup()), HYPRLAND_CONF);
     assert_eq!(Config::load_from(&p.config_file).unwrap(), Config::default());
     insta::assert_snapshot!("snippet_default", read(&p.snippet));
@@ -61,7 +61,7 @@ fn install_writes_everything_once() {
     // Second run: nothing changes, no duplicate source line, backup kept.
     let out = install(&p, false);
     assert!(out.contains("is up to date"), "{out}");
-    assert!(out.contains("already sources poe-pc.conf"), "{out}");
+    assert!(out.contains("already sources poe2-pricer.conf"), "{out}");
     assert!(out.contains("kept existing"), "{out}");
     assert!(!out.contains("back up"), "{out}");
     assert_eq!(read(&p.hyprland_conf), conf);
@@ -76,13 +76,13 @@ fn hotkeys_come_from_existing_config_which_is_kept() {
     install(&p, false);
     assert_eq!(read(&p.config_file), user_cfg);
     let snip = read(&p.snippet);
-    assert!(snip.contains("bind = SUPER, F1, exec, poe-pc trigger check --forward 'SUPER, F1'\n"), "{snip}");
+    assert!(snip.contains("bind = SUPER, F1, exec, poe2-pricer trigger check --forward 'SUPER, F1'\n"), "{snip}");
     assert!(
-        snip.contains("bind = SUPER SHIFT, F1, exec, poe-pc trigger details --forward 'SUPER SHIFT, F1'\n"),
+        snip.contains("bind = SUPER SHIFT, F1, exec, poe2-pricer trigger details --forward 'SUPER SHIFT, F1'\n"),
         "{snip}"
     );
     // Empty hyprland.conf: just the line, no leading blank line.
-    assert_eq!(read(&p.hyprland_conf), "source = ~/.config/hypr/poe-pc.conf\n");
+    assert_eq!(read(&p.hyprland_conf), "source = ~/.config/hypr/poe2-pricer.conf\n");
 }
 
 #[test]
@@ -91,11 +91,11 @@ fn missing_trailing_newline_and_existing_source_line() {
     install(&p, false);
     assert_eq!(
         read(&p.hyprland_conf),
-        "monitor = , preferred, auto, 1\nsource = ~/.config/hypr/poe-pc.conf\n"
+        "monitor = , preferred, auto, 1\nsource = ~/.config/hypr/poe2-pricer.conf\n"
     );
 
     let (home, p) = with_hyprland_conf("");
-    let abs = format!("source = {}/.config/hypr/poe-pc.conf\n", home.path().display());
+    let abs = format!("source = {}/.config/hypr/poe2-pricer.conf\n", home.path().display());
     std::fs::write(&p.hyprland_conf, &abs).unwrap();
     install(&p, false);
     assert_eq!(read(&p.hyprland_conf), abs);
@@ -119,11 +119,11 @@ fn count_files(dir: &Path) -> usize {
 fn dry_run_writes_nothing() {
     let (home, p) = with_hyprland_conf(HYPRLAND_CONF);
     let out = install(&p, true);
-    assert!(out.contains("[dry-run] would create ~/.config/hypr/poe-pc.conf"), "{out}");
-    assert!(out.contains("    | bind = CTRL, D, exec, poe-pc trigger check --forward 'CTRL, D'"), "{out}");
+    assert!(out.contains("[dry-run] would create ~/.config/hypr/poe2-pricer.conf"), "{out}");
+    assert!(out.contains("    | bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'"), "{out}");
     assert!(out.contains("[dry-run] would back up ~/.config/hypr/hyprland.conf"), "{out}");
     assert!(out.contains("[dry-run] would update ~/.config/hypr/hyprland.conf"), "{out}");
-    assert!(out.contains("[dry-run] would create ~/.config/poe-pc/config.toml"), "{out}");
+    assert!(out.contains("[dry-run] would create ~/.config/poe2-pricer/config.toml"), "{out}");
     assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
     assert!(!p.snippet.exists());
     assert!(!p.config_file.exists());
@@ -133,7 +133,7 @@ fn dry_run_writes_nothing() {
     install(&p, false);
     let before = read(&p.hyprland_conf);
     let out = uninstall(&p, true);
-    assert!(out.contains("[dry-run] would remove ~/.config/hypr/poe-pc.conf"), "{out}");
+    assert!(out.contains("[dry-run] would remove ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert_eq!(read(&p.hyprland_conf), before);
     assert!(p.snippet.exists());
 }
@@ -143,25 +143,25 @@ fn uninstall_reverses_install_but_keeps_config() {
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
     install(&p, false);
     let out = uninstall(&p, false);
-    assert!(out.contains("remove `source = ~/.config/hypr/poe-pc.conf`"), "{out}");
-    assert!(out.contains("remove ~/.config/hypr/poe-pc.conf"), "{out}");
+    assert!(out.contains("remove `source = ~/.config/hypr/poe2-pricer.conf`"), "{out}");
+    assert!(out.contains("remove ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
     assert!(!p.snippet.exists());
     assert!(p.config_file.exists());
     // Uninstall again: nothing left to do.
     let out = uninstall(&p, false);
-    assert!(out.contains("has no poe-pc source line"), "{out}");
+    assert!(out.contains("has no poe2-pricer source line"), "{out}");
     assert!(out.contains("already removed"), "{out}");
 }
 
 #[test]
 fn uninstall_keeps_commented_and_foreign_lines() {
-    let text = "# source = ~/.config/hypr/poe-pc.conf\nsource = ~/.config/hypr/other.conf\nsource = ~/.config/hypr/poe-pc.conf\r\nbind = SUPER, Q, killactive\n";
+    let text = "# source = ~/.config/hypr/poe2-pricer.conf\nsource = ~/.config/hypr/other.conf\nsource = ~/.config/hypr/poe2-pricer.conf\r\nbind = SUPER, Q, killactive\n";
     let (_home, p) = with_hyprland_conf(text);
     uninstall(&p, false);
     assert_eq!(
         read(&p.hyprland_conf),
-        "# source = ~/.config/hypr/poe-pc.conf\nsource = ~/.config/hypr/other.conf\nbind = SUPER, Q, killactive\n"
+        "# source = ~/.config/hypr/poe2-pricer.conf\nsource = ~/.config/hypr/other.conf\nbind = SUPER, Q, killactive\n"
     );
     // The original was backed up before the first modification.
     assert_eq!(read(&p.backup()), text);
@@ -174,7 +174,7 @@ fn missing_hyprland_config_is_not_created() {
     let p = paths(home.path());
     let out = install(&p, false);
     assert!(out.contains("hyprland.lua not found"), "{out}");
-    assert!(out.contains("    require(\"poe-pc\")"), "{out}");
+    assert!(out.contains("    require(\"poe2-pricer\")"), "{out}");
     assert!(!p.hyprland_lua.exists());
     assert!(!p.hyprland_conf.exists());
     assert!(p.snippet_lua.exists());
@@ -185,7 +185,7 @@ fn missing_hyprland_config_is_not_created() {
     let p = paths(home.path());
     let out = run_with(&p, Options { flavor: Some(Flavor::Hyprlang), ..Options::default() });
     assert!(out.contains("hyprland.conf not found"), "{out}");
-    assert!(out.contains("source = ~/.config/hypr/poe-pc.conf"), "{out}");
+    assert!(out.contains("source = ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert!(!p.hyprland_conf.exists());
     assert!(p.snippet.exists());
 }
@@ -204,26 +204,26 @@ fn with_hyprland_lua(contents: &str) -> (tempfile::TempDir, SetupPaths) {
 fn lua_install_and_uninstall() {
     let (_home, p) = with_hyprland_lua(HYPRLAND_LUA);
     let out = install(&p, false);
-    assert!(out.contains("create ~/.config/hypr/poe-pc.lua"), "{out}");
-    assert!(out.contains("back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe-pc.bak"), "{out}");
-    assert!(out.contains("append `require(\"poe-pc\")`"), "{out}");
-    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe-pc\")\n"));
+    assert!(out.contains("create ~/.config/hypr/poe2-pricer.lua"), "{out}");
+    assert!(out.contains("back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe2-pricer.bak"), "{out}");
+    assert!(out.contains("append `require(\"poe2-pricer\")`"), "{out}");
+    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe2-pricer\")\n"));
     assert!(!p.snippet.exists());
     assert!(!p.hyprland_conf.exists());
     insta::assert_snapshot!("snippet_lua_default", read(&p.snippet_lua));
 
     let out = install(&p, false);
-    assert!(out.contains("poe-pc.lua is up to date"), "{out}");
-    assert!(out.contains("already requires poe-pc.lua"), "{out}");
-    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe-pc\")\n"));
+    assert!(out.contains("poe2-pricer.lua is up to date"), "{out}");
+    assert!(out.contains("already requires poe2-pricer.lua"), "{out}");
+    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe2-pricer\")\n"));
 
     let out = uninstall(&p, false);
-    assert!(out.contains("remove `require(\"poe-pc\")`"), "{out}");
-    assert!(out.contains("remove ~/.config/hypr/poe-pc.lua"), "{out}");
+    assert!(out.contains("remove `require(\"poe2-pricer\")`"), "{out}");
+    assert!(out.contains("remove ~/.config/hypr/poe2-pricer.lua"), "{out}");
     assert_eq!(read(&p.hyprland_lua), HYPRLAND_LUA);
     assert!(!p.snippet_lua.exists());
     let out = uninstall(&p, false);
-    assert!(out.contains("has no poe-pc require line"), "{out}");
+    assert!(out.contains("has no poe2-pricer require line"), "{out}");
     assert!(out.contains("already removed"), "{out}");
 }
 
@@ -238,7 +238,7 @@ fn leftover_hyprland_conf_is_not_touched_on_lua() {
     install(&p, false);
     assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
     assert!(!p.snippet.exists());
-    assert!(read(&p.hyprland_lua).ends_with("require(\"poe-pc\")\n"));
+    assert!(read(&p.hyprland_lua).ends_with("require(\"poe2-pricer\")\n"));
 
     // Only hyprland.conf on disk, but the running Hyprland is 0.57+.
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
@@ -273,7 +273,7 @@ fn no_autostart_leaves_the_daemon_start_out() {
     assert!(snip.contains("trigger check"), "{snip}");
     // Without the flag the autostart comes back.
     install(&p, false);
-    assert!(read(&p.snippet).contains("exec-once = poe-pc daemon\n"));
+    assert!(read(&p.snippet).contains("exec-once = poe2-pricer daemon\n"));
 
     let (_home, p) = with_hyprland_lua("");
     run_with(&p, Options { no_autostart: true, ..Options::default() });
@@ -287,15 +287,15 @@ fn details_hotkey_works_inside_the_submap() {
     let (_home, p) = with_hyprland_conf("");
     install(&p, false);
     let snip = read(&p.snippet);
-    let submap = snip.split("submap = poe-pc\n").nth(1).unwrap().split("submap = reset").next().unwrap();
-    assert!(submap.contains("bind = CTRL ALT, D, exec, poe-pc trigger details --forward 'CTRL ALT, D'\n"), "{submap}");
+    let submap = snip.split("submap = poe2-pricer\n").nth(1).unwrap().split("submap = reset").next().unwrap();
+    assert!(submap.contains("bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'\n"), "{submap}");
 
     let (_home, p) = with_hyprland_lua("");
     install(&p, false);
     let snip = read(&p.snippet_lua);
     let submap = snip.split("hl.define_submap(").nth(1).unwrap().split("end)").next().unwrap();
     assert!(
-        submap.contains(r#"hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe-pc trigger details --forward 'CTRL ALT, D'"))"#),
+        submap.contains(r#"hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))"#),
         "{submap}"
     );
 }
@@ -312,7 +312,7 @@ fn symlinked_hyprland_conf_stays_a_symlink() {
     std::os::unix::fs::symlink(&real, &p.hyprland_conf).unwrap();
     install(&p, false);
     assert!(std::fs::symlink_metadata(&p.hyprland_conf).unwrap().file_type().is_symlink());
-    assert!(read(&real).ends_with("source = ~/.config/hypr/poe-pc.conf\n"));
+    assert!(read(&real).ends_with("source = ~/.config/hypr/poe2-pricer.conf\n"));
     assert_eq!(read(&p.backup()), HYPRLAND_CONF);
 }
 
@@ -321,16 +321,16 @@ fn invalid_config_is_an_error() {
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
     std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
     std::fs::write(&p.config_file, "hotkey_check = \"CTRL D\"\n").unwrap();
-    let err = setup::plan(&p, Options::default(), "poe-pc").unwrap_err().to_string();
+    let err = setup::plan(&p, Options::default(), "poe2-pricer").unwrap_err().to_string();
     assert!(err.contains("hotkey_check"), "{err}");
     std::fs::write(&p.config_file, "league = [").unwrap();
-    assert!(setup::plan(&p, Options::default(), "poe-pc").is_err());
+    assert!(setup::plan(&p, Options::default(), "poe2-pricer").is_err());
 }
 
 #[test]
 fn exec_lines_use_the_given_command() {
     let (_home, p) = with_hyprland_conf("");
-    let changes = setup::plan(&p, Options::default(), "'/opt/my apps/poe-pc'").unwrap();
+    let changes = setup::plan(&p, Options::default(), "'/opt/my apps/poe2-pricer'").unwrap();
     let snip = changes
         .iter()
         .find_map(|c| match c {
@@ -338,6 +338,6 @@ fn exec_lines_use_the_given_command() {
             _ => None,
         })
         .unwrap();
-    assert!(snip.contains("exec-once = '/opt/my apps/poe-pc' daemon\n"), "{snip}");
-    assert_eq!(snip.matches("'/opt/my apps/poe-pc' trigger").count(), 6);
+    assert!(snip.contains("exec-once = '/opt/my apps/poe2-pricer' daemon\n"), "{snip}");
+    assert_eq!(snip.matches("'/opt/my apps/poe2-pricer' trigger").count(), 6);
 }

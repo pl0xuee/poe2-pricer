@@ -1,6 +1,6 @@
 //! Showcase render for the README: four result cards side by side, one per value tier.
-//! Display-only, like smoke.rs: needs a Wayland compositor and `--cfg poe_pc_display_tests`.
-//! `POE_PC_SMOKE_SHOTS=<dir>` saves `showcase.png`. Currency icons appear when they are in
+//! Display-only, like smoke.rs: needs a Wayland compositor and `--cfg poe2_pricer_display_tests`.
+//! `POE2_PRICER_SMOKE_SHOTS=<dir>` saves `showcase.png`. Currency icons appear when they are in
 //! the icon cache (`crate::icons`).
 
 use std::rc::Rc;
@@ -210,7 +210,7 @@ fn showcase() {
     win.set_child(Some(&row));
     win.present();
     pump(1500);
-    if let Ok(dir) = std::env::var("POE_PC_SMOKE_SHOTS") {
+    if let Ok(dir) = std::env::var("POE2_PRICER_SMOKE_SHOTS") {
         let path = format!("{dir}/showcase.png");
         let ok = std::process::Command::new("grim")
             .args(["-o", "HEADLESS-1", &path])

@@ -341,7 +341,7 @@ mod tests {
     use super::*;
 
     fn client(cfg: &Config) -> TradeClient {
-        TradeClient::new(cfg, std::env::temp_dir().join("poe-pc-unused")).unwrap()
+        TradeClient::new(cfg, std::env::temp_dir().join("poe2-pricer-unused")).unwrap()
     }
 
     #[test]
@@ -381,7 +381,7 @@ mod tests {
     fn helpers() {
         assert_eq!(truncate("héllo", 2), "h");
         assert_eq!(truncate("abc", 10), "abc");
-        assert_eq!(sanitize_header_value("poe-pc/1 (contact: a\nb)"), "poe-pc/1 (contact: a b)");
+        assert_eq!(sanitize_header_value("poe2-pricer/1 (contact: a\nb)"), "poe2-pricer/1 (contact: a b)");
         assert!(matches!(
             api_error(r#"{"error":{"code":2,"message":"Invalid query"}}"#),
             Some(TradeError::Api { code: 2, ref message }) if message == "Invalid query"

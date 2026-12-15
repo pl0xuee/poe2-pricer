@@ -1,4 +1,4 @@
-# poe-pc — native POE2 price checker for Omarchy (Arch + Hyprland)
+# poe2-pricer — native POE2 price checker for Omarchy (Arch + Hyprland)
 
 ## Goal
 
@@ -7,7 +7,7 @@ with a price estimate within ~1 s. Esc closes it. One native binary that fits an
 desktop: no Electron, no X11 tricks.
 
 Fallback if the overlay is not workable on a given setup: the same engine behind a normal
-window you paste item text into, plus a CLI (`poe-pc check < item.txt`). The CLI is built
+window you paste item text into, plus a CLI (`poe2-pricer check < item.txt`). The CLI is built
 first anyway, so the fallback costs almost nothing.
 
 ## Is an in-game overlay possible? Yes.
@@ -18,7 +18,7 @@ Wayland and Hyprland have proper mechanisms for every piece:
 
 | Need | Mechanism |
 |---|---|
-| Global hotkey | Hyprland `bind` → `poe-pc trigger` |
+| Global hotkey | Hyprland `bind` → `poe2-pricer trigger` |
 | Copy the hovered item | Hyprland IPC `dispatch sendshortcut CTRL ALT, C, <game window>` (POE2 "advanced copy") |
 | Read the clipboard | `wl-clipboard-rs` crate (wlr-data-control) in the daemon; Hyprland syncs XWayland's clipboard |
 | Draw above the game | `wlr-layer-shell` surface on the **overlay** layer (GTK4 + gtk4-layer-shell) |
@@ -45,7 +45,7 @@ by GGG.
 - `reqwest` (rustls), `serde`, `wl-clipboard-rs`, `regex`, `thiserror`, `tracing`
 - Hyprland IPC: talk directly to `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`
   (small hand-written client or the `hyprland` crate) instead of spawning `hyprctl`.
-- Config TOML at `~/.config/poe-pc/config.toml`, cache in `~/.cache/poe-pc/`.
+- Config TOML at `~/.config/poe2-pricer/config.toml`, cache in `~/.cache/poe2-pricer/`.
 
 Why Rust: one binary for a simple PKGBUILD, fast trigger path, strong types for the parser and
 the API structs. Why not Tauri/Electron: no layer-shell, heavier, the problem the existing tools
@@ -54,7 +54,7 @@ already have.
 ## Architecture
 
 ```
-Hyprland bind ──► poe-pc trigger ──(unix socket, one message)──► poe-pc daemon
+Hyprland bind ──► poe2-pricer trigger ──(unix socket, one message)──► poe2-pricer daemon
                                                                   ├─ hypr     (IPC: activewindow, sendshortcut, cursorpos, submap)
                                                                   ├─ clip     (wl-clipboard-rs)
                                                                   ├─ parser   (item text → Item)
@@ -63,7 +63,7 @@ Hyprland bind ──► poe-pc trigger ──(unix socket, one message)──►
 ```
 
 - `trigger` is the same binary in a short-lived mode: it only sends `{"cmd":"check"}` (or
-  `details`, `close`) to `$XDG_RUNTIME_DIR/poe-pc.sock` and exits. Daemon not running →
+  `details`, `close`) to `$XDG_RUNTIME_DIR/poe2-pricer.sock` and exits. Daemon not running →
   `notify-send` error.
 - The **daemon** does all the work and keeps the GTK app, HTTP pool, stat table and price caches
   warm, so a check costs only the network round-trip.
@@ -91,12 +91,12 @@ Hyprland bind ──► poe-pc trigger ──(unix socket, one message)──►
 Defaults are configurable; the installer writes them to a sourced snippet:
 
 ```
-bind = CTRL, D, exec, poe-pc trigger check
-bind = CTRL ALT, D, exec, poe-pc trigger details
-submap = poe-pc
-bind = , escape, exec, poe-pc trigger close
-bind = , return, exec, poe-pc trigger details
-bind = CTRL, D, exec, poe-pc trigger check
+bind = CTRL, D, exec, poe2-pricer trigger check
+bind = CTRL ALT, D, exec, poe2-pricer trigger details
+submap = poe2-pricer
+bind = , escape, exec, poe2-pricer trigger close
+bind = , return, exec, poe2-pricer trigger details
+bind = CTRL, D, exec, poe2-pricer trigger check
 submap = reset
 ```
 
@@ -104,7 +104,7 @@ A plain `bind` swallows the key in every app; step 1 forwards it back to non-gam
 If that misbehaves anywhere, switch to a combo nothing else uses. Ctrl+D is not a POE2 default
 binding, but verify against your own keybinds.
 
-While the overlay is open the daemon enters `submap poe-pc`: Esc/Enter go to the overlay, every
+While the overlay is open the daemon enters `submap poe2-pricer`: Esc/Enter go to the overlay, every
 other key still goes to the game (unbound keys pass through in a submap). Closing resets the
 submap. So the game never loses keyboard focus in compact mode.
 
@@ -178,7 +178,7 @@ change is a one-line fix):
   flight), never re-search on every checkbox
 - identical query within 60 s served from cache
 
-**User-Agent:** `poe-pc/<version> (contact: <user-configured>)`. No login/POESESSID for v1.
+**User-Agent:** `poe2-pricer/<version> (contact: <user-configured>)`. No login/POESESSID for v1.
 
 **League:** read from the trade2 leagues data at startup; default current softcore trade
 league; config override.
@@ -198,7 +198,7 @@ league; config override.
   would need ~20 Hz cursor polling; leave it as a later option.
 - GTK CSS; Omarchy theme colors are a v1.1 polish item
 
-## Config (`~/.config/poe-pc/config.toml`)
+## Config (`~/.config/poe2-pricer/config.toml`)
 
 ```toml
 league = "auto"
@@ -219,10 +219,10 @@ ninja_api = "https://poe.ninja/poe2/api/economy"
 
 ## Packaging
 
-- `PKGBUILD` (`poe-pc-git`): depends `gtk4`, `gtk4-layer-shell`, `hyprland`, `libnotify`
-- `poe-pc setup` writes the Hyprland snippet (`~/.config/hypr/poe-pc.conf` + one `source =`
+- `PKGBUILD` (`poe2-pricer-git`): depends `gtk4`, `gtk4-layer-shell`, `hyprland`, `libnotify`
+- `poe2-pricer setup` writes the Hyprland snippet (`~/.config/hypr/poe2-pricer.conf` + one `source =`
   line in `hyprland.conf`), the `exec-once` line, and a default config; prints every change.
-  `poe-pc setup --uninstall` reverses it.
+  `poe2-pricer setup --uninstall` reverses it.
 
 ## Milestones
 
@@ -236,13 +236,13 @@ with POE2 running on your machine:
 5. note the game's window class/title and whether Proton uses XWayland
 Fail on 3 or 4 → ship the fallback window first, overlay behind a flag.
 
-**M1 — Parser + `poe-pc parse`:** JSON output, ≥ 30 fixtures, ≥ 95 % of mods matched to stat IDs.
+**M1 — Parser + `poe2-pricer parse`:** JSON output, ≥ 30 fixtures, ≥ 95 % of mods matched to stat IDs.
 
-**M2 — Pricing + `poe-pc check < item.txt`:** first end-to-end deliverable. poe.ninja cache,
+**M2 — Pricing + `poe2-pricer check < item.txt`:** first end-to-end deliverable. poe.ninja cache,
 trade2 client, rate limiter, `wiremock` tests for 429 and header parsing, endpoints verified.
 
 **M3 — Daemon + compact overlay:** socket protocol, Hyprland IPC, clipboard, submap, overlay,
-fallback window (`poe-pc gui`).
+fallback window (`poe2-pricer gui`).
 
 **M4 — Details view + packaging:** mod toggles and Search, `setup`, PKGBUILD, README.
 

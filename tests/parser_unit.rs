@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use poe_pc::model::{AffixKind, Item, ItemMod, ModSource, Rarity};
-use poe_pc::parser::stats::split_option;
-use poe_pc::parser::{ParseContext, ParseError, derived_stats, parse_item};
+use poe2_pricer::model::{AffixKind, Item, ItemMod, ModSource, Rarity};
+use poe2_pricer::parser::stats::split_option;
+use poe2_pricer::parser::{ParseContext, ParseError, derived_stats, parse_item};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -8,10 +8,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use poe_pc::config::Config;
-use poe_pc::model::{Item, QueryPlan, Rarity, StatFilter};
-use poe_pc::parser::{ParseContext, parse_item};
-use poe_pc::pricing::query::{self, plan, to_search_json, widen};
+use poe2_pricer::config::Config;
+use poe2_pricer::model::{Item, QueryPlan, Rarity, StatFilter};
+use poe2_pricer::parser::{ParseContext, parse_item};
+use poe2_pricer::pricing::query::{self, plan, to_search_json, widen};
 use serde_json::{Value, json};
 
 const LEAGUE: &str = "Conquerors of Wraeclast";

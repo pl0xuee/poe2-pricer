@@ -2,9 +2,9 @@
 //! most ONE fetch (plus a data/leagues call). Run manually and sparingly:
 //!   cargo test --test trade_live -- --ignored --nocapture
 
-use poe_pc::config::Config;
-use poe_pc::trade::ratelimit::{Clock, FETCH_POLICY, SEARCH_POLICY, SystemClock};
-use poe_pc::trade::TradeClient;
+use poe2_pricer::config::Config;
+use poe2_pricer::trade::ratelimit::{Clock, FETCH_POLICY, SEARCH_POLICY, SystemClock};
+use poe2_pricer::trade::TradeClient;
 
 #[tokio::test]
 #[ignore = "hits the live trade2 API (shared rate limits); run manually"]

@@ -450,32 +450,32 @@ impl Card {
     }
 
     /// Count widgets for the display smoke test: (rule label, spin button).
-    #[cfg(all(test, poe_pc_display_tests))]
+    #[cfg(all(test, poe2_pricer_display_tests))]
     pub(super) fn test_count_widgets(&self) -> (gtk::Label, gtk::SpinButton) {
         (self.count_label.clone(), self.count_spin.clone())
     }
 
     /// Listing rows for the display smoke test.
-    #[cfg(all(test, poe_pc_display_tests))]
+    #[cfg(all(test, poe2_pricer_display_tests))]
     pub(super) fn test_listings(&self) -> gtk::Box {
         self.listings.clone()
     }
 
     /// Item level entry for the display smoke test.
-    #[cfg(all(test, poe_pc_display_tests))]
+    #[cfg(all(test, poe2_pricer_display_tests))]
     pub(super) fn test_ilvl_entry(&self) -> gtk::Entry {
         self.ilvl_entry.clone()
     }
 
     /// "Open trade site" button for the display smoke test.
-    #[cfg(all(test, poe_pc_display_tests))]
+    #[cfg(all(test, poe2_pricer_display_tests))]
     pub(super) fn test_trade_button(&self) -> gtk::Button {
         self.trade_btn.clone()
     }
 
     /// Widgets the display smoke test drives directly: (search button, filter min entries,
     /// filter checks, editor box, edit error label, details button).
-    #[cfg(all(test, poe_pc_display_tests))]
+    #[cfg(all(test, poe2_pricer_display_tests))]
     #[allow(clippy::type_complexity)]
     pub(super) fn test_widgets(
         &self,

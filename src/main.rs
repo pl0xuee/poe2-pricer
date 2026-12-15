@@ -4,17 +4,17 @@
 //! Exit codes: 0 ok, 1 error, 2 no item (input is not a Path of Exile 2 item).
 
 use clap::{Parser, Subcommand, ValueEnum};
-use poe_pc::config::Config;
-use poe_pc::desktop::{daemon, hypr, ipc, report, setup};
-use poe_pc::parser::ParseError;
-use poe_pc::pricing::Engine;
-use poe_pc::protocol::Command;
+use poe2_pricer::config::Config;
+use poe2_pricer::desktop::{daemon, hypr, ipc, report, setup};
+use poe2_pricer::parser::ParseError;
+use poe2_pricer::pricing::Engine;
+use poe2_pricer::protocol::Command;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
-#[command(name = "poe-pc", version, about = "Path of Exile 2 price checker for Hyprland")]
+#[command(name = "poe2-pricer", version, about = "Path of Exile 2 price checker for Hyprland")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -49,7 +49,7 @@ enum Cmd {
         text: Option<PathBuf>,
         /// With `check`/`details`: the "MODS, KEY" hotkey that ran this trigger. It is sent
         /// on to the focused window when that is not the game (the binds written by
-        /// `poe-pc setup` pass it; default: the hotkey from config.toml).
+        /// `poe2-pricer setup` pass it; default: the hotkey from config.toml).
         #[arg(long, value_name = "HOTKEY")]
         forward: Option<String>,
     },
@@ -64,7 +64,7 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
         /// Don't autostart the daemon from Hyprland (e.g. the systemd user unit starts it).
-        /// Implied when poe-pc.service is enabled.
+        /// Implied when poe2-pricer.service is enabled.
         #[arg(long)]
         no_autostart: bool,
     },
@@ -87,7 +87,7 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("poe-pc: {e:#}");
+            eprintln!("poe2-pricer: {e:#}");
             ExitCode::from(EXIT_ERROR)
         }
     }
@@ -106,7 +106,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let cfg = Config::load()?;
             let header = cfg.item_header.clone();
             // Text that is no item at all fails without loading trade data.
-            if let Err(e @ ParseError::NotAnItem) = poe_pc::parser::parse_item(&text) {
+            if let Err(e @ ParseError::NotAnItem) = poe2_pricer::parser::parse_item(&text) {
                 return Ok(parse_failed(&e, &header));
             }
             current_thread()?.block_on(async {
@@ -167,11 +167,11 @@ fn read_input(file: Option<&Path>) -> anyhow::Result<String> {
 fn parse_failed(e: &ParseError, item_header: &str) -> ExitCode {
     match e {
         ParseError::NotAnItem => {
-            eprintln!("poe-pc: {}", daemon::not_an_item_message(item_header));
+            eprintln!("poe2-pricer: {}", daemon::not_an_item_message(item_header));
             ExitCode::from(EXIT_NO_ITEM)
         }
         ParseError::Unsupported(_) => {
-            eprintln!("poe-pc: {e}");
+            eprintln!("poe2-pricer: {e}");
             ExitCode::from(EXIT_ERROR)
         }
     }
@@ -179,7 +179,7 @@ fn parse_failed(e: &ParseError, item_header: &str) -> ExitCode {
 
 async fn check(cfg: Config, text: &str, json: bool) -> anyhow::Result<ExitCode> {
     let header = cfg.item_header.clone();
-    if let Err(e @ ParseError::NotAnItem) = poe_pc::parser::parse_item(text) {
+    if let Err(e @ ParseError::NotAnItem) = poe2_pricer::parser::parse_item(text) {
         return Ok(parse_failed(&e, &header));
     }
     let engine = Engine::new(cfg).await?;
@@ -191,7 +191,7 @@ async fn check(cfg: Config, text: &str, json: bool) -> anyhow::Result<ExitCode> 
     let result = match engine.price(&item, &plan).await {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("poe-pc: {}: {e}", item.label());
+            eprintln!("poe2-pricer: {}: {e}", item.label());
             return Ok(ExitCode::from(EXIT_ERROR));
         }
     };
@@ -234,13 +234,13 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
         }
         Ok(reply) => {
             let code = if reply.not_an_item { EXIT_NO_ITEM } else { EXIT_ERROR };
-            eprintln!("poe-pc: {}", reply.message.unwrap_or_else(|| "daemon reported an error".into()));
+            eprintln!("poe2-pricer: {}", reply.message.unwrap_or_else(|| "daemon reported an error".into()));
             Ok(ExitCode::from(code))
         }
         Err(e) => {
-            eprintln!("poe-pc: {e}");
+            eprintln!("poe2-pricer: {e}");
             if let ipc::IpcError::NotRunning { .. } = e {
-                notify("daemon not running — start it with: poe-pc daemon");
+                notify("daemon not running — start it with: poe2-pricer daemon");
                 // The overlay submap may still be active from a daemon that died; leave it so
                 // Esc/Enter work again.
                 if let Ok(h) = hypr::Hypr::from_env() {
@@ -255,7 +255,7 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
 /// Desktop notification via notify-send; silently ignored when it is missing.
 fn notify(message: &str) {
     let _ = std::process::Command::new("notify-send")
-        .arg("poe-pc")
+        .arg("poe2-pricer")
         .arg(message)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

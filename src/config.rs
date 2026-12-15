@@ -1,4 +1,4 @@
-//! User configuration, `~/.config/poe-pc/config.toml`. Every field has a default so a missing
+//! User configuration, `~/.config/poe2-pricer/config.toml`. Every field has a default so a missing
 //! or partial file works.
 
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ pub struct Config {
     pub overlay_timeout_s: u32,
     /// Contact info included in the User-Agent (e.g. an email or forum name). May be empty.
     pub contact: String,
-    /// Hotkey description written by `poe-pc setup` (Hyprland syntax "MODS, KEY").
+    /// Hotkey description written by `poe2-pricer setup` (Hyprland syntax "MODS, KEY").
     pub hotkey_check: String,
     pub hotkey_details: String,
     pub endpoints: Endpoints,
@@ -83,14 +83,14 @@ impl Config {
     pub fn path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("~/.config"))
-            .join("poe-pc")
+            .join("poe2-pricer")
             .join("config.toml")
     }
 
     pub fn cache_dir() -> PathBuf {
         dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("/tmp"))
-            .join("poe-pc")
+            .join("poe2-pricer")
     }
 
     /// Load from the default path; a missing file yields defaults, a malformed file is an error.
@@ -129,9 +129,9 @@ impl Config {
     pub fn user_agent(&self) -> String {
         let v = env!("CARGO_PKG_VERSION");
         if self.contact.trim().is_empty() {
-            format!("poe-pc/{v}")
+            format!("poe2-pricer/{v}")
         } else {
-            format!("poe-pc/{v} (contact: {})", self.contact.trim())
+            format!("poe2-pricer/{v} (contact: {})", self.contact.trim())
         }
     }
 }

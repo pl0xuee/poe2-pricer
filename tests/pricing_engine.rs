@@ -3,11 +3,11 @@
 
 use std::path::PathBuf;
 
-use poe_pc::config::Config;
-use poe_pc::model::PriceSource;
-use poe_pc::pricing::query::to_search_json;
-use poe_pc::pricing::{Engine, PriceError};
-use poe_pc::trade::TradeError;
+use poe2_pricer::config::Config;
+use poe2_pricer::model::PriceSource;
+use poe2_pricer::pricing::query::to_search_json;
+use poe2_pricer::pricing::{Engine, PriceError};
+use poe2_pricer::trade::TradeError;
 use serde_json::json;
 use wiremock::matchers::{body_json, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -208,7 +208,7 @@ async fn zero_results_widen_once() {
     let (e, _d) = engine(&server, config(&server.uri())).await;
     let item = e.parse(&fixture_text("armour_high_value_rare_item")).unwrap();
     let plan = e.plan(&item);
-    let (wider, desc) = poe_pc::pricing::query::widen(&plan).unwrap();
+    let (wider, desc) = poe2_pricer::pricing::query::widen(&plan).unwrap();
 
     Mock::given(method("POST"))
         .and(path(search_path()))
@@ -306,7 +306,7 @@ async fn rate_limit_on_the_widening_search_is_an_error() {
     let (e, _d) = engine(&server, config(&server.uri())).await;
     let item = e.parse(&fixture_text("armour_high_value_rare_item")).unwrap();
     let plan = e.plan(&item);
-    let (wider, _) = poe_pc::pricing::query::widen(&plan).unwrap();
+    let (wider, _) = poe2_pricer::pricing::query::widen(&plan).unwrap();
     Mock::given(method("POST"))
         .and(path(search_path()))
         .and(body_json(to_search_json(&plan)))

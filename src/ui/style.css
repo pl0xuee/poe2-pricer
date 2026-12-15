@@ -1,4 +1,4 @@
-/* poe-pc overlay + fallback window. Sizes are logical px, so GTK scales them on HiDPI.
+/* poe2-pricer overlay + fallback window. Sizes are logical px, so GTK scales them on HiDPI.
  * Look: obsidian card with a bronze frame, tooltip-style header band tinted by rarity,
  * Cinzel display font (bundled, see src/ui/fonts.rs), gold price. */
 
@@ -11,8 +11,8 @@
 @define-color poepc_error #ef6b5b;
 
 /* The layer-shell window itself is invisible; only the card is drawn. */
-window.poe-pc-overlay,
-window.poe-pc-overlay.background {
+window.poe2-pricer-overlay,
+window.poe2-pricer-overlay.background {
   background: transparent;
   box-shadow: none;
   border: none;

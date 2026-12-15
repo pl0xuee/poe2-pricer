@@ -7,7 +7,7 @@
 //! Check flow (PLAN.md "Check flow"): active window must be the game (class match or title
 //! contains), otherwise the hotkey is forwarded with `sendshortcut`. Then: save clipboard
 //! (optional) → write a placeholder → `sendshortcut CTRL ALT, C` to the game → wait for item
-//! text → restore → parse → `UiEvent::Loading` (+ submap "poe-pc" when a UI shows the card) →
+//! text → restore → parse → `UiEvent::Loading` (+ submap "poe2-pricer" when a UI shows the card) →
 //! price → `Result`/`Error`.
 
 use crate::config::Config;
@@ -26,8 +26,8 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-/// Name of the Hyprland submap written by `poe-pc setup`.
-pub const SUBMAP: &str = "poe-pc";
+/// Name of the Hyprland submap written by `poe2-pricer setup`.
+pub const SUBMAP: &str = "poe2-pricer";
 /// POE2 "advanced copy" shortcut.
 const COPY_MODS: &str = "CTRL ALT";
 const COPY_KEY: &str = "C";
@@ -35,7 +35,7 @@ const COPY_KEY: &str = "C";
 const BACKOFF_START: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// Prefix of the clipboard placeholder written before the copy keystroke.
-pub const CLIPBOARD_SENTINEL: &str = "__POE_PC_EMPTY_";
+pub const CLIPBOARD_SENTINEL: &str = "__POE2_PRICER_EMPTY_";
 
 /// User-facing message for text that is not Path of Exile 2 item text.
 pub fn not_an_item_message(item_header: &str) -> String {
@@ -872,7 +872,7 @@ async fn core_main<D: Desktop>(
 fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_name("poe-pc-core")
+        .thread_name("poe2-pricer-core")
         .build()?)
 }
 
@@ -897,12 +897,12 @@ async fn log_events(events: async_channel::Receiver<UiEvent>) {
     }
 }
 
-/// `poe-pc daemon`: IPC socket + Hyprland + clipboard + core loop; GTK overlay on the calling
+/// `poe2-pricer daemon`: IPC socket + Hyprland + clipboard + core loop; GTK overlay on the calling
 /// (main) thread when `gui`, else results are logged.
 pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
     if gui && !cfg!(feature = "gui") {
         anyhow::bail!(
-            "this poe-pc was built without the \"gui\" feature; run `poe-pc daemon --no-gui`"
+            "this poe2-pricer was built without the \"gui\" feature; run `poe2-pricer daemon --no-gui`"
         );
     }
     let rt = runtime()?;
@@ -935,10 +935,10 @@ pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
     run_with_ui(rt, cfg, Some(desktop), Some(server), (ev_tx, ev_rx), (req_tx, req_rx), (stop_tx, stop_rx), false)
 }
 
-/// `poe-pc gui`: fallback paste window with the same core loop, no Hyprland, no socket.
+/// `poe2-pricer gui`: fallback paste window with the same core loop, no Hyprland, no socket.
 pub fn run_window(cfg: Config) -> anyhow::Result<()> {
     if !cfg!(feature = "gui") {
-        anyhow::bail!("this poe-pc was built without the \"gui\" feature; use `poe-pc check`");
+        anyhow::bail!("this poe2-pricer was built without the \"gui\" feature; use `poe2-pricer check`");
     }
     let rt = runtime()?;
     run_with_ui::<RealDesktop>(
@@ -968,7 +968,7 @@ fn run_with_ui<D: Desktop>(
     #[cfg(feature = "gui")]
     {
         let core_cfg = cfg.clone();
-        let core = std::thread::Builder::new().name("poe-pc-core".into()).spawn(move || {
+        let core = std::thread::Builder::new().name("poe2-pricer-core".into()).spawn(move || {
             let exit = rt.block_on(core_main(core_cfg, desktop, server, (ev_tx, true), req_rx, stop_rx));
             rt.shutdown_timeout(Duration::from_secs(1));
             if exit == Exit::Signal {
@@ -994,7 +994,7 @@ fn run_with_ui<D: Desktop>(
     #[cfg(not(feature = "gui"))]
     {
         drop((rt, ev_tx, ev_rx, req_tx, req_rx, stop_tx, stop_rx));
-        anyhow::bail!("this poe-pc was built without the \"gui\" feature")
+        anyhow::bail!("this poe2-pricer was built without the \"gui\" feature")
     }
 }
 

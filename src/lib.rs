@@ -1,4 +1,4 @@
-//! poe-pc: native Path of Exile 2 price checker for Hyprland.
+//! poe2-pricer: native Path of Exile 2 price checker for Hyprland.
 
 pub mod config;
 pub mod desktop;

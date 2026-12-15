@@ -17,7 +17,7 @@ pub(crate) struct PasteWindow {
 impl PasteWindow {
     pub fn new(app: &gtk::Application, requests: async_channel::Sender<UiRequest>) -> Rc<Self> {
         let window = gtk::ApplicationWindow::new(app);
-        window.set_title(Some("poe-pc"));
+        window.set_title(Some("poe2-pricer"));
         window.set_default_size(520, 720);
         window.add_css_class("poe-window");
 

@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use poe_pc::config::Config;
-use poe_pc::pricing::ninja::{Overview, RateTable};
-use poe_pc::pricing::{Estimate, build_listings, estimate};
-use poe_pc::trade::FetchResult;
+use poe2_pricer::config::Config;
+use poe2_pricer::pricing::ninja::{Overview, RateTable};
+use poe2_pricer::pricing::{Estimate, build_listings, estimate};
+use poe2_pricer::trade::FetchResult;
 use serde_json::json;
 
 fn read(rel: &str) -> String {

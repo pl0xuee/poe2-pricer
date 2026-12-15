@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use poe_pc::config::Config;
-use poe_pc::model::Item;
-use poe_pc::parser::{ParseContext, parse_item};
-use poe_pc::pricing::ninja::{NinjaCache, StaticData};
+use poe2_pricer::config::Config;
+use poe2_pricer::model::Item;
+use poe2_pricer::parser::{ParseContext, parse_item};
+use poe2_pricer::pricing::ninja::{NinjaCache, StaticData};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

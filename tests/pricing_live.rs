@@ -6,11 +6,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use poe_pc::config::Config;
-use poe_pc::parser::{ParseContext, parse_item};
-use poe_pc::pricing::pick_league;
-use poe_pc::pricing::query::{plan, to_search_json};
-use poe_pc::trade::TradeClient;
+use poe2_pricer::config::Config;
+use poe2_pricer::parser::{ParseContext, parse_item};
+use poe2_pricer::pricing::pick_league;
+use poe2_pricer::pricing::query::{plan, to_search_json};
+use poe2_pricer::trade::TradeClient;
 
 fn read(rel: &str) -> String {
     std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()

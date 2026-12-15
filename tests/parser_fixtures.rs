@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use poe_pc::model::{Item, ModSource};
-use poe_pc::parser::{DerivedStats, ParseContext, ParseError, derived_stats, parse_item};
+use poe2_pricer::model::{Item, ModSource};
+use poe2_pricer::parser::{DerivedStats, ParseContext, ParseError, derived_stats, parse_item};
 use serde::Serialize;
 
 fn root() -> PathBuf {

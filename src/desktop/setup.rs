@@ -1,11 +1,11 @@
-//! `poe-pc setup [--uninstall] [--dry-run] [--no-autostart]`: writes the Hyprland snippet
+//! `poe2-pricer setup [--uninstall] [--dry-run] [--no-autostart]`: writes the Hyprland snippet
 //! (binds, submap, autostart) and hooks it into the Hyprland config, and writes a default
 //! `config.toml` if missing.
 //!
 //! Two config languages are supported (`hypr::Flavor`):
-//! - Lua (Hyprland 0.57 and later): `~/.config/hypr/poe-pc.lua`, loaded by one
-//!   `require("poe-pc")` line appended to `hyprland.lua`.
-//! - hyprlang (Hyprland up to 0.56): `~/.config/hypr/poe-pc.conf`, loaded by one
+//! - Lua (Hyprland 0.57 and later): `~/.config/hypr/poe2-pricer.lua`, loaded by one
+//!   `require("poe2-pricer")` line appended to `hyprland.lua`.
+//! - hyprlang (Hyprland up to 0.56): `~/.config/hypr/poe2-pricer.conf`, loaded by one
 //!   `source = ...` line appended to `hyprland.conf`.
 //!
 //! An existing `hyprland.lua` decides for Lua; otherwise the running Hyprland's version
@@ -25,23 +25,23 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Suffix of the one-time backup of `hyprland.conf` / `hyprland.lua`.
-pub const BACKUP_SUFFIX: &str = ".poe-pc.bak";
+pub const BACKUP_SUFFIX: &str = ".poe2-pricer.bak";
 
-/// The line appended to `hyprland.lua` (loads `poe-pc.lua` from the same directory).
-pub const REQUIRE_LINE: &str = "require(\"poe-pc\")";
+/// The line appended to `hyprland.lua` (loads `poe2-pricer.lua` from the same directory).
+pub const REQUIRE_LINE: &str = "require(\"poe2-pricer\")";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetupPaths {
     pub home: PathBuf,
     /// `~/.config/hypr/hyprland.conf` (hyprlang, Hyprland up to 0.56)
     pub hyprland_conf: PathBuf,
-    /// `~/.config/hypr/poe-pc.conf`
+    /// `~/.config/hypr/poe2-pricer.conf`
     pub snippet: PathBuf,
     /// `~/.config/hypr/hyprland.lua` (Hyprland 0.57 and later)
     pub hyprland_lua: PathBuf,
-    /// `~/.config/hypr/poe-pc.lua`
+    /// `~/.config/hypr/poe2-pricer.lua`
     pub snippet_lua: PathBuf,
-    /// `~/.config/poe-pc/config.toml`
+    /// `~/.config/poe2-pricer/config.toml`
     pub config_file: PathBuf,
 }
 
@@ -52,10 +52,10 @@ impl SetupPaths {
         Self {
             home: home.to_path_buf(),
             hyprland_conf: hypr.join("hyprland.conf"),
-            snippet: hypr.join("poe-pc.conf"),
+            snippet: hypr.join("poe2-pricer.conf"),
             hyprland_lua: hypr.join("hyprland.lua"),
-            snippet_lua: hypr.join("poe-pc.lua"),
-            config_file: config_dir.join("poe-pc").join("config.toml"),
+            snippet_lua: hypr.join("poe2-pricer.lua"),
+            config_file: config_dir.join("poe2-pricer").join("config.toml"),
         }
     }
 
@@ -120,17 +120,17 @@ pub fn shell_quote(s: &str) -> String {
     if safe { s.to_string() } else { format!("'{}'", s.replace('\'', r"'\''")) }
 }
 
-/// Command to put in `exec` lines: bare `poe-pc` when `PATH` resolves to this very binary in
+/// Command to put in `exec` lines: bare `poe2-pricer` when `PATH` resolves to this very binary in
 /// a system directory (Hyprland's own PATH may lack user dirs like ~/.cargo/bin), otherwise
 /// the absolute path of the current executable.
 pub fn exec_command() -> String {
     let Ok(exe) = std::env::current_exe().and_then(|p| p.canonicalize()) else {
-        return "poe-pc".into();
+        return "poe2-pricer".into();
     };
     let system_dirs = [Path::new("/usr/bin"), Path::new("/usr/local/bin"), Path::new("/bin")];
     let on_path = std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
-            .map(|d| d.join("poe-pc"))
+            .map(|d| d.join("poe2-pricer"))
             .find(|c| c.is_file())
             .and_then(|c| c.canonicalize().ok().map(|canon| (c, canon)))
     });
@@ -138,7 +138,7 @@ pub fn exec_command() -> String {
         Some((found, canon))
             if canon == exe && found.parent().is_some_and(|d| system_dirs.contains(&d)) =>
         {
-            "poe-pc".into()
+            "poe2-pricer".into()
         }
         _ => shell_quote(&exe.display().to_string()),
     }
@@ -152,11 +152,11 @@ fn hotkey(name: &str, value: &str) -> anyhow::Result<String> {
     }
 }
 
-/// Contents of the Hyprland snippet (`poe-pc.conf` for hyprlang, `poe-pc.lua` for Lua).
+/// Contents of the Hyprland snippet (`poe2-pricer.conf` for hyprlang, `poe2-pricer.lua` for Lua).
 ///
 /// The check/details binds pass their own hotkey with `--forward` so the daemon forwards
 /// exactly the key that was pressed, even after the hotkeys in config.toml changed. While a
-/// price card is shown the `poe-pc` submap is active: only its binds work then (Esc closes,
+/// price card is shown the `poe2-pricer` submap is active: only its binds work then (Esc closes,
 /// Enter or the details hotkey opens details, the check hotkey prices the next item).
 pub fn snippet(
     cfg: &Config,
@@ -180,13 +180,13 @@ pub fn snippet(
     match flavor {
         Flavor::Hyprlang => {
             s.push_str(&format!(
-                "# Generated by `poe-pc setup`. Hotkeys come from {config_display};\n\
-                 # re-run `poe-pc setup` after changing them. Remove with `poe-pc setup --uninstall`.\n\
+                "# Generated by `poe2-pricer setup`. Hotkeys come from {config_display};\n\
+                 # re-run `poe2-pricer setup` after changing them. Remove with `poe2-pricer setup --uninstall`.\n\
                  bind = {check}, exec, {check_cmd}\n\
                  bind = {details}, exec, {details_cmd}\n\
                  # While the price card is open only these binds are active (your other Hyprland\n\
                  # binds pause until it closes): Esc closes it, Enter or {details} opens details.\n\
-                 submap = poe-pc\n\
+                 submap = poe2-pricer\n\
                  bind = , escape, exec, {close_cmd}\n\
                  bind = , return, exec, {details_plain}\n\
                  bind = {check}, exec, {check_cmd}\n\
@@ -203,13 +203,13 @@ pub fn snippet(
                 format!("hl.bind({}, hl.dsp.exec_cmd({}))", hypr::lua_str(keys), hypr::lua_str(cmd))
             };
             s.push_str(&format!(
-                "-- Generated by `poe-pc setup`. Hotkeys come from {config_display};\n\
-                 -- re-run `poe-pc setup` after changing them. Remove with `poe-pc setup --uninstall`.\n\
+                "-- Generated by `poe2-pricer setup`. Hotkeys come from {config_display};\n\
+                 -- re-run `poe2-pricer setup` after changing them. Remove with `poe2-pricer setup --uninstall`.\n\
                  {}\n\
                  {}\n\
                  -- While the price card is open only these binds are active (your other Hyprland\n\
                  -- binds pause until it closes): Esc closes it, Enter or {details} opens details.\n\
-                 hl.define_submap(\"poe-pc\", function()\n\
+                 hl.define_submap(\"poe2-pricer\", function()\n\
                  \x20   {}\n\
                  \x20   {}\n\
                  \x20   {}\n\
@@ -252,7 +252,7 @@ pub fn default_config_toml() -> String {
     let d = Config::default();
     let e: Endpoints = d.endpoints.clone();
     format!(
-        r#"# poe-pc configuration. Every key is optional; missing keys use the defaults shown here.
+        r#"# poe2-pricer configuration. Every key is optional; missing keys use the defaults shown here.
 
 # League id, or "auto" = the current softcore trade league.
 league = {league}
@@ -283,7 +283,7 @@ overlay_timeout_s = {timeout}
 # Contact info (email or forum name) sent in the User-Agent so GGG can reach you. May be empty.
 contact = {contact}
 
-# Hotkeys in Hyprland "MODS, KEY" form. Run `poe-pc setup` again after changing them.
+# Hotkeys in Hyprland "MODS, KEY" form. Run `poe2-pricer setup` again after changing them.
 hotkey_check = {hk_check}
 hotkey_details = {hk_details}
 
@@ -350,13 +350,13 @@ fn read_opt(path: &Path) -> anyhow::Result<Option<String>> {
     }
 }
 
-/// Is `line` an active `require("poe-pc")` line (any quoting, optional parentheses)?
+/// Is `line` an active `require("poe2-pricer")` line (any quoting, optional parentheses)?
 pub fn is_our_require_line(line: &str) -> bool {
     let code = line.split("--").next().unwrap_or("");
     let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     matches!(
         compact.trim_end_matches(';'),
-        "require(\"poe-pc\")" | "require('poe-pc')" | "require\"poe-pc\"" | "require'poe-pc'"
+        "require(\"poe2-pricer\")" | "require('poe2-pricer')" | "require\"poe2-pricer\"" | "require'poe2-pricer'"
     )
 }
 
@@ -440,7 +440,7 @@ pub fn plan(paths: &SetupPaths, opts: Options, exe: &str) -> anyhow::Result<Vec<
                 });
             } else {
                 changes.push(Change::Notice(format!(
-                    "{} has no poe-pc {} line",
+                    "{} has no poe2-pricer {} line",
                     t(target.main),
                     target.word
                 )));
@@ -469,7 +469,7 @@ pub fn plan(paths: &SetupPaths, opts: Options, exe: &str) -> anyhow::Result<Vec<
     let target = Target::new(paths, flavor);
     if flavor == Flavor::Lua && !paths.hyprland_lua.exists() && paths.hyprland_conf.exists() {
         changes.push(Change::Notice(format!(
-            "Hyprland 0.57 and later read {} instead of {}; setting up poe-pc.lua",
+            "Hyprland 0.57 and later read {} instead of {}; setting up poe2-pricer.lua",
             t(&paths.hyprland_lua),
             t(&paths.hyprland_conf)
         )));
@@ -542,7 +542,7 @@ fn write_file(path: &Path, contents: &str) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let perms = std::fs::metadata(&target).ok().map(|m| m.permissions());
     let name = target.file_name().context("path has no file name")?.to_string_lossy().into_owned();
-    let tmp = dir.join(format!(".{name}.poe-pc.tmp"));
+    let tmp = dir.join(format!(".{name}.poe2-pricer.tmp"));
     let res = (|| -> anyhow::Result<()> {
         let mut file = std::fs::File::create(&tmp)?;
         file.write_all(contents.as_bytes())?;
@@ -617,7 +617,7 @@ async fn running_flavor(h: &hypr::Hypr) -> Option<Flavor> {
 /// Is the packaged systemd user unit enabled (it then starts the daemon)?
 fn systemd_unit_enabled() -> bool {
     std::process::Command::new("systemctl")
-        .args(["--user", "--quiet", "is-enabled", "poe-pc.service"])
+        .args(["--user", "--quiet", "is-enabled", "poe2-pricer.service"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -642,14 +642,14 @@ async fn activate(h: Option<&hypr::Hypr>, opts: Options, exe: &str, out: &mut dy
     if opts.uninstall {
         writeln!(
             out,
-            "A running poe-pc daemon keeps running until you log out (or stop it with `pkill -x poe-pc`)."
+            "A running poe2-pricer daemon keeps running until you log out (or stop it with `pkill -x poe2-pricer`)."
         )?;
         return Ok(());
     }
     // A daemon that is busy (timeout) or answers oddly still owns the socket.
     let reply = ipc::send(&ipc::socket_path(), &Command::Ping, Duration::from_secs(1)).await;
     if ipc::ping_means_running(&reply) {
-        writeln!(out, "poe-pc daemon is already running")?;
+        writeln!(out, "poe2-pricer daemon is already running")?;
     } else if opts.dry_run {
         writeln!(out, "[dry-run] would start the daemon: {exe} daemon")?;
     } else {
@@ -661,7 +661,7 @@ async fn activate(h: Option<&hypr::Hypr>, opts: Options, exe: &str, out: &mut dy
     Ok(())
 }
 
-/// `poe-pc setup`.
+/// `poe2-pricer setup`.
 pub async fn run(mut opts: Options) -> anyhow::Result<()> {
     let paths = SetupPaths::from_env()?;
     let exe = exec_command();
@@ -673,7 +673,7 @@ pub async fn run(mut opts: Options) -> anyhow::Result<()> {
     if !opts.uninstall && !opts.no_autostart && systemd_unit_enabled() {
         writeln!(
             out,
-            "poe-pc.service is enabled in systemd; leaving the Hyprland autostart out (same as --no-autostart)"
+            "poe2-pricer.service is enabled in systemd; leaving the Hyprland autostart out (same as --no-autostart)"
         )?;
         opts.no_autostart = true;
     }
@@ -724,8 +724,8 @@ mod tests {
 
     #[test]
     fn quoting() {
-        assert_eq!(shell_quote("/usr/bin/poe-pc"), "/usr/bin/poe-pc");
-        assert_eq!(shell_quote("/home/a b/poe-pc"), "'/home/a b/poe-pc'");
+        assert_eq!(shell_quote("/usr/bin/poe2-pricer"), "/usr/bin/poe2-pricer");
+        assert_eq!(shell_quote("/home/a b/poe2-pricer"), "'/home/a b/poe2-pricer'");
         assert_eq!(shell_quote("/x/it's"), r"'/x/it'\''s'");
     }
 
@@ -733,7 +733,7 @@ mod tests {
     fn bad_hotkey_is_rejected() {
         let cfg = Config { hotkey_check: "CTRL D".into(), ..Config::default() };
         for flavor in [Flavor::Hyprlang, Flavor::Lua] {
-            let err = snippet(&cfg, "poe-pc", "cfg", flavor, true).unwrap_err().to_string();
+            let err = snippet(&cfg, "poe2-pricer", "cfg", flavor, true).unwrap_err().to_string();
             assert!(err.contains("hotkey_check"), "{err}");
         }
     }
@@ -747,12 +747,12 @@ mod tests {
 
     #[test]
     fn require_line_detection() {
-        assert!(is_our_require_line("require(\"poe-pc\")"));
-        assert!(is_our_require_line("  require 'poe-pc' ; -- price checker"));
-        assert!(is_our_require_line("require( \"poe-pc\" )"));
-        assert!(!is_our_require_line("-- require(\"poe-pc\")"));
+        assert!(is_our_require_line("require(\"poe2-pricer\")"));
+        assert!(is_our_require_line("  require 'poe2-pricer' ; -- price checker"));
+        assert!(is_our_require_line("require( \"poe2-pricer\" )"));
+        assert!(!is_our_require_line("-- require(\"poe2-pricer\")"));
         assert!(!is_our_require_line("require(\"other\")"));
-        assert!(!is_our_require_line("local x = require(\"poe-pc\")"));
+        assert!(!is_our_require_line("local x = require(\"poe2-pricer\")"));
     }
 
     #[test]
@@ -775,14 +775,14 @@ mod tests {
     #[test]
     fn source_line_detection() {
         let p = SetupPaths::new(Path::new("/home/u"), Path::new("/home/u/.config"));
-        assert!(is_our_source_line("source = ~/.config/hypr/poe-pc.conf", &p));
-        assert!(is_our_source_line("  source=~/.config/hypr/poe-pc.conf  # price checker", &p));
-        assert!(is_our_source_line("source = /home/u/.config/hypr/poe-pc.conf", &p));
-        assert!(is_our_source_line("source = $HOME/.config/hypr/poe-pc.conf", &p));
-        assert!(is_our_source_line("source = poe-pc.conf", &p));
-        assert!(!is_our_source_line("# source = ~/.config/hypr/poe-pc.conf", &p));
+        assert!(is_our_source_line("source = ~/.config/hypr/poe2-pricer.conf", &p));
+        assert!(is_our_source_line("  source=~/.config/hypr/poe2-pricer.conf  # price checker", &p));
+        assert!(is_our_source_line("source = /home/u/.config/hypr/poe2-pricer.conf", &p));
+        assert!(is_our_source_line("source = $HOME/.config/hypr/poe2-pricer.conf", &p));
+        assert!(is_our_source_line("source = poe2-pricer.conf", &p));
+        assert!(!is_our_source_line("# source = ~/.config/hypr/poe2-pricer.conf", &p));
         assert!(!is_our_source_line("source = ~/.config/hypr/other.conf", &p));
-        assert!(!is_our_source_line("sourcex = ~/.config/hypr/poe-pc.conf", &p));
-        assert!(!is_our_source_line("exec-once = poe-pc daemon", &p));
+        assert!(!is_our_source_line("sourcex = ~/.config/hypr/poe2-pricer.conf", &p));
+        assert!(!is_our_source_line("exec-once = poe2-pricer daemon", &p));
     }
 }
