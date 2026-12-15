@@ -6,13 +6,15 @@
 //!
 //! Check flow (PLAN.md "Check flow"): active window must be the game (class match or title
 //! contains), otherwise the hotkey is forwarded with `sendshortcut`. Then: save clipboard
-//! (optional) → clear → `sendshortcut CTRL ALT, C` to the game → wait for item text → restore
-//! → parse → `UiEvent::Loading` (+ submap "poe-pc") → price → `Result`/`Error`.
+//! (optional) → write a placeholder → `sendshortcut CTRL ALT, C` to the game → wait for item
+//! text → restore → parse → `UiEvent::Loading` (+ submap "poe-pc" when a UI shows the card) →
+//! price → `Result`/`Error`.
 
 use crate::config::Config;
 use crate::desktop::hypr::{self, ActiveWindow, CursorPos, Hypr, Monitor};
 use crate::desktop::{clip, ipc, report};
 use crate::model::{Item, PriceResult, QueryPlan};
+use crate::parser::ParseError;
 use crate::pricing::{Engine, PriceError};
 use crate::protocol::{Anchor, Command, Reply, UiEvent, UiRequest};
 use crate::trade::TradeError;
@@ -32,14 +34,41 @@ const COPY_KEY: &str = "C";
 /// Engine construction retry backoff.
 const BACKOFF_START: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// Prefix of the clipboard placeholder written before the copy keystroke.
+pub const CLIPBOARD_SENTINEL: &str = "__POE_PC_EMPTY_";
+
+/// User-facing message for text that is not Path of Exile 2 item text.
+pub fn not_an_item_message(item_header: &str) -> String {
+    format!("Not a Path of Exile 2 item (item text starts with {:?})", item_header.trim())
+}
+
+/// Clipboard placeholder for the copy round-trip. Proton 10+ games sometimes never publish
+/// their copy to the Wayland clipboard after it was cleared (awakened-poe-trade#1846), so the
+/// clipboard is overwritten with this instead. It never starts with the item header.
+fn clipboard_sentinel() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{CLIPBOARD_SENTINEL}{nanos}")
+}
 
 // ---------------------------------------------------------------------------------------------
 // Abstractions over the engine and the desktop, so the core loop is testable without network,
 // Hyprland or a Wayland clipboard.
 
+/// Why item text could not be parsed.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ParseFailure {
+    /// The text is not Path of Exile 2 item text at all.
+    NotAnItem,
+    /// An item, but one we can't handle; the message says why.
+    Other(String),
+}
+
 /// The parts of `pricing::Engine` the core uses.
 pub(crate) trait Pricer: Send + Sync + 'static {
-    fn parse(&self, text: &str) -> Result<Item, String>;
+    fn parse(&self, text: &str) -> Result<Item, ParseFailure>;
     fn plan(&self, item: &Item) -> QueryPlan;
     fn price(
         &self,
@@ -49,8 +78,11 @@ pub(crate) trait Pricer: Send + Sync + 'static {
 }
 
 impl Pricer for Engine {
-    fn parse(&self, text: &str) -> Result<Item, String> {
-        Engine::parse(self, text).map_err(|e| e.to_string())
+    fn parse(&self, text: &str) -> Result<Item, ParseFailure> {
+        Engine::parse(self, text).map_err(|e| match e {
+            ParseError::NotAnItem => ParseFailure::NotAnItem,
+            other => ParseFailure::Other(other.to_string()),
+        })
     }
     fn plan(&self, item: &Item) -> QueryPlan {
         Engine::plan(self, item)
@@ -207,6 +239,17 @@ pub(crate) struct Core<P: Pricer, D: Desktop> {
     /// older one is stale.
     showing: AtomicU64,
     reported_engine_failure: bool,
+    /// False for `daemon --no-gui`: nothing is shown and nothing would ever close it, so the
+    /// Hyprland submap is never entered.
+    has_ui: bool,
+}
+
+/// A check that showed a toast instead of a card.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CheckFailed {
+    message: String,
+    /// The text was not item text at all (`trigger check --text` exits 2).
+    not_an_item: bool,
 }
 
 /// Why the core loop ended.
@@ -231,7 +274,14 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             shown: None,
             showing: AtomicU64::new(0),
             reported_engine_failure: false,
+            has_ui: true,
         }
+    }
+
+    /// No UI consumes the events (`daemon --no-gui`).
+    pub(crate) fn without_ui(mut self) -> Self {
+        self.has_ui = false;
+        self
     }
 
     fn send(&self, ev: UiEvent) {
@@ -330,6 +380,9 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
     }
 
     async fn enter_submap(&self) {
+        if !self.has_ui {
+            return;
+        }
         if let Some(d) = &self.desktop
             && let Err(e) = d.submap(SUBMAP).await
         {
@@ -352,20 +405,26 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         text: &str,
         anchor: Option<Anchor>,
         enter_submap: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), CheckFailed> {
         let had_card = self.shown.take().is_some();
         self.cancel_pricing();
         let pricer = match self.ready() {
             Ok(p) => p,
-            Err(msg) => return self.check_failed(msg, anchor, had_card).await,
+            Err(msg) => return self.check_failed(msg, false, anchor, had_card).await,
         };
         let item = match catch_unwind(AssertUnwindSafe(|| pricer.parse(text))) {
             Ok(Ok(item)) => item,
-            Ok(Err(msg)) => return self.check_failed(capitalize(&msg), anchor, had_card).await,
+            Ok(Err(ParseFailure::NotAnItem)) => {
+                let msg = not_an_item_message(&self.cfg.item_header);
+                return self.check_failed(msg, true, anchor, had_card).await;
+            }
+            Ok(Err(ParseFailure::Other(msg))) => {
+                return self.check_failed(capitalize(&msg), false, anchor, had_card).await;
+            }
             Err(_) => {
                 tracing::error!("item parser panicked");
                 let msg = "Could not read this item (internal parser error)".to_string();
-                return self.check_failed(msg, anchor, had_card).await;
+                return self.check_failed(msg, false, anchor, had_card).await;
             }
         };
         let plan = match catch_unwind(AssertUnwindSafe(|| pricer.plan(&item))) {
@@ -373,7 +432,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             Err(_) => {
                 tracing::error!("query planner panicked");
                 let msg = "Could not build a search for this item (internal error)".to_string();
-                return self.check_failed(msg, anchor, had_card).await;
+                return self.check_failed(msg, false, anchor, had_card).await;
             }
         };
         tracing::info!("checking {}", item.label());
@@ -390,20 +449,24 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
 
     async fn check_failed(
         &self,
-        msg: String,
+        message: String,
+        not_an_item: bool,
         anchor: Option<Anchor>,
         had_card: bool,
-    ) -> Result<(), String> {
-        tracing::info!("check failed: {msg}");
-        self.toast(msg.clone(), anchor);
+    ) -> Result<(), CheckFailed> {
+        tracing::info!("check failed: {message}");
+        self.toast(message.clone(), anchor);
         if had_card {
             self.leave_submap().await;
         }
-        Err(msg)
+        Err(CheckFailed { message, not_an_item })
     }
 
     /// Hotkey check flow. `forward` is the hotkey to pass on when the game is not focused.
     /// Returns true when an item is now shown.
+    ///
+    /// Failures here are shown as toasts, not `UiEvent::Error`: no card is open for them, and
+    /// the overlay drops errors after a card was dismissed.
     async fn hotkey_check(&mut self, forward: &str) -> bool {
         let Some(d) = &self.desktop else {
             tracing::warn!("hotkey check without Hyprland integration");
@@ -413,7 +476,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             Ok(w) => w,
             Err(e) => {
                 tracing::warn!("activewindow failed: {e}");
-                self.error(format!("Hyprland IPC failed: {e}"));
+                self.toast(format!("Hyprland IPC failed: {e}"), None);
                 return false;
             }
         };
@@ -439,10 +502,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
 
         if let Err(msg) = self.ready() {
             let a = anchor(d).await;
-            match self.pricer {
-                PricerState::Failed(_) => self.error(msg),
-                _ => self.toast(msg, a),
-            }
+            self.toast(msg, a);
             return false;
         }
 
@@ -458,8 +518,9 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         } else {
             None
         };
-        if let Err(e) = d.clip_clear().await {
-            tracing::warn!("clearing clipboard failed: {e}");
+        // A placeholder instead of clearing: see `clipboard_sentinel`.
+        if let Err(e) = d.clip_write(clipboard_sentinel()).await {
+            tracing::warn!("resetting clipboard failed: {e}");
         }
         let copied = match d.send_shortcut(COPY_MODS, COPY_KEY, &win.address).await {
             Err(e) => Err(format!("Could not send the copy keystroke: {e}")),
@@ -468,7 +529,14 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 Ok((text, a))
             }
         };
-        if let Some(prev) = saved {
+        let got_item = matches!(copied, Ok((Ok(Some(_)), _)));
+        let restore = match saved {
+            Some(prev) => Some(prev),
+            // Don't leave the placeholder behind when nothing was copied.
+            None if !got_item => Some(None),
+            None => None,
+        };
+        if let Some(prev) = restore {
             let r = match prev {
                 Some(t) => d.clip_write(t).await,
                 None => d.clip_clear().await,
@@ -481,7 +549,8 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             Ok(v) => v,
             Err(msg) => {
                 tracing::warn!("{msg}");
-                self.error(msg);
+                let a = anchor(d).await;
+                self.toast(msg, a);
                 return false;
             }
         };
@@ -520,26 +589,25 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
     }
 
     pub(crate) async fn handle_command(&mut self, cmd: Command, reply: oneshot::Sender<Reply>) {
-        let ok = Reply { ok: true, message: None };
+        let ok = Reply { ok: true, message: None, not_an_item: false };
         match cmd {
             Command::Ping => {
-                let _ = reply.send(Reply {
-                    ok: true,
-                    message: Some(format!("poe-pc {}", env!("CARGO_PKG_VERSION"))),
-                });
+                let _ = reply.send(ipc::ping_reply());
             }
-            Command::Check => {
+            Command::Check { forward } => {
                 // Answer first: the trigger process should not wait for the copy round-trip.
                 let _ = reply.send(ok);
-                let hk = self.cfg.hotkey_check.clone();
+                // The bind passes the key that fired it; the config may have changed since the
+                // daemon started.
+                let hk = forward.unwrap_or_else(|| self.cfg.hotkey_check.clone());
                 self.hotkey_check(&hk).await;
             }
-            Command::Details => {
+            Command::Details { forward } => {
                 let _ = reply.send(ok);
                 if self.shown.is_some() {
                     self.send(UiEvent::ShowDetails);
                 } else {
-                    let hk = self.cfg.hotkey_details.clone();
+                    let hk = forward.unwrap_or_else(|| self.cfg.hotkey_details.clone());
                     if self.hotkey_check(&hk).await {
                         self.send(UiEvent::ShowDetails);
                     }
@@ -557,7 +625,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 let enter = self.desktop.is_some();
                 let r = match self.start_check(&text, a, enter).await {
                     Ok(()) => ok,
-                    Err(msg) => Reply { ok: false, message: Some(msg) },
+                    Err(f) => Reply { ok: false, message: Some(f.message), not_an_item: f.not_an_item },
                 };
                 let _ = reply.send(r);
             }
@@ -738,14 +806,17 @@ async fn core_main<D: Desktop>(
     cfg: Config,
     desktop: Option<D>,
     server: Option<ipc::IpcServer>,
-    ui: async_channel::Sender<UiEvent>,
+    (ui, has_ui): (async_channel::Sender<UiEvent>, bool),
     requests: async_channel::Receiver<UiRequest>,
     stop: oneshot::Receiver<()>,
 ) -> Exit {
     let (engine_tx, engine_rx) = mpsc::channel(4);
     let builder = tokio::spawn(build_engine(cfg.clone(), engine_tx));
     let (cmd_tx, cmd_rx) = mpsc::channel::<ipc::Request>(16);
-    let core: Core<Engine, D> = Core::new(cfg, desktop, ui);
+    let mut core: Core<Engine, D> = Core::new(cfg, desktop, ui);
+    if !has_ui {
+        core = core.without_ui();
+    }
     let exit = match &server {
         Some(server) => {
             tracing::info!("listening on {}", server.path().display());
@@ -810,7 +881,16 @@ pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
     }
     let rt = runtime()?;
     let path = ipc::socket_path();
-    let server = rt.block_on(ipc::IpcServer::bind(&path))?;
+    let server = match rt.block_on(ipc::IpcServer::bind(&path)) {
+        Ok(s) => s,
+        // Not a failure: the daemon the user wants is running (e.g. both the systemd unit and
+        // Hyprland's autostart started one). Exit 0 so systemd doesn't restart-loop.
+        Err(e @ ipc::IpcError::AlreadyRunning(_)) => {
+            tracing::info!("{e}; nothing to do");
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
     let (ev_tx, ev_rx) = async_channel::unbounded::<UiEvent>();
     let (req_tx, req_rx) = async_channel::unbounded::<UiRequest>();
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
@@ -819,7 +899,8 @@ pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
     if !gui {
         drop(req_tx);
         rt.spawn(log_events(ev_rx));
-        let exit = rt.block_on(core_main(cfg, Some(desktop), Some(server), ev_tx, req_rx, stop_rx));
+        let exit =
+            rt.block_on(core_main(cfg, Some(desktop), Some(server), (ev_tx, false), req_rx, stop_rx));
         drop(stop_tx);
         tracing::info!("daemon stopped ({exit:?})");
         rt.shutdown_timeout(Duration::from_secs(1));
@@ -862,7 +943,7 @@ fn run_with_ui<D: Desktop>(
     {
         let core_cfg = cfg.clone();
         let core = std::thread::Builder::new().name("poe-pc-core".into()).spawn(move || {
-            let exit = rt.block_on(core_main(core_cfg, desktop, server, ev_tx, req_rx, stop_rx));
+            let exit = rt.block_on(core_main(core_cfg, desktop, server, (ev_tx, true), req_rx, stop_rx));
             rt.shutdown_timeout(Duration::from_secs(1));
             if exit == Exit::Signal {
                 // The UI quits when the event channel closes; if it doesn't, don't hang.

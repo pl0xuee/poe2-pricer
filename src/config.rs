@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// League id, or "auto" = first non-Standard, non-Hardcore league from the trade leagues list.
     pub league: String,
@@ -35,7 +35,7 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Endpoints {
     /// Base for trade2 API, no trailing slash.
     pub trade_api: String,
@@ -98,13 +98,32 @@ impl Config {
         Self::load_from(&Self::path())
     }
 
+    /// Unknown keys (typos) and unknown `listing_status` / `display_currency` values are
+    /// errors instead of silently falling back to defaults.
     pub fn load_from(path: &std::path::Path) -> anyhow::Result<Self> {
+        let invalid = |e: &dyn std::fmt::Display| anyhow::anyhow!("invalid config {}: {e}", path.display());
         match std::fs::read_to_string(path) {
-            Ok(s) => Ok(toml::from_str(&s)
-                .map_err(|e| anyhow::anyhow!("invalid config {}: {e}", path.display()))?),
+            Ok(s) => {
+                let cfg: Self = toml::from_str(&s).map_err(|e| invalid(&e))?;
+                cfg.validate().map_err(|e| invalid(&e))?;
+                Ok(cfg)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Check keys whose values come from a fixed set (case-insensitive).
+    pub fn validate(&self) -> Result<(), String> {
+        let check = |key: &str, value: &str, allowed: &[&str]| {
+            if allowed.iter().any(|a| a.eq_ignore_ascii_case(value.trim())) {
+                Ok(())
+            } else {
+                Err(format!("{key} = {value:?} is not one of {}", allowed.join(", ")))
+            }
+        };
+        check("listing_status", &self.listing_status, &["online", "securable", "any"])?;
+        check("display_currency", &self.display_currency, &["exalted", "divine", "chaos"])
     }
 
     pub fn user_agent(&self) -> String {
@@ -127,5 +146,32 @@ mod tests {
         assert_eq!(c.league, "Standard");
         assert_eq!(c.roll_tolerance, 0.9);
         assert_eq!(c.endpoints.trade_api, Endpoints::default().trade_api);
+    }
+
+    fn load(text: &str) -> anyhow::Result<Config> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        Config::load_from(&path)
+    }
+
+    #[test]
+    fn unknown_keys_are_errors() {
+        let err = load("listing_staus = \"any\"\n").unwrap_err().to_string();
+        assert!(err.contains("listing_staus"), "{err}");
+        // PLAN.md once documented these names; they are trade_api / ninja_api.
+        let err = load("[endpoints]\ntrade_base = \"http://x\"\n").unwrap_err().to_string();
+        assert!(err.contains("trade_base"), "{err}");
+    }
+
+    #[test]
+    fn enum_values_are_checked() {
+        let err = load("display_currency = \"divines\"\n").unwrap_err().to_string();
+        assert!(err.contains("display_currency") && err.contains("exalted, divine, chaos"), "{err}");
+        let err = load("listing_status = \"instant\"\n").unwrap_err().to_string();
+        assert!(err.contains("online, securable, any"), "{err}");
+        let c = load("display_currency = \"Divine\"\nlisting_status = \"ANY\"\n").unwrap();
+        assert_eq!(c.display_currency, "Divine");
+        assert!(Config::default().validate().is_ok());
     }
 }

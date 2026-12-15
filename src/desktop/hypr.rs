@@ -1,6 +1,13 @@
 //! Hyprland IPC over $XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock
 //! (fallback /tmp/hypr/... for older Hyprland). Requests: "j/activewindow", "j/cursorpos",
-//! "j/monitors", "dispatch sendshortcut CTRL ALT, C, address:0x...", "dispatch submap poe-pc".
+//! "j/monitors", "j/version" and dispatches.
+//!
+//! Dispatch syntax depends on the Hyprland version (`Flavor`). Up to 0.56 (hyprlang config)
+//! the IPC takes "dispatch submap poe-pc" / "dispatch sendshortcut CTRL ALT, C, address:0x...".
+//! From 0.57 on (Lua-only config) `dispatch X` evaluates `return hl.dispatch(X)` as Lua, so
+//! the request is `dispatch hl.dsp.submap("poe-pc")` etc. The flavor is detected once per
+//! client from `j/version`; a hyprlang dispatch answered with Hyprland's "syntax might need to
+//! be updated" hint switches to Lua and is retried.
 //!
 //! One connection per request: connect, write the request, read the reply to EOF (Hyprland
 //! closes the connection after answering).
@@ -8,6 +15,8 @@
 use crate::protocol::Anchor;
 use serde::{Deserialize, Deserializer};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -196,11 +205,110 @@ pub fn split_hotkey(hotkey: &str) -> Option<(String, String)> {
     Some((mods.split_whitespace().collect::<Vec<_>>().join(" "), key.to_string()))
 }
 
-/// Text of a `sendshortcut` dispatch: "dispatch sendshortcut CTRL ALT, C, address:0x...".
-pub fn sendshortcut_request(mods: &str, key: &str, address: &str) -> String {
+fn normalize_address(address: &str) -> String {
     let addr = address.trim();
-    let addr = if addr.starts_with("0x") { addr.to_string() } else { format!("0x{addr}") };
-    format!("dispatch sendshortcut {}, {}, address:{}", mods.trim(), key.trim(), addr)
+    if addr.starts_with("0x") { addr.to_string() } else { format!("0x{addr}") }
+}
+
+/// Text of a hyprlang `sendshortcut` dispatch: "dispatch sendshortcut CTRL ALT, C, address:0x...".
+pub fn sendshortcut_request(mods: &str, key: &str, address: &str) -> String {
+    format!(
+        "dispatch sendshortcut {}, {}, address:{}",
+        mods.trim(),
+        key.trim(),
+        normalize_address(address)
+    )
+}
+
+/// Config and dispatch language of the running Hyprland.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavor {
+    /// hyprlang `hyprland.conf`, `dispatch <name> <args>` (Hyprland up to 0.56).
+    Hyprlang,
+    /// Lua `hyprland.lua`, `dispatch <lua expression>` (Hyprland 0.57 and later).
+    Lua,
+}
+
+/// First Hyprland version that only understands Lua (config and IPC dispatch).
+pub const LUA_ONLY_SINCE: (u32, u32) = (0, 57);
+
+/// Part of Hyprland's reply when a dispatch is not valid Lua on a Lua-config Hyprland.
+pub const LUA_SYNTAX_HINT: &str = "syntax might need to be updated";
+
+/// (major, minor, patch) from a `j/version` reply: the "version" field ("0.57.2"), or the
+/// git "tag" ("v0.45.0-b") on versions without it.
+pub fn parse_version(reply: &str) -> Option<(u32, u32, u32)> {
+    let v: serde_json::Value = serde_json::from_str(reply.trim()).ok()?;
+    let field = |k: &str| v.get(k).and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let text = field("version").or_else(|| field("tag"))?;
+    let mut nums = text
+        .trim_start_matches('v')
+        .split(|c: char| !c.is_ascii_digit())
+        .take(3)
+        .map(|n| n.parse::<u32>().ok());
+    let major = nums.next()??;
+    let minor = nums.next()??;
+    let patch = nums.next().flatten().unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+pub fn flavor_for_version(v: (u32, u32, u32)) -> Flavor {
+    if (v.0, v.1) >= LUA_ONLY_SINCE { Flavor::Lua } else { Flavor::Hyprlang }
+}
+
+/// A Lua string literal for `s` (double quotes, backslash escapes).
+pub fn lua_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str(r"\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str(r"\n"),
+            '\r' => out.push_str(r"\r"),
+            '\t' => out.push_str(r"\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\{:03}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A dispatch used by the daemon and setup, independent of the dispatch language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dispatch<'a> {
+    /// Enter a submap; "reset" leaves any submap.
+    Submap(&'a str),
+    /// Send a key combo to the window with this address.
+    SendShortcut { mods: &'a str, key: &'a str, address: &'a str },
+    /// Run a shell command.
+    Exec(&'a str),
+}
+
+impl Dispatch<'_> {
+    /// The IPC request text in `flavor` syntax.
+    pub fn request(&self, flavor: Flavor) -> String {
+        match (flavor, *self) {
+            (Flavor::Hyprlang, Dispatch::Submap(name)) => format!("dispatch submap {}", name.trim()),
+            (Flavor::Hyprlang, Dispatch::SendShortcut { mods, key, address }) => {
+                sendshortcut_request(mods, key, address)
+            }
+            (Flavor::Hyprlang, Dispatch::Exec(cmd)) => format!("dispatch exec {}", cmd.trim()),
+            (Flavor::Lua, Dispatch::Submap(name)) => {
+                format!("dispatch hl.dsp.submap({})", lua_str(name.trim()))
+            }
+            (Flavor::Lua, Dispatch::SendShortcut { mods, key, address }) => format!(
+                "dispatch hl.dsp.send_shortcut({{mods = {}, key = {}, window = {}}})",
+                lua_str(&mods.split_whitespace().collect::<Vec<_>>().join(" ")),
+                lua_str(key.trim()),
+                lua_str(&format!("address:{}", normalize_address(address)))
+            ),
+            (Flavor::Lua, Dispatch::Exec(cmd)) => {
+                format!("dispatch hl.dsp.exec_cmd({})", lua_str(cmd.trim()))
+            }
+        }
+    }
 }
 
 /// Candidate request-socket paths, in preference order.
@@ -213,10 +321,15 @@ pub fn socket_candidates(runtime_dir: Option<&Path>, signature: &str) -> Vec<Pat
     v
 }
 
-/// Hyprland request-socket client. Cheap to clone; holds only the socket path.
+const FLAVOR_UNKNOWN: u8 = 0;
+const FLAVOR_HYPRLANG: u8 = 1;
+const FLAVOR_LUA: u8 = 2;
+
+/// Hyprland request-socket client. Cheap to clone; clones share the detected `Flavor`.
 #[derive(Debug, Clone)]
 pub struct Hypr {
     socket: PathBuf,
+    flavor: Arc<AtomicU8>,
 }
 
 impl Hypr {
@@ -234,11 +347,11 @@ impl Hypr {
             .or_else(|| candidates.first())
             .cloned()
             .ok_or(HyprError::NotRunning)?;
-        Ok(Self { socket })
+        Ok(Self::with_socket(socket))
     }
 
     pub fn with_socket(socket: impl Into<PathBuf>) -> Self {
-        Self { socket: socket.into() }
+        Self { socket: socket.into(), flavor: Arc::new(AtomicU8::new(FLAVOR_UNKNOWN)) }
     }
 
     pub fn socket_path(&self) -> &Path {
@@ -294,19 +407,79 @@ impl Hypr {
         }
     }
 
-    /// `dispatch <cmd>`, e.g. `dispatch("submap reset")`.
-    pub async fn dispatch(&self, cmd: &str) -> Result<(), HyprError> {
-        self.expect_ok(&format!("dispatch {}", cmd.trim())).await
+    fn set_flavor(&self, f: Flavor) {
+        let v = match f {
+            Flavor::Hyprlang => FLAVOR_HYPRLANG,
+            Flavor::Lua => FLAVOR_LUA,
+        };
+        self.flavor.store(v, Ordering::Relaxed);
     }
 
-    /// Send a key combo to a specific window: `sendshortcut MODS, KEY, address:0x...`.
+    /// Dispatch language of the running Hyprland, detected once from `j/version`. An
+    /// unreadable version means hyprlang; when the request itself fails hyprlang is assumed
+    /// for now and detection is retried next time.
+    pub async fn flavor(&self) -> Flavor {
+        match self.flavor.load(Ordering::Relaxed) {
+            FLAVOR_HYPRLANG => return Flavor::Hyprlang,
+            FLAVOR_LUA => return Flavor::Lua,
+            _ => {}
+        }
+        let reply = match self.request("j/version").await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!("cannot read the Hyprland version: {e}");
+                return Flavor::Hyprlang;
+            }
+        };
+        let f = match parse_version(&reply) {
+            Some(v) => {
+                let f = flavor_for_version(v);
+                tracing::debug!("Hyprland {}.{}.{}: {f:?} dispatch syntax", v.0, v.1, v.2);
+                f
+            }
+            None => Flavor::Hyprlang,
+        };
+        self.set_flavor(f);
+        f
+    }
+
+    /// Run a dispatch in the running Hyprland's syntax. A hyprlang dispatch refused with the
+    /// Lua hint (or a Lua one refused as an invalid dispatcher) is retried in the other
+    /// syntax, which is then remembered.
+    pub async fn dispatch(&self, d: Dispatch<'_>) -> Result<(), HyprError> {
+        let flavor = self.flavor().await;
+        let err = match self.expect_ok(&d.request(flavor)).await {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        let other = match (&err, flavor) {
+            (HyprError::Refused { reply, .. }, Flavor::Hyprlang) if reply.contains(LUA_SYNTAX_HINT) => {
+                Flavor::Lua
+            }
+            (HyprError::Refused { reply, .. }, Flavor::Lua) if reply.starts_with("Invalid dispatcher") => {
+                Flavor::Hyprlang
+            }
+            _ => return Err(err),
+        };
+        tracing::debug!("{err}; retrying as {other:?}");
+        self.expect_ok(&d.request(other)).await?;
+        self.set_flavor(other);
+        Ok(())
+    }
+
+    /// Send a key combo to a specific window (`sendshortcut` / `hl.dsp.send_shortcut`).
     pub async fn send_shortcut(&self, mods: &str, key: &str, address: &str) -> Result<(), HyprError> {
-        self.expect_ok(&sendshortcut_request(mods, key, address)).await
+        self.dispatch(Dispatch::SendShortcut { mods, key, address }).await
     }
 
     /// Enter a submap; "reset" leaves any submap.
     pub async fn submap(&self, name: &str) -> Result<(), HyprError> {
-        self.dispatch(&format!("submap {}", name.trim())).await
+        self.dispatch(Dispatch::Submap(name)).await
+    }
+
+    /// Run a shell command through Hyprland (`exec` / `hl.dsp.exec_cmd`).
+    pub async fn exec(&self, cmd: &str) -> Result<(), HyprError> {
+        self.dispatch(Dispatch::Exec(cmd)).await
     }
 
     /// Reload the Hyprland config (same as `hyprctl reload`).
@@ -553,12 +726,107 @@ mod tests {
         h.submap("poe-pc").await.unwrap();
         rx.recv().await.unwrap();
         rx.recv().await.unwrap();
+        // First dispatch detects the version (unreadable here → hyprlang, remembered).
+        assert_eq!(rx.recv().await.unwrap(), "j/version");
         assert_eq!(rx.recv().await.unwrap(), "dispatch submap poe-pc");
         h.reload().await.unwrap();
         assert_eq!(rx.recv().await.unwrap(), "reload");
         let err = h.send_shortcut("CTRL ALT", "C", "0x1").await.unwrap_err();
         assert!(matches!(err, HyprError::Refused { .. }), "{err}");
         assert_eq!(rx.recv().await.unwrap(), "dispatch sendshortcut CTRL ALT, C, address:0x1");
+    }
+
+    /// What Hyprland 0.57.2 answers to a hyprlang dispatch (src/ipc/s1/Commands.cpp).
+    const LUA_REFUSAL: &str = "error: [string \"return hl.dispatch(submap poe-pc)\"]:1: ')' expected near 'poe'\n\n → Note: dispatch in lua is a shorthand for hl.dispatch(...), your syntax might need to be updated.";
+
+    /// Fake Hyprland 0.57: only Lua dispatches are accepted.
+    fn lua_hyprland(version_reply: &'static str) -> impl Fn(&str) -> String + Send + 'static {
+        move |req: &str| match req {
+            "j/version" => version_reply.to_string(),
+            r if r.starts_with("dispatch hl.dsp.") => "ok".to_string(),
+            r if r.starts_with("dispatch ") => LUA_REFUSAL.to_string(),
+            _ => "unknown request".to_string(),
+        }
+    }
+
+    #[test]
+    fn versions_and_flavors() {
+        let v057 = r#"{"branch": "", "commit": "abc", "version": "0.57.2", "dirty": false, "tag": "v0.57.2"}"#;
+        assert_eq!(parse_version(v057), Some((0, 57, 2)));
+        assert_eq!(parse_version(r#"{"tag": "v0.45.0-b", "commit": "x"}"#), Some((0, 45, 0)));
+        assert_eq!(parse_version(r#"{"version": "", "tag": "v0.54.3"}"#), Some((0, 54, 3)));
+        assert_eq!(parse_version(r#"{"version": "1.0"}"#), Some((1, 0, 0)));
+        assert_eq!(parse_version("unknown request"), None);
+        assert_eq!(parse_version(r#"{"tag": "unknown"}"#), None);
+        assert_eq!(flavor_for_version((0, 56, 9)), Flavor::Hyprlang);
+        assert_eq!(flavor_for_version((0, 57, 0)), Flavor::Lua);
+        assert_eq!(flavor_for_version((1, 2, 0)), Flavor::Lua);
+    }
+
+    #[test]
+    fn lua_requests_are_quoted() {
+        assert_eq!(lua_str(r#"a "b" \c"#), r#""a \"b\" \\c""#);
+        assert_eq!(lua_str("x\ny\u{1}"), r#""x\ny\001""#);
+        assert_eq!(Dispatch::Submap("poe-pc").request(Flavor::Lua), r#"dispatch hl.dsp.submap("poe-pc")"#);
+        assert_eq!(Dispatch::Submap("reset").request(Flavor::Hyprlang), "dispatch submap reset");
+        assert_eq!(
+            Dispatch::SendShortcut { mods: "CTRL  ALT", key: "C", address: "5a1b" }.request(Flavor::Lua),
+            r#"dispatch hl.dsp.send_shortcut({mods = "CTRL ALT", key = "C", window = "address:0x5a1b"})"#
+        );
+        assert_eq!(
+            Dispatch::Exec("'/a b/poe-pc' daemon").request(Flavor::Lua),
+            r#"dispatch hl.dsp.exec_cmd("'/a b/poe-pc' daemon")"#
+        );
+        assert_eq!(Dispatch::Exec("poe-pc daemon").request(Flavor::Hyprlang), "dispatch exec poe-pc daemon");
+    }
+
+    #[tokio::test]
+    async fn hyprland_057_gets_lua_dispatches() {
+        let dir = tempfile::tempdir().unwrap();
+        let (h, mut rx) = fake_hypr(dir.path(), lua_hyprland(r#"{"version": "0.57.2", "tag": "v0.57.2"}"#)).await;
+        h.submap("poe-pc").await.unwrap();
+        assert_eq!(rx.recv().await.unwrap(), "j/version");
+        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("poe-pc")"#);
+        h.send_shortcut("CTRL ALT", "C", "0x5a1b").await.unwrap();
+        assert_eq!(
+            rx.recv().await.unwrap(),
+            r#"dispatch hl.dsp.send_shortcut({mods = "CTRL ALT", key = "C", window = "address:0x5a1b"})"#
+        );
+        h.exec("poe-pc daemon").await.unwrap();
+        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.exec_cmd("poe-pc daemon")"#);
+        // Clones share the detected flavor: no second version request.
+        h.clone().submap("reset").await.unwrap();
+        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("reset")"#);
+    }
+
+    #[tokio::test]
+    async fn lua_hint_switches_syntax_when_version_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        // A build whose version can't be read: hyprlang first, then Lua after the hint.
+        let (h, mut rx) = fake_hypr(dir.path(), lua_hyprland("garbage")).await;
+        h.send_shortcut("CTRL", "D", "0xf1").await.unwrap();
+        assert_eq!(rx.recv().await.unwrap(), "j/version");
+        assert_eq!(rx.recv().await.unwrap(), "dispatch sendshortcut CTRL, D, address:0xf1");
+        assert_eq!(
+            rx.recv().await.unwrap(),
+            r#"dispatch hl.dsp.send_shortcut({mods = "CTRL", key = "D", window = "address:0xf1"})"#
+        );
+        assert_eq!(h.flavor().await, Flavor::Lua);
+        h.submap("poe-pc").await.unwrap();
+        assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("poe-pc")"#);
+    }
+
+    #[tokio::test]
+    async fn lua_refusal_without_retry_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        // Lua Hyprland where the dispatcher itself fails (e.g. window gone).
+        let (h, _rx) = fake_hypr(dir.path(), |req: &str| match req {
+            "j/version" => r#"{"version": "0.57.2"}"#.to_string(),
+            _ => "warning: ?:?: send_shortcut: window not found".to_string(),
+        })
+        .await;
+        let err = h.send_shortcut("CTRL ALT", "C", "0x1").await.unwrap_err();
+        assert!(matches!(&err, HyprError::Refused { reply, .. } if reply.contains("window not found")), "{err}");
     }
 
     #[tokio::test]
