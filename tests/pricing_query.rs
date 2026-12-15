@@ -262,6 +262,16 @@ fn rare_bow() {
 }
 
 #[test]
+fn normal_base_searches_normal_items_only() {
+    let (_, p, body) = snapshot("normal_item");
+    assert_eq!(p.base_type.as_deref(), Some("Divine Crown"));
+    assert_eq!(p.category.as_deref(), Some("armour.helmet"));
+    assert_eq!(p.item_level_min, Some(81));
+    assert!(enabled(&p).is_empty());
+    assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "normal");
+}
+
+#[test]
 fn magic_two_hand_mace() {
     let (_, p, body) = snapshot("magic_item");
     assert_eq!(p.base_type.as_deref(), Some("Temple Maul"));

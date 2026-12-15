@@ -11,9 +11,10 @@
 //! - **Normal / Magic / Rare**: `base_type` (the real base; `ParseContext::enrich` resolves magic
 //!   names) **and** trade `category`, `item_level_min = min(item_level, 82)` (item level 82 is
 //!   enough for every mod tier, so a higher floor would only hide equivalent items), rarity
-//!   filter `nonunique` (like Exiled Exchange 2: magic and rare listings with the same mods are
-//!   comparable), `corrupted = Some(true)` only when corrupted. Widening drops the base type and
-//!   keeps the category.
+//!   filter `nonunique` for magic and rare items (like Exiled Exchange 2: magic and rare
+//!   listings with the same mods are comparable) and `normal` for normal items (a white base is
+//!   not priced like a rare of that base), `corrupted = Some(true)` only when corrupted.
+//!   Widening drops the base type and keeps the category.
 //!   - Pseudo totals: resistances, life, mana and attributes from implicit, explicit, fractured,
 //!     desecrated and crafted mods are summed into `pseudo.pseudo_total_*` filters (ids checked
 //!     against tests/data/trade_data_stats.json) and those mods are dropped from the list.
@@ -241,7 +242,8 @@ pub fn status_option(s: &str) -> &'static str {
 fn rarity_option(r: Rarity) -> Option<&'static str> {
     match r {
         Rarity::Unique => Some("unique"),
-        Rarity::Normal | Rarity::Magic | Rarity::Rare => Some("nonunique"),
+        Rarity::Normal => Some("normal"),
+        Rarity::Magic | Rarity::Rare => Some("nonunique"),
         Rarity::Currency | Rarity::Gem | Rarity::Other => None,
     }
 }

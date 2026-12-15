@@ -1,0 +1,53 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Divine Crown",
+    "category": "armour.helmet",
+    "name": null,
+    "rarity": "Normal",
+    "item_level_min": 81,
+    "quality_min": null,
+    "gem_level_min": null,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [],
+    "count_min": null,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "filters": {
+        "type_filters": {
+          "filters": {
+            "category": {
+              "option": "armour.helmet"
+            },
+            "ilvl": {
+              "min": 81
+            },
+            "rarity": {
+              "option": "normal"
+            }
+          }
+        }
+      },
+      "stats": [
+        {
+          "filters": [],
+          "type": "and"
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Divine Crown"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}
