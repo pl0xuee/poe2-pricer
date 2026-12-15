@@ -133,6 +133,17 @@ pub struct StatFilter {
     pub value: Option<f64>,
 }
 
+/// Stat id prefix of item-property filters (DPS, defences): "prop.pdps" is sent as the
+/// `equipment_filters.pdps` minimum, not as a stat filter.
+pub const PROPERTY_PREFIX: &str = "prop.";
+
+impl StatFilter {
+    /// A DPS/defence filter rather than a mod filter (see [`PROPERTY_PREFIX`]).
+    pub fn is_property(&self) -> bool {
+        self.stat_id.starts_with(PROPERTY_PREFIX)
+    }
+}
+
 /// Everything needed to build one trade search. Produced by `Engine::plan`, editable in
 /// the UI, consumed by `Engine::price`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

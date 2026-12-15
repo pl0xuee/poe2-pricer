@@ -7,7 +7,7 @@
 
 pkgname=poe2-pricer-git
 _name=poe2-pricer
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Native Path of Exile 2 price checker with a Hyprland overlay"
 arch=('x86_64' 'aarch64')

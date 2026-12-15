@@ -17,6 +17,30 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "identified": null,
     "filters": [
       {
+        "stat_id": "prop.pdps",
+        "label": "64 Physical DPS",
+        "enabled": true,
+        "min": 57.7,
+        "max": null,
+        "value": 64.2
+      },
+      {
+        "stat_id": "prop.edps",
+        "label": "31 Elemental DPS",
+        "enabled": false,
+        "min": 27.5,
+        "max": null,
+        "value": 30.6
+      },
+      {
+        "stat_id": "prop.dps",
+        "label": "95 Total DPS",
+        "enabled": false,
+        "min": 85.3,
+        "max": null,
+        "value": 94.8
+      },
+      {
         "stat_id": "pseudo.pseudo_total_strength",
         "label": "+8 total to Strength",
         "enabled": false,
@@ -39,6 +63,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
   "body": {
     "query": {
       "filters": {
+        "equipment_filters": {
+          "filters": {
+            "pdps": {
+              "min": 57.7
+            }
+          }
+        },
         "misc_filters": {
           "filters": {
             "corrupted": {

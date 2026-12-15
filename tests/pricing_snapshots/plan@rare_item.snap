@@ -17,9 +17,33 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "identified": null,
     "filters": [
       {
+        "stat_id": "prop.pdps",
+        "label": "58 Physical DPS",
+        "enabled": false,
+        "min": 52.3,
+        "max": null,
+        "value": 58.2
+      },
+      {
+        "stat_id": "prop.edps",
+        "label": "103 Elemental DPS",
+        "enabled": true,
+        "min": 92.8,
+        "max": null,
+        "value": 103.2
+      },
+      {
+        "stat_id": "prop.dps",
+        "label": "161 Total DPS",
+        "enabled": false,
+        "min": 145.2,
+        "max": null,
+        "value": 161.4
+      },
+      {
         "stat_id": "explicit.stat_3336890334",
         "label": "Adds 5 to 82 Lightning Damage",
-        "enabled": true,
+        "enabled": false,
         "min": 39.1,
         "max": null,
         "value": 43.5
@@ -27,7 +51,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       {
         "stat_id": "explicit.stat_709508406",
         "label": "Adds 27 to 36 Fire Damage",
-        "enabled": true,
+        "enabled": false,
         "min": 28.3,
         "max": null,
         "value": 31.5
@@ -35,7 +59,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       {
         "stat_id": "explicit.stat_1037193709",
         "label": "Adds 9 to 13 Cold Damage",
-        "enabled": true,
+        "enabled": false,
         "min": 9.0,
         "max": null,
         "value": 11.0
@@ -57,12 +81,19 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "value": 15.0
       }
     ],
-    "count_min": 3,
+    "count_min": null,
     "listing_status": "online"
   },
   "body": {
     "query": {
       "filters": {
+        "equipment_filters": {
+          "filters": {
+            "edps": {
+              "min": 92.8
+            }
+          }
+        },
         "misc_filters": {
           "filters": {
             "corrupted": {
@@ -89,37 +120,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           "filters": [
             {
               "disabled": false,
-              "id": "explicit.stat_3336890334",
-              "value": {
-                "min": 39.1
-              }
-            },
-            {
-              "disabled": false,
-              "id": "explicit.stat_709508406",
-              "value": {
-                "min": 28.3
-              }
-            },
-            {
-              "disabled": false,
-              "id": "explicit.stat_1037193709",
-              "value": {
-                "min": 9
-              }
-            },
-            {
-              "disabled": false,
               "id": "explicit.stat_691932474",
               "value": {
                 "min": 51
               }
             }
           ],
-          "type": "count",
-          "value": {
-            "min": 3
-          }
+          "type": "and"
         }
       ],
       "status": {

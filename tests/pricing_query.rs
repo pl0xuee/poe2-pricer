@@ -177,8 +177,9 @@ fn snapshot(fixture: &str) -> (Item, QueryPlan, Value) {
     (it, p, body)
 }
 
+/// Enabled mod filters (not DPS/defence totals).
 fn enabled(p: &QueryPlan) -> Vec<&StatFilter> {
-    p.filters.iter().filter(|f| f.enabled).collect()
+    p.filters.iter().filter(|f| f.enabled && !f.is_property()).collect()
 }
 
 fn filter<'a>(p: &'a QueryPlan, id: &str) -> &'a StatFilter {
@@ -197,8 +198,13 @@ fn rare_body_armour() {
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "false");
     assert_eq!(p.sockets_min, None);
     // +70 (explicit) and +256 (desecrated) to Armour are one explicit filter: 326 → 293.
+    // The armour total is the filter; the local armour mods that build it are unchecked.
+    let total = filter(&p, "prop.ar");
+    assert_eq!((total.min, total.value, total.enabled), (Some(2767.0), Some(3075.0), true));
+    assert_eq!(total.label, "3075 Armour");
+    assert_eq!(body["query"]["filters"]["equipment_filters"]["filters"]["ar"]["min"], 2767);
     let flat = filter(&p, "explicit.stat_3484657501");
-    assert_eq!((flat.min, flat.value, flat.enabled), (Some(293.0), Some(326.0), true));
+    assert_eq!((flat.min, flat.value, flat.enabled), (Some(293.0), Some(326.0), false));
     assert_eq!(flat.label, "+326 to Armour");
     // The desecrated mod is offered under its own id, disabled.
     let des = filter(&p, "desecrated.stat_3484657501");
@@ -210,17 +216,17 @@ fn rare_body_armour() {
     assert!(!p.filters.iter().any(|f| f.stat_id == "explicit.stat_4080418644"));
     // 103% + 41% increased Armour are one stat on trade: 144 → floor(129.6) = 129.
     let ar = filter(&p, "explicit.stat_1062208444");
-    assert_eq!((ar.min, ar.enabled), (Some(129.0), true));
+    assert_eq!((ar.min, ar.enabled), (Some(129.0), false));
     assert_eq!(ar.label, "144% increased Armour");
     // Reduced bleed duration is stored negative: max = ceil(-48 × 0.9) = -43.
     let bleed = filter(&p, "explicit.stat_1692879867");
     assert_eq!((bleed.min, bleed.max, bleed.enabled), (None, Some(-43.0), false));
     // Rune mod never enabled.
     assert!(!filter(&p, "rune.stat_3523867985").enabled);
-    let n = enabled(&p).len() as u32;
-    assert!(n >= 3);
-    assert_eq!(p.count_min, Some(n - 1));
-    assert_eq!(body["query"]["stats"][0]["type"], "count");
+    // Left checked: the strength total and reduced crit damage taken; two mods → both required.
+    assert_eq!(enabled(&p).len(), 2, "{:?}", enabled(&p));
+    assert_eq!(p.count_min, None);
+    assert_eq!(body["query"]["stats"][0]["type"], "and");
     assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "nonunique");
 }
 
@@ -263,12 +269,17 @@ fn rare_bow() {
     assert_eq!(p.category.as_deref(), Some("weapon.bow"));
     // Adds 5 to 82 Lightning: average 43.5 → floor(39.15) to one decimal.
     let l = filter(&p, "explicit.stat_3336890334");
-    assert_eq!((l.min, l.enabled), (Some(39.1), true));
+    assert_eq!((l.min, l.enabled), (Some(39.1), false));
+    // Elemental DPS (103 of 161) is the main figure; it replaces the local damage mods.
+    let edps = filter(&p, "prop.edps");
+    assert_eq!((edps.min, edps.enabled), (Some(92.8), true));
+    assert!(!filter(&p, "prop.pdps").enabled);
+    assert!(!filter(&p, "prop.dps").enabled);
     // Accuracy T1 (hybrid "of Radiance") enabled by tier; its light radius line is filler.
     assert!(filter(&p, "explicit.stat_691932474").enabled);
     assert!(!filter(&p, "explicit.stat_1263695895").enabled);
-    assert_eq!(enabled(&p).len(), 4);
-    assert_eq!(p.count_min, Some(3));
+    assert_eq!(enabled(&p).len(), 1);
+    assert_eq!(p.count_min, None);
 }
 
 #[test]
@@ -303,7 +314,8 @@ fn unique_focus() {
     assert_eq!(p.corrupted, Some(false));
     assert_eq!(p.sockets_min, None);
     assert_eq!(p.item_level_min, None);
-    assert_eq!(p.filters.len(), 5);
+    // 5 mods plus the energy shield total, all offered unchecked.
+    assert_eq!(p.filters.len(), 6);
     assert!(p.filters.iter().all(|f| !f.enabled));
     // No pseudo folding on uniques.
     assert!(p.filters.iter().all(|f| !f.stat_id.starts_with("pseudo.")));
@@ -414,19 +426,21 @@ fn tolerance_from_config() {
 fn widen_rare_steps() {
     let (_, p) = default_plan("armour_high_value_rare_item");
     let n = enabled(&p).len() as u32;
+    assert_eq!((n, p.count_min), (2, None));
     let (w, desc) = widen(&p).unwrap();
-    assert_eq!(w.count_min, Some(n - 2));
+    assert_eq!(w.count_min, Some(1));
     assert_eq!(w.base_type, None);
     assert_eq!(w.category.as_deref(), Some("armour.chest"));
-    // Recomputed from the roll: floor(144 × 0.8) = 115 (not 129 × 8/9 → 114).
-    assert_eq!(filter(&w, "explicit.stat_1062208444").min, Some(115.0));
-    // Strength total 32 → 25; flat Armour 326 → 260.
+    // Recomputed from the value: floor(3075 × 0.8) = 2460.
+    assert_eq!(filter(&w, "prop.ar").min, Some(2460.0));
+    // Strength total 32 → 25.
     assert_eq!(filter(&w, "pseudo.pseudo_total_strength").min, Some(25.0));
-    assert_eq!(filter(&w, "explicit.stat_3484657501").min, Some(260.0));
+    // Unchecked local armour mods are untouched.
+    assert_eq!(filter(&w, "explicit.stat_1062208444").min, Some(129.0));
     // Disabled filters are untouched.
     assert_eq!(filter(&w, "explicit.stat_1692879867").max, Some(-43.0));
     assert!(desc.contains("any base type (was Soldier Cuirass)"), "{desc}");
-    assert!(desc.contains(&format!("{} of {n} mods required", n - 2)), "{desc}");
+    assert!(desc.contains("1 of 2 mods required"), "{desc}");
     assert!(desc.contains("80%"), "{desc}");
 }
 
@@ -454,10 +468,10 @@ fn widen_uses_the_configured_tolerance() {
     let it = item("armour_high_value_rare_item");
     let cfg = Config { roll_tolerance: 1.0, ..Config::default() };
     let p = plan(&it, ctx(), &cfg, LEAGUE);
-    assert_eq!(filter(&p, "explicit.stat_1062208444").min, Some(144.0));
+    assert_eq!(filter(&p, "prop.ar").min, Some(3075.0));
     let (w, desc) = query::widen_with(&p, 1.0).unwrap();
-    // floor(144 × 0.9) = 129.
-    assert_eq!(filter(&w, "explicit.stat_1062208444").min, Some(129.0));
+    // floor(3075 × 0.9) = 2767.
+    assert_eq!(filter(&w, "prop.ar").min, Some(2767.0));
     assert!(desc.contains("90%"), "{desc}");
 }
 
@@ -489,19 +503,21 @@ Fractured Item
     let ids: Vec<&str> = p.filters.iter().map(|f| f.stat_id.as_str()).collect();
     assert_eq!(
         ids,
-        vec!["explicit.stat_3484657501", "desecrated.stat_3484657501", "fractured.stat_3484657501"],
+        vec!["prop.ar", "explicit.stat_3484657501", "desecrated.stat_3484657501", "fractured.stat_3484657501"],
         "{:?}",
         p.filters
     );
     // 70 + 256 + 50 = 376 → floor(338.4) = 338.
     let f = filter(&p, "explicit.stat_3484657501");
-    assert_eq!((f.min, f.value, f.enabled), (Some(338.0), Some(376.0), true));
+    // Unchecked: the armour total covers it.
+    assert_eq!((f.min, f.value, f.enabled), (Some(338.0), Some(376.0), false));
     assert_eq!(f.label, "+376 to Armour");
     assert!(!filter(&p, "desecrated.stat_3484657501").enabled);
     assert!(!filter(&p, "fractured.stat_3484657501").enabled);
     let body = to_search_json(&p);
     assert_valid_body(&body);
-    assert_eq!(body["query"]["stats"][0]["filters"].as_array().unwrap().len(), 1);
+    assert_eq!(body["query"]["stats"][0]["filters"].as_array().unwrap().len(), 0);
+    assert!(body["query"]["filters"]["equipment_filters"]["filters"]["ar"]["min"].is_number());
 }
 
 #[test]

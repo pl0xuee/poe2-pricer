@@ -16,7 +16,13 @@
 //!   filter `nonunique` for magic and rare items (like Exiled Exchange 2: magic and rare
 //!   listings with the same mods are comparable) and `normal` for normal items (a white base is
 //!   not priced like a rare of that base), `corrupted = Some(item.corrupted)`.
-//!   Widening drops the base type and keeps the category.
+//!   Widening drops the base type and keeps the category (magic/rare with checked filters
+//!   only).
+//!   - Item totals (`prop.*` filters, sent as `equipment_filters` minimums, first in the
+//!     list): weapons offer physical, elemental and total DPS and check the one that is at
+//!     least half the total (physical first); armour checks each defence total it has. Local
+//!     mods that only build a checked total are unchecked. White items and uniques get them
+//!     unchecked. They are always required (not part of the mod count group).
 //!   - Pseudo totals: resistances, life, mana and attributes from implicit, explicit, fractured,
 //!     desecrated and crafted mods are summed into `pseudo.pseudo_total_*` filters (ids checked
 //!     against tests/data/trade_data_stats.json) and those mods are dropped from the list.
@@ -61,8 +67,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::model::{Item, ItemMod, ModSource, QueryPlan, Rarity, StatFilter};
-use crate::parser::ParseContext;
+use crate::model::{Item, ItemMod, ModSource, PROPERTY_PREFIX, QueryPlan, Rarity, StatFilter};
+use crate::parser::{ParseContext, derived_stats};
 use crate::parser::stats::{is_armour_class, is_weapon_class};
 
 /// Item level floor cap for non-unique equipment.
@@ -103,6 +109,12 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
             p.name = item.name.as_deref().and_then(non_empty);
             p.sockets_min = (item.sockets > 0).then_some(item.sockets);
             p.filters = stat_filters(item, ctx, tol, false);
+            // Offered, not checked: a unique's price is about its name and mods.
+            let mut props = property_filters(item, tol);
+            for f in &mut props {
+                f.enabled = false;
+            }
+            p.filters.splice(0..0, props);
         }
         Rarity::Gem => {
             p.gem_level_min = item.gem_level;
@@ -122,6 +134,15 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
             p.category = ctx.bases.category_for(item);
             p.item_level_min = item.item_level.map(|l| l.min(ITEM_LEVEL_CAP));
             p.filters = stat_filters(item, ctx, tol, true);
+            let mut props = property_filters(item, tol);
+            if item.rarity == Rarity::Normal {
+                // A white base is priced by base type and item level; its totals are offered.
+                for f in &mut props {
+                    f.enabled = false;
+                }
+            }
+            uncheck_local_contributors(&mut p.filters, &props, ctx);
+            p.filters.splice(0..0, props);
             p.count_min = default_count(&p.filters);
         }
         Rarity::Currency | Rarity::Other => {}
@@ -147,16 +168,16 @@ fn corrupted_filter(item: &Item) -> Option<bool> {
     }
 }
 
-/// Number of enabled filters required: N−1 of N when at least 3 are enabled, otherwise all
-/// ("and" group).
+/// Number of enabled mod filters required: N−1 of N when at least 3 are enabled, otherwise
+/// all ("and" group). Property filters (DPS, defences) are always required and not counted.
 pub fn default_count(filters: &[StatFilter]) -> Option<u32> {
-    let enabled = filters.iter().filter(|f| f.enabled).count() as u32;
+    let enabled = filters.iter().filter(|f| f.enabled && !f.is_property()).count() as u32;
     (enabled >= 3).then(|| enabled - 1)
 }
 
 /// trade2 search body for `plan`.
 pub fn to_search_json(plan: &QueryPlan) -> Value {
-    let enabled: Vec<&StatFilter> = plan.filters.iter().filter(|f| f.enabled).collect();
+    let enabled: Vec<&StatFilter> = plan.filters.iter().filter(|f| f.enabled && !f.is_property()).collect();
     let stat_filters: Vec<Value> = enabled.iter().map(|f| stat_filter_json(f)).collect();
     let group = match plan.count_min {
         Some(n) if !enabled.is_empty() => {
@@ -192,6 +213,19 @@ pub fn to_search_json(plan: &QueryPlan) -> Value {
     let mut equip_f = Map::new();
     if let Some(v) = plan.sockets_min {
         equip_f.insert("rune_sockets".into(), json!({"min": v}));
+    }
+    for f in plan.filters.iter().filter(|f| f.enabled && f.is_property()) {
+        let key = f.stat_id.trim_start_matches(PROPERTY_PREFIX);
+        let mut range = Map::new();
+        if let Some(v) = f.min {
+            range.insert("min".into(), num(v));
+        }
+        if let Some(v) = f.max {
+            range.insert("max".into(), num(v));
+        }
+        if !range.is_empty() {
+            equip_f.insert(key.into(), Value::Object(range));
+        }
     }
     let mut misc_f = Map::new();
     if let Some(v) = plan.gem_level_min {
@@ -241,7 +275,8 @@ pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String
     let mut p = plan.clone();
     let mut changes: Vec<String> = Vec::new();
 
-    let enabled = p.filters.iter().filter(|f| f.enabled).count() as u32;
+    let enabled = p.filters.iter().filter(|f| f.enabled && !f.is_property()).count() as u32;
+    let any_enabled = p.filters.iter().any(|f| f.enabled);
     if enabled > 0 {
         let required = p.count_min.map_or(enabled, |n| n.clamp(1, enabled));
         if required >= 2 {
@@ -285,7 +320,7 @@ pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String
         // Only with mods to search for: without them, "any base in the category" prices the
         // cheapest junk instead of this item (white bases are priced by their base type).
         Some(Rarity::Magic | Rarity::Rare)
-            if enabled > 0
+            if any_enabled
                 && p.category.is_some()
                 && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
         {
@@ -540,6 +575,73 @@ fn stat_number(id: &str) -> &str {
 fn fill_template(template: &str, v: f64) -> String {
     let shown = if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v:.1}") };
     template.replacen('#', &shown, 1)
+}
+
+/// Item-property filters from the item's own numbers: the main DPS figure of a weapon
+/// (physical or elemental, whichever is at least half the total; total DPS is offered
+/// unchecked) and every defence total of an armour piece.
+fn property_filters(item: &Item, tol: f64) -> Vec<StatFilter> {
+    let d = derived_stats(item);
+    let mut out = Vec::new();
+    let mut push = |key: &str, name: &str, value: Option<f64>, enabled: bool| {
+        let Some(v) = value.filter(|v| v.is_finite() && *v > 0.0) else { return };
+        let v = (v * 10.0).round() / 10.0;
+        let (min, max) = bounds(v, tol);
+        out.push(StatFilter {
+            stat_id: format!("{PROPERTY_PREFIX}{key}"),
+            label: format!("{} {name}", v.round()),
+            enabled,
+            min,
+            max,
+            value: Some(v),
+        });
+    };
+    if is_weapon_class(&item.item_class) {
+        let dps = d.dps.unwrap_or(0.0);
+        let main = |v: Option<f64>| v.is_some_and(|v| dps > 0.0 && v >= dps / 2.0);
+        let (phys, ele) = (main(d.pdps), main(d.edps));
+        push("pdps", "Physical DPS", d.pdps, phys);
+        push("edps", "Elemental DPS", d.edps, ele && !phys);
+        push("dps", "Total DPS", d.dps, false);
+    } else if is_armour_class(&item.item_class) {
+        push("ar", "Armour", d.armour, true);
+        push("ev", "Evasion Rating", d.evasion, true);
+        push("es", "Energy Shield", d.energy_shield, true);
+    }
+    out
+}
+
+/// Local mods that only feed a checked DPS/defence total ("#% increased Physical Damage",
+/// "+# to Armour" on the item itself) are unchecked: the total already covers them, and
+/// requiring both would only hide items that reach the same total another way.
+fn uncheck_local_contributors(filters: &mut [StatFilter], props: &[StatFilter], ctx: &ParseContext) {
+    // Weapon damage mods are local without saying so on trade ("Adds # to # Fire Damage"
+    // vs the global "… to Attacks"); defence mods carry " (Local)".
+    const SPEED: &str = "#% increased Attack Speed (Local)";
+    let mut exact: Vec<&str> = Vec::new();
+    let mut local_words: Vec<&str> = Vec::new();
+    for p in props.iter().filter(|p| p.enabled) {
+        match p.stat_id.trim_start_matches(PROPERTY_PREFIX) {
+            "pdps" => exact.extend(["Adds # to # Physical Damage", "#% increased Physical Damage", SPEED]),
+            "edps" => exact.extend([
+                "Adds # to # Fire Damage",
+                "Adds # to # Cold Damage",
+                "Adds # to # Lightning Damage",
+                SPEED,
+            ]),
+            "ar" => local_words.push("Armour"),
+            "ev" => local_words.push("Evasion"),
+            "es" => local_words.push("Energy Shield"),
+            _ => {}
+        }
+    }
+    for f in filters.iter_mut().filter(|f| f.enabled) {
+        let Some(text) = ctx.stats.text_of(&f.stat_id) else { continue };
+        let local_defence = text.ends_with(" (Local)") && local_words.iter().any(|w| text.contains(w));
+        if exact.contains(&text) || local_defence {
+            f.enabled = false;
+        }
+    }
 }
 
 fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<StatFilter> {

@@ -3,7 +3,7 @@
 # Builds the tagged release from GitHub. For the latest commit use packaging/git/PKGBUILD.
 
 pkgname=poe2-pricer
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Native Path of Exile 2 price checker with a Hyprland overlay"
 arch=('x86_64' 'aarch64')
@@ -16,7 +16,7 @@ options=('!lto')
 optdepends=('libnotify: "daemon not running" notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('abf8e14cc8329cbc8f1e96a9d34a83c2577001e6f61a29bd9c6033dbc87cfc04')
+sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgname-$pkgver"

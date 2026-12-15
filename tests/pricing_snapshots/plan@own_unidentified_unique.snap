@@ -15,7 +15,24 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "sockets_min": null,
     "corrupted": false,
     "identified": false,
-    "filters": [],
+    "filters": [
+      {
+        "stat_id": "prop.ev",
+        "label": "42 Evasion Rating",
+        "enabled": false,
+        "min": 37.0,
+        "max": null,
+        "value": 42.0
+      },
+      {
+        "stat_id": "prop.es",
+        "label": "16 Energy Shield",
+        "enabled": false,
+        "min": 14.0,
+        "max": null,
+        "value": 16.0
+      }
+    ],
     "count_min": null,
     "listing_status": "online"
   },

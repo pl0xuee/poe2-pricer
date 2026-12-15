@@ -472,3 +472,9 @@ window.poe-window > box > box > button.suggested-action {
 window.poe-showcase {
   background-image: radial-gradient(ellipse at 30% 20%, #3a2f22, #15110d 55%, #070605);
 }
+
+/* DPS / defence totals at the top of the filter list */
+.poe-card .filter-row.property-row label {
+  color: @poepc_gold;
+  font-weight: bold;
+}

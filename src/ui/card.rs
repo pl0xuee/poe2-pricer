@@ -865,6 +865,9 @@ impl Card {
         for (f, e) in plan.filters.iter().zip(&edits.filters) {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             row.add_css_class("filter-row");
+            if f.is_property() {
+                row.add_css_class("property-row");
+            }
             let check = gtk::CheckButton::new();
             check.set_active(e.enabled);
             check.set_valign(gtk::Align::Center);
@@ -932,7 +935,7 @@ impl Card {
             };
             let edits = self.collect_edits(&st);
             let count = logic::effective_count(base, &edits);
-            (count, logic::enabled_count(&edits))
+            (count, logic::enabled_count(base, &edits))
         };
         self.count_label
             .set_text(&logic::count_rule_text(count, enabled));

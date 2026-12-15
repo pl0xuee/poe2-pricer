@@ -699,9 +699,16 @@ pub fn edits_from_plan(plan: &QueryPlan) -> PlanEdits {
     }
 }
 
-/// Number of checked filters in `edits`.
-pub fn enabled_count(edits: &PlanEdits) -> u32 {
-    u32::try_from(edits.filters.iter().filter(|f| f.enabled).count()).unwrap_or(u32::MAX)
+/// Number of checked mod filters in `edits` (DPS/defence rows are always required and are
+/// not part of the count group).
+pub fn enabled_count(base: &QueryPlan, edits: &PlanEdits) -> u32 {
+    let n = base
+        .filters
+        .iter()
+        .zip(&edits.filters)
+        .filter(|(f, e)| e.enabled && !f.is_property())
+        .count();
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// The count group the search will use for these edits: Some(n) = at least n of the checked
@@ -709,7 +716,7 @@ pub fn enabled_count(edits: &PlanEdits) -> u32 {
 /// count while the checked set is unchanged, and the planner's rule for any other set (so a
 /// newly checked mod doesn't silently become optional under an old "2 of 3").
 pub fn effective_count(base: &QueryPlan, edits: &PlanEdits) -> Option<u32> {
-    let enabled = enabled_count(edits);
+    let enabled = enabled_count(base, edits);
     let count = match edits.count_override {
         Some(n) => Some(n.max(1)),
         None => {
@@ -718,7 +725,7 @@ pub fn effective_count(base: &QueryPlan, edits: &PlanEdits) -> Option<u32> {
                     .filters
                     .iter()
                     .zip(&edits.filters)
-                    .all(|(f, e)| f.enabled == e.enabled);
+                    .all(|(f, e)| f.enabled == e.enabled || f.is_property());
             if same_set {
                 // Exactly the plan's own group (a no-op search reproduces the plan).
                 return base.count_min.map(|n| n.min(enabled));
@@ -1319,6 +1326,18 @@ mod tests {
             count_min: Some(2),
             listing_status: "online".into(),
         }
+    }
+
+    #[test]
+    fn property_rows_are_not_counted_as_mods() {
+        let mut base = plan();
+        base.filters.insert(0, filter("prop.pdps", true, Some(200.0)));
+        let mut e = edits_from_plan(&base);
+        assert_eq!(enabled_count(&base, &e), 2);
+        // Toggling the DPS row keeps the plan's own count group.
+        e.filters[0].enabled = false;
+        assert_eq!(effective_count(&base, &e), base.count_min);
+        assert_eq!(apply_edits(&base, &e).unwrap().count_min, base.count_min);
     }
 
     #[test]

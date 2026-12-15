@@ -17,6 +17,22 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "identified": null,
     "filters": [
       {
+        "stat_id": "prop.ev",
+        "label": "63 Evasion Rating",
+        "enabled": false,
+        "min": 56.0,
+        "max": null,
+        "value": 63.0
+      },
+      {
+        "stat_id": "prop.es",
+        "label": "32 Energy Shield",
+        "enabled": false,
+        "min": 28.0,
+        "max": null,
+        "value": 32.0
+      },
+      {
         "stat_id": "rune.stat_3523867985",
         "label": "18% increased Armour, Evasion and Energy Shield",
         "enabled": false,

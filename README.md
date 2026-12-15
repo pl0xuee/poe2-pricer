@@ -9,6 +9,8 @@ toggle mods and search again.
 
 - One Rust binary, GTK4 + `wlr-layer-shell` overlay. No Electron, no X11 tricks.
 - Prices from the official trade site (pathofexile.com/trade2) and poe.ninja for currency.
+- Searches like a trader would: weapons by their physical or elemental DPS, armour by its
+  armour / evasion / energy shield totals, plus the mods that matter (all editable).
 - The game keeps keyboard focus while the compact overlay is open.
 - Styled to fit the game: rarity-coloured headers, Cinzel title font, currency orb icons,
   a glow for valuable items and item tags (item level, quality, corrupted, ...).
@@ -40,7 +42,7 @@ makepkg -si
 poe2-pricer setup
 ```
 
-`packaging/PKGBUILD` builds the tagged release (v0.1.0) from GitHub. It installs
+`packaging/PKGBUILD` builds the tagged release (v0.2.0) from GitHub. It installs
 `/usr/bin/poe2-pricer`, this README, the licenses and an optional systemd user unit
 (`poe2-pricer.service`). To build the latest commit instead, use `packaging/git/PKGBUILD`
 (`poe2-pricer-git`): `cd packaging/git && makepkg -si` builds the committed `HEAD` of your
@@ -176,8 +178,8 @@ daemons are started anyway, the second one sees the first, logs that and exits w
 1. Hover an item in the game and press **Ctrl+D**. The overlay shows the item, a spinner,
    then the estimate, the price range, how many are listed, the cheapest listings and a link
    to the same search on the trade site.
-2. **Enter** (or **Ctrl+Alt+D**) opens the details view: toggle mods, edit minimum values,
-   press **Search**. **Esc** or a **click anywhere outside the card** closes the overlay (the
+2. **Enter** (or **Ctrl+Alt+D**) opens the details view: toggle mods and the DPS/defence
+   totals (gold rows at the top), edit minimum values, press **Search**. **Esc** or a **click anywhere outside the card** closes the overlay (the
    click still goes to the game).
 3. The overlay also closes on the next check or after `overlay_timeout_s` seconds (paused
    while the mouse is over it).
@@ -220,7 +222,7 @@ you where).
 | `game_window_class` | `"steam_app_2694490"` | Hyprland window class of the game (Steam/Proton under XWayland). |
 | `game_window_title` | `"Path of Exile 2"` | The game is also detected when the window title is exactly this (Proton's Wayland driver uses a different class). |
 | `item_header` | `"Item Class:"` | First line of copied item text. Change it for localized game clients. |
-| `roll_tolerance` | `0.9` | Stat filter minimum = rolled value × this. |
+| `roll_tolerance` | `0.9` | Filter minimum = the item's value × this (mods, DPS and defence totals). |
 | `listing_status` | `"online"` | `"online"`, `"securable"` (instant buyout) or `"any"`. |
 | `display_currency` | `"exalted"` | Show prices in `"exalted"`, `"divine"` or `"chaos"`. |
 | `divine_threshold_exalted` | `0.0` | With `"exalted"`: show prices in divine once they reach this many exalted. `0` = never. |
@@ -314,10 +316,9 @@ Only one daemon runs per session; the second one exits (status 0). If you use th
 unit, run `poe2-pricer setup` again (or `poe2-pricer setup --no-autostart`) so Hyprland doesn't start
 a second one.
 
-## Known limitations (v0.1.0)
+## Known limitations (v0.2.0)
 
-- Weapon DPS and armour/evasion/energy shield totals are calculated from the item text but
-  not yet used as trade filters; prices for weapons and armour bases are based on mods only.
+- DPS and defence filters use the item's current values (not normalized to 20% quality).
 - Waystone properties (tier, item quantity, ...) are not used as trade filters yet.
 - The Hyprland 0.57+ Lua config was written against the Hyprland source and checked with
   tests, not yet on a live 0.57 session. Please open an issue if `poe2-pricer setup` produces

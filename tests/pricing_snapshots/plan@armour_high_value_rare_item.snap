@@ -17,6 +17,14 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "identified": null,
     "filters": [
       {
+        "stat_id": "prop.ar",
+        "label": "3075 Armour",
+        "enabled": true,
+        "min": 2767.0,
+        "max": null,
+        "value": 3075.0
+      },
+      {
         "stat_id": "pseudo.pseudo_total_strength",
         "label": "+32 total to Strength",
         "enabled": true,
@@ -35,7 +43,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       {
         "stat_id": "explicit.stat_1062208444",
         "label": "144% increased Armour",
-        "enabled": true,
+        "enabled": false,
         "min": 129.0,
         "max": null,
         "value": 144.0
@@ -43,7 +51,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       {
         "stat_id": "explicit.stat_3484657501",
         "label": "+326 to Armour",
-        "enabled": true,
+        "enabled": false,
         "min": 293.0,
         "max": null,
         "value": 326.0
@@ -73,12 +81,19 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "value": 44.0
       }
     ],
-    "count_min": 3,
+    "count_min": null,
     "listing_status": "online"
   },
   "body": {
     "query": {
       "filters": {
+        "equipment_filters": {
+          "filters": {
+            "ar": {
+              "min": 2767
+            }
+          }
+        },
         "misc_filters": {
           "filters": {
             "corrupted": {
@@ -112,30 +127,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
             },
             {
               "disabled": false,
-              "id": "explicit.stat_1062208444",
-              "value": {
-                "min": 129
-              }
-            },
-            {
-              "disabled": false,
-              "id": "explicit.stat_3484657501",
-              "value": {
-                "min": 293
-              }
-            },
-            {
-              "disabled": false,
               "id": "explicit.stat_3855016469",
               "value": {
                 "min": 39
               }
             }
           ],
-          "type": "count",
-          "value": {
-            "min": 3
-          }
+          "type": "and"
         }
       ],
       "status": {

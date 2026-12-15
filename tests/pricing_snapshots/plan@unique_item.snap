@@ -17,6 +17,14 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "identified": null,
     "filters": [
       {
+        "stat_id": "prop.es",
+        "label": "44 Energy Shield",
+        "enabled": false,
+        "min": 39.0,
+        "max": null,
+        "value": 44.0
+      },
+      {
         "stat_id": "explicit.stat_4015621042",
         "label": "56% increased Energy Shield",
         "enabled": false,
