@@ -3,7 +3,7 @@
 //! editor (stat filters + options + Search button).
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
@@ -50,6 +50,10 @@ struct State {
     details: bool,
     /// Rate-limit countdown running.
     countdown: bool,
+    /// Matches required, as set by the user with the spin button; None = automatic rule.
+    count_override: Option<u32>,
+    /// Value tier class of the shown result (see `logic::value_tier`).
+    tier: Option<&'static str>,
 }
 
 pub(crate) struct Card {
@@ -58,14 +62,13 @@ pub(crate) struct Card {
     header: gtk::Box,
     subtitle: gtk::Label,
     hero: gtk::Box,
+    tags: gtk::Box,
     chips: gtk::Box,
     loading: gtk::Box,
     spinner: gtk::Spinner,
     message: gtk::Label,
     countdown: gtk::Label,
     result_box: gtk::Box,
-    estimate: gtk::Label,
-    range: gtk::Label,
     meta: gtk::Label,
     low_conf: gtk::Label,
     listings: gtk::Box,
@@ -76,6 +79,10 @@ pub(crate) struct Card {
     editor: gtk::Box,
     filter_scroller: gtk::ScrolledWindow,
     filter_list: gtk::Box,
+    count_label: gtk::Label,
+    count_spin: gtk::SpinButton,
+    /// The spin button is being set from code: don't take it as a user choice.
+    count_syncing: Cell<bool>,
     ilvl_entry: gtk::Entry,
     corrupted_btns: Vec<(Option<bool>, gtk::ToggleButton)>,
     status_btns: Vec<(ListingStatus, gtk::ToggleButton)>,
@@ -84,6 +91,8 @@ pub(crate) struct Card {
     state: RefCell<State>,
     countdown_gen: Cell<u64>,
     callbacks: CardCallbacks,
+    /// Self reference for signal handlers of widgets built later (editor rows).
+    this: Weak<Card>,
 }
 
 fn label(text: &str, classes: &[&str]) -> gtk::Label {
@@ -116,6 +125,37 @@ fn ornament() -> gtk::Box {
     b.append(&left);
     b.append(&gem);
     b.append(&right);
+    b
+}
+
+/// The currency as an icon when it is cached (see `crate::icons`), else its short name.
+fn currency_widget(currency: &str, px: i32, classes: &[&str]) -> gtk::Widget {
+    match crate::icons::cached(currency) {
+        Some(path) => {
+            let img = gtk::Image::from_file(&path);
+            img.set_pixel_size(px);
+            img.add_css_class("currency-icon");
+            img.set_valign(gtk::Align::Center);
+            img.set_tooltip_text(Some(logic::currency_short(currency)));
+            img.upcast()
+        }
+        None => {
+            let l = label(logic::currency_short(currency), classes);
+            l.set_wrap(false);
+            l.upcast()
+        }
+    }
+}
+
+/// "12 [icon]": an amount followed by its currency.
+fn price_widget(amount: &str, currency: &str, px: i32, classes: &[&str]) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+    b.add_css_class("price");
+    b.set_valign(gtk::Align::Center);
+    let a = label(amount, classes);
+    a.set_wrap(false);
+    b.append(&a);
+    b.append(&currency_widget(currency, px, classes));
     b
 }
 
@@ -165,14 +205,20 @@ impl Card {
         let subtitle = label("", &["subtitle"]);
         subtitle.set_xalign(0.5);
         subtitle.set_justify(gtk::Justification::Center);
+        let tags = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        tags.add_css_class("item-tags");
+        tags.set_halign(gtk::Align::Center);
         header.append(&title);
         header.append(&subtitle);
+        header.append(&tags);
         root.append(&header);
 
         let loading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let spinner = gtk::Spinner::new();
+        loading.add_css_class("loading");
+        loading.set_halign(gtk::Align::Center);
         loading.append(&spinner);
-        loading.append(&label("Checking prices…", &["muted"]));
+        loading.append(&label("Divining the price…", &["loading-text"]));
         root.append(&loading);
 
         let message = label("", &[]);
@@ -182,16 +228,10 @@ impl Card {
 
         // Result summary.
         let result_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let estimate = label("", &["estimate"]);
-        estimate.set_wrap(false);
-        let range = label("", &["range"]);
-        range.set_wrap(false);
-        range.set_valign(gtk::Align::Baseline);
-        let hero = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        // Rebuilt by render_result: estimate with its currency icon, then the range.
+        let hero = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         hero.add_css_class("hero");
         hero.set_halign(gtk::Align::Center);
-        hero.append(&estimate);
-        hero.append(&range);
         let chips = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         chips.add_css_class("chips");
         chips.set_halign(gtk::Align::Center);
@@ -220,9 +260,23 @@ impl Card {
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
-        scroller.set_max_content_height(320);
+        scroller.set_max_content_height(logic::FILTER_LIST_MAX_H);
         scroller.set_child(Some(&filter_list));
         editor.append(&scroller);
+
+        // How many of the checked mods must match (the trade "count" group).
+        let count_label = label("", &["muted", "small"]);
+        count_label.set_hexpand(true);
+        count_label.set_valign(gtk::Align::Center);
+        let count_spin = gtk::SpinButton::with_range(1.0, 1.0, 1.0);
+        count_spin.set_digits(0);
+        count_spin.set_numeric(true);
+        count_spin.set_valign(gtk::Align::Center);
+        count_spin.set_tooltip_text(Some("Checked mods that must match"));
+        let count_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        count_row.append(&count_label);
+        count_row.append(&count_spin);
+        editor.append(&count_row);
 
         let ilvl_entry = gtk::Entry::new();
         ilvl_entry.set_width_chars(4);
@@ -257,20 +311,19 @@ impl Card {
         actions.append(&trade_btn);
         root.append(&actions);
 
-        let card = Rc::new(Card {
+        let card = Rc::new_cyclic(|this: &Weak<Card>| Card {
             root,
             title,
             header,
             subtitle,
             hero,
+            tags,
             chips,
             loading,
             spinner,
             message,
             countdown,
             result_box,
-            estimate,
-            range,
             meta,
             low_conf,
             listings,
@@ -281,6 +334,9 @@ impl Card {
             editor,
             filter_scroller: scroller,
             filter_list,
+            count_label,
+            count_spin,
+            count_syncing: Cell::new(false),
             ilvl_entry,
             corrupted_btns,
             status_btns,
@@ -295,9 +351,12 @@ impl Card {
                 searching: false,
                 details: false,
                 countdown: false,
+                count_override: None,
+                tier: None,
             }),
             countdown_gen: Cell::new(0),
             callbacks,
+            this: this.clone(),
         });
 
         let weak = Rc::downgrade(&card);
@@ -321,6 +380,19 @@ impl Card {
                 card.on_search_clicked();
             }
         });
+        // Enter in the item level entry searches, like the filter min entries.
+        card.ilvl_entry
+            .connect_activate(card.search_on_activate());
+        let weak = Rc::downgrade(&card);
+        card.count_spin.connect_value_changed(move |spin| {
+            if let Some(card) = weak.upgrade()
+                && !card.count_syncing.get()
+            {
+                let n = u32::try_from(spin.value_as_int()).unwrap_or(1);
+                card.state.borrow_mut().count_override = Some(n);
+                card.update_count();
+            }
+        });
 
         card.sync();
         card
@@ -339,6 +411,62 @@ impl Card {
 
     pub fn kind(&self) -> CardKind {
         self.state.borrow().kind
+    }
+
+    /// A price (loading) or a details-view search is outstanding.
+    pub fn is_pending(&self) -> bool {
+        let st = self.state.borrow();
+        st.kind == CardKind::Loading || (st.searching && st.kind != CardKind::Toast)
+    }
+
+    /// Cap the filter list height (logical px), e.g. to fit a small monitor.
+    pub fn set_filter_max_height(&self, px: i32) {
+        if self.filter_scroller.max_content_height() != px {
+            self.filter_scroller.set_max_content_height(px);
+        }
+    }
+
+    /// Height the filter list currently takes in a card `card_w` wide.
+    pub fn filter_list_height(&self, card_w: i32) -> i32 {
+        // Card padding + border (style.css): 2 * (14 + 1).
+        let (min, nat, _, _) = self
+            .filter_scroller
+            .measure(gtk::Orientation::Vertical, (card_w - 30).max(1));
+        nat.max(min)
+    }
+
+    /// Handler for `activate` (Enter) on editor entries: run the search.
+    fn search_on_activate(&self) -> impl Fn(&gtk::Entry) + 'static {
+        let weak = self.this.clone();
+        move |_| {
+            if let Some(card) = weak.upgrade() {
+                card.on_search_clicked();
+            }
+        }
+    }
+
+    /// Count widgets for the display smoke test: (rule label, spin button).
+    #[cfg(all(test, poe_pc_display_tests))]
+    pub(super) fn test_count_widgets(&self) -> (gtk::Label, gtk::SpinButton) {
+        (self.count_label.clone(), self.count_spin.clone())
+    }
+
+    /// Listing rows for the display smoke test.
+    #[cfg(all(test, poe_pc_display_tests))]
+    pub(super) fn test_listings(&self) -> gtk::Box {
+        self.listings.clone()
+    }
+
+    /// Item level entry for the display smoke test.
+    #[cfg(all(test, poe_pc_display_tests))]
+    pub(super) fn test_ilvl_entry(&self) -> gtk::Entry {
+        self.ilvl_entry.clone()
+    }
+
+    /// "Open trade site" button for the display smoke test.
+    #[cfg(all(test, poe_pc_display_tests))]
+    pub(super) fn test_trade_button(&self) -> gtk::Button {
+        self.trade_btn.clone()
     }
 
     /// Widgets the display smoke test drives directly: (search button, filter min entries,
@@ -402,6 +530,20 @@ impl Card {
         self.title.add_css_class(rc);
         self.subtitle.add_css_class(rc);
         self.header.add_css_class(rc);
+
+        clear_box(&self.tags);
+        let tags = logic::item_tags(item);
+        for (i, (text, class)) in tags.iter().enumerate() {
+            if i > 0 {
+                let sep = label("◆", &["tag-sep"]);
+                sep.set_wrap(false);
+                self.tags.append(&sep);
+            }
+            let t = label(text, &["item-tag", class]);
+            t.set_wrap(false);
+            self.tags.append(&t);
+        }
+        self.tags.set_visible(!tags.is_empty());
     }
 
     fn stop_countdown(&self) {
@@ -447,8 +589,8 @@ impl Card {
         }
         self.set_title(item);
         self.render_result(result);
+        self.state.borrow_mut().plan = Some(base.clone());
         self.build_editor(&base);
-        self.state.borrow_mut().plan = Some(base);
         self.reset_search_button();
         self.sync();
     }
@@ -553,19 +695,57 @@ impl Card {
         } else {
             self.root.remove_css_class("toast");
         }
+        let tier = if kind == CardKind::Result { st.tier } else { None };
+        for c in logic::TIER_CLASSES {
+            if Some(c) != tier {
+                self.root.remove_css_class(c);
+            }
+        }
+        if let Some(c) = tier {
+            self.root.add_css_class(c);
+        }
     }
 
     fn render_result(&self, result: &PriceResult) {
-        let estimate = match &result.estimate {
-            Some(p) => logic::format_estimate(p),
-            None if result.total_listed == Some(0) => "No listings found".to_string(),
-            None => "No price estimate".to_string(),
-        };
-        self.estimate.set_text(&estimate);
-
-        let range = logic::format_range(result.low.as_ref(), result.high.as_ref());
-        self.range.set_text(range.as_deref().unwrap_or(""));
-        self.range.set_visible(range.is_some());
+        clear_box(&self.hero);
+        match &result.estimate {
+            Some(p) => {
+                let amount = format!("~{}", logic::format_amount(p.amount));
+                self.hero.append(&price_widget(&amount, &p.currency, 34, &["estimate"]));
+            }
+            None => {
+                let text = if result.total_listed == Some(0) {
+                    "No listings found"
+                } else {
+                    "No price estimate"
+                };
+                self.hero.append(&label(text, &["estimate", "estimate-none"]));
+            }
+        }
+        // Range only when it adds something (format_range is None when both ends match).
+        if logic::format_range(result.low.as_ref(), result.high.as_ref()).is_some()
+            && let (Some(lo), Some(hi)) = (&result.low, &result.high)
+        {
+            let range = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            range.add_css_class("range-box");
+            range.set_valign(gtk::Align::Center);
+            if lo.currency == hi.currency {
+                let text = format!(
+                    "{}–{}",
+                    logic::format_amount(lo.amount),
+                    logic::format_amount(hi.amount)
+                );
+                range.append(&price_widget(&text, &lo.currency, 16, &["range"]));
+            } else {
+                let lo_text = logic::format_amount(lo.amount);
+                let hi_text = logic::format_amount(hi.amount);
+                range.append(&price_widget(&lo_text, &lo.currency, 16, &["range"]));
+                range.append(&label("–", &["range"]));
+                range.append(&price_widget(&hi_text, &hi.currency, 16, &["range"]));
+            }
+            self.hero.append(&range);
+        }
+        self.state.borrow_mut().tier = logic::value_tier(result.estimate.as_ref());
 
         let mut meta: Vec<String> = Vec::new();
         if let Some(listed) = logic::format_listed(result.total_listed) {
@@ -573,7 +753,7 @@ impl Card {
         }
         meta.push(logic::source_name(result.source).to_string());
         self.meta.set_text(&meta.join(" · "));
-        let _ = (&self.hero, &self.chips);
+        let _ = &self.chips;
 
         self.low_conf.set_visible(logic::is_low_confidence(result));
 
@@ -582,13 +762,21 @@ impl Card {
         for l in result.listings.iter().take(logic::MAX_LISTINGS) {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             row.add_css_class("listing");
-            let price = label(&logic::format_price(&l.price), &["listing-price"]);
-            price.set_wrap(false);
-            row.append(&price);
-            if let Some(n) = logic::format_normalized(&l.price, l.normalized.as_ref()) {
-                let n = label(&n, &["muted"]);
-                n.set_wrap(false);
-                row.append(&n);
+            let outlier = logic::is_outlier(l, result.low.as_ref());
+            if outlier {
+                row.add_css_class("outlier");
+                row.set_tooltip_text(Some("Not in the estimate: suspiciously cheap"));
+            }
+            let amount = logic::format_amount(l.price.amount);
+            row.append(&price_widget(&amount, &l.price.currency, 18, &["listing-price"]));
+            if let Some(n) = l.normalized.as_ref().filter(|n| n.currency != l.price.currency) {
+                let amount = format!("≈{}", logic::format_amount(n.amount));
+                row.append(&price_widget(&amount, &n.currency, 14, &["muted"]));
+            }
+            if outlier {
+                let tag = label("ignored", &["muted", "small", "outlier-tag"]);
+                tag.set_wrap(false);
+                row.append(&tag);
             }
             let age = label(
                 &logic::listing_age(l.indexed.as_deref(), now).unwrap_or_default(),
@@ -627,6 +815,15 @@ impl Card {
             entry.set_input_purpose(gtk::InputPurpose::Number);
             entry.set_text(&e.min_text);
             entry.set_valign(gtk::Align::Center);
+            entry.connect_activate(self.search_on_activate());
+            let weak = self.this.clone();
+            check.connect_toggled(move |_| {
+                if let Some(card) = weak.upgrade() {
+                    // A different set of mods: back to the automatic count for it.
+                    card.state.borrow_mut().count_override = None;
+                    card.update_count();
+                }
+            });
             let text = match f.max {
                 Some(max) => format!("{} (max {})", f.label, logic::format_min(Some(max))),
                 None => f.label.clone(),
@@ -657,7 +854,35 @@ impl Card {
             }
         }
         self.edit_error.set_visible(false);
-        self.state.borrow_mut().rows = rows;
+        {
+            let mut st = self.state.borrow_mut();
+            st.rows = rows;
+            st.count_override = None;
+        }
+        self.update_count();
+    }
+
+    /// Show the count rule for the checked mods (same function the search uses) and set the
+    /// spin button to it.
+    fn update_count(&self) {
+        let (count, enabled) = {
+            let st = self.state.borrow();
+            let Some(base) = st.plan.as_ref() else {
+                return;
+            };
+            let edits = self.collect_edits(&st);
+            let count = logic::effective_count(base, &edits);
+            (count, logic::enabled_count(&edits))
+        };
+        self.count_label
+            .set_text(&logic::count_rule_text(count, enabled));
+        self.count_syncing.set(true);
+        let m = f64::from(enabled.max(1));
+        self.count_spin.set_range(1.0, m);
+        self.count_spin
+            .set_value(f64::from(count.unwrap_or(enabled).clamp(1, enabled.max(1))));
+        self.count_syncing.set(false);
+        self.count_spin.set_visible(enabled >= 2);
     }
 
     /// Read the editor widgets.
@@ -687,6 +912,7 @@ impl Card {
             item_level_text: self.ilvl_entry.text().to_string(),
             corrupted,
             listing_status,
+            count_override: st.count_override,
         }
     }
 

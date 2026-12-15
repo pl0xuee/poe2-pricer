@@ -4,6 +4,18 @@ expression: value
 ---
 {
   "category": "weapon.crossbow",
+  "derived": {
+    "aps": 2.07,
+    "crit": 5.0,
+    "dps": 1508.0,
+    "dps_q20": 1508.0,
+    "pdps": 1508.0,
+    "pdps_q20": 1508.0,
+    "physical": [
+      414.0,
+      1043.0
+    ]
+  },
   "item": {
     "base_type": "Siege Crossbow",
     "corrupted": false,

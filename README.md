@@ -15,7 +15,9 @@ poe-pc is a fan-made tool. It is not affiliated with or endorsed by Grinding Gea
 
 ## Requirements
 
-- Hyprland (any recent version; the IPC socket under `$XDG_RUNTIME_DIR/hypr/` or `/tmp/hypr/`).
+- Hyprland 0.57 or later (Lua config, `hyprland.lua`), or Hyprland 0.56 and older (hyprlang
+  config, `hyprland.conf`). poe-pc reads the version from the Hyprland socket
+  (`$XDG_RUNTIME_DIR/hypr/` or `/tmp/hypr/`) and uses the matching dispatch syntax.
 - GTK4 and `gtk4-layer-shell`.
 - The game in **Windowed Fullscreen / Borderless** mode. Layer-shell overlays are not shown
   over true exclusive fullscreen on every setup.
@@ -52,55 +54,99 @@ poe-pc setup
 
 The PKGBUILD (`poe-pc-git`) builds the committed `HEAD` of the clone it lives in. Set
 `POE_PC_REPO=<git url or path>` to build from somewhere else. It installs `/usr/bin/poe-pc`,
-this README and an optional systemd user unit (`poe-pc.service`).
+this README, the license and an optional systemd user unit (`poe-pc.service`).
 
 ## Setup: `poe-pc setup`
 
 ```sh
-poe-pc setup              # install
-poe-pc setup --dry-run    # print every change, write nothing
-poe-pc setup --uninstall  # remove the Hyprland binds and autostart (keeps config.toml)
+poe-pc setup                 # install
+poe-pc setup --dry-run       # print every change, write nothing
+poe-pc setup --no-autostart  # install without starting the daemon from Hyprland
+poe-pc setup --uninstall     # remove the Hyprland binds and autostart (keeps config.toml)
 ```
 
-`setup` does the following and prints each change:
+`setup` first picks the Hyprland config language: Lua when `~/.config/hypr/hyprland.lua`
+exists or the running Hyprland is 0.57 or later, hyprlang when only `hyprland.conf` exists
+(or the running Hyprland is older). Without either file and without a running Hyprland it
+uses Lua. Hyprland 0.57 ignores `hyprland.conf`, so setup never edits a leftover
+`hyprland.conf` when `hyprland.lua` is in use. Then it does the following and prints each
+change:
 
-1. Writes `~/.config/hypr/poe-pc.conf` with the binds, the overlay submap and autostart:
+1. Writes the binds, the overlay submap and the daemon autostart. On Hyprland 0.57+ this is
+   `~/.config/hypr/poe-pc.lua`:
+
+   ```lua
+   hl.bind("CTRL + D", hl.dsp.exec_cmd("poe-pc trigger check --forward 'CTRL, D'"))
+   hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe-pc trigger details --forward 'CTRL ALT, D'"))
+   hl.define_submap("poe-pc", function()
+       hl.bind("escape", hl.dsp.exec_cmd("poe-pc trigger close"))
+       hl.bind("return", hl.dsp.exec_cmd("poe-pc trigger details"))
+       hl.bind("CTRL + D", hl.dsp.exec_cmd("poe-pc trigger check --forward 'CTRL, D'"))
+       hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe-pc trigger details --forward 'CTRL ALT, D'"))
+   end)
+   hl.on("hyprland.start", function()
+       hl.exec_cmd("poe-pc daemon")
+   end)
+   ```
+
+   On Hyprland 0.56 and older it is `~/.config/hypr/poe-pc.conf`:
 
    ```
-   bind = CTRL, D, exec, poe-pc trigger check
-   bind = CTRL ALT, D, exec, poe-pc trigger details
+   bind = CTRL, D, exec, poe-pc trigger check --forward 'CTRL, D'
+   bind = CTRL ALT, D, exec, poe-pc trigger details --forward 'CTRL ALT, D'
    submap = poe-pc
    bind = , escape, exec, poe-pc trigger close
    bind = , return, exec, poe-pc trigger details
-   bind = CTRL, D, exec, poe-pc trigger check
+   bind = CTRL, D, exec, poe-pc trigger check --forward 'CTRL, D'
+   bind = CTRL ALT, D, exec, poe-pc trigger details --forward 'CTRL ALT, D'
    submap = reset
    exec-once = poe-pc daemon
    ```
 
    The hotkeys come from `hotkey_check` / `hotkey_details` in `config.toml`; run
-   `poe-pc setup` again after changing them.
-2. Appends `source = ~/.config/hypr/poe-pc.conf` to `~/.config/hypr/hyprland.conf` if no such
-   line exists. The original file is backed up once to `hyprland.conf.poe-pc.bak`. If
-   `hyprland.conf` doesn't exist, setup tells you which line to add instead of creating one.
+   `poe-pc setup` again after changing them. Each bind passes its own hotkey with
+   `--forward`, so the daemon passes exactly that key on to non-game windows.
+   The autostart (`hl.on("hyprland.start", ...)` / `exec-once`) is left out with
+   `--no-autostart`, and automatically when `poe-pc.service` is enabled in systemd.
+2. Loads the snippet from your Hyprland config: appends `require("poe-pc")` to
+   `~/.config/hypr/hyprland.lua`, or `source = ~/.config/hypr/poe-pc.conf` to
+   `~/.config/hypr/hyprland.conf`, if no such line exists. The original file is backed up
+   once to `hyprland.lua.poe-pc.bak` / `hyprland.conf.poe-pc.bak`. If the file doesn't
+   exist, setup tells you which line to add instead of creating one.
 3. Writes `~/.config/poe-pc/config.toml` with every key and its default, only if it doesn't
    exist yet.
 4. If Hyprland is running: reloads its config and starts the daemon (unless one is already
    running).
 
-`--uninstall` removes the `source` line and `poe-pc.conf` and reloads Hyprland. Your
-`config.toml` stays. A running daemon keeps running until you log out
-(`pkill -x poe-pc` stops it).
+`--uninstall` removes the `require` / `source` lines and `poe-pc.lua` / `poe-pc.conf` (both
+flavors, in case you migrated) and reloads Hyprland. Your `config.toml` stays. A running
+daemon keeps running until you log out (`pkill -x poe-pc` stops it).
 
 ### systemd user unit (optional)
 
-Instead of the `exec-once` line you can run the daemon as a systemd user service (Omarchy
-starts Hyprland through uwsm, which provides `graphical-session.target`):
+Instead of the Hyprland autostart you can run the daemon as a systemd user service (Omarchy
+starts Hyprland through uwsm, which provides `graphical-session.target`). The PKGBUILD
+installs the unit to `/usr/lib/systemd/user/poe-pc.service`:
 
 ```sh
 systemctl --user enable --now poe-pc.service
+poe-pc setup    # sees the enabled unit and leaves the autostart out of the snippet
 ```
 
-Use one or the other. If both start, the second daemon sees the first one and exits.
+With a cargo install the unit is not installed. Copy it and point `ExecStart` at your binary:
+
+```sh
+mkdir -p ~/.config/systemd/user
+sed "s|^ExecStart=.*|ExecStart=$HOME/.cargo/bin/poe-pc daemon|" packaging/poe-pc.service \
+  > ~/.config/systemd/user/poe-pc.service
+systemctl --user daemon-reload
+systemctl --user enable --now poe-pc.service
+poe-pc setup
+```
+
+Run `poe-pc setup` after enabling the unit (or use `poe-pc setup --no-autostart`). If two
+daemons are started anyway, the second one sees the first, logs that and exits with status
+0, so systemd does not keep restarting it.
 
 ## Usage
 
@@ -112,13 +158,20 @@ Use one or the other. If both start, the second daemon sees the first one and ex
 3. The overlay also closes on the next check or after `overlay_timeout_s` seconds (paused
    while the mouse is over it).
 
-What happens on a hotkey press: Hyprland runs `poe-pc trigger check`, which sends one
-message to the daemon over `$XDG_RUNTIME_DIR/poe-pc.sock`. The daemon checks that the game
-window is focused (otherwise it passes your hotkey on to the focused window, so Ctrl+D keeps
-working elsewhere), clears the clipboard, sends **Ctrl+Alt+C** (the game's "advanced copy")
-to the game window, waits up to 400 ms for the item text, and prices it. While the compact
-overlay is open the daemon enters the Hyprland submap `poe-pc`, so Esc and Enter go to the
-overlay and every other key still goes to the game.
+While the compact overlay is open, **your other Hyprland binds are paused** (workspace
+switching, closing windows, launchers, ...) and Enter does not reach the game chat: the
+daemon enters the Hyprland submap `poe-pc`, where only Esc, Enter, the check hotkey and the
+details hotkey are bound. Keys you have not bound in Hyprland still go to the game. Press Esc
+(or wait for the timeout) to get your binds back. To keep a bind working while the overlay is
+up, add it inside the `poe-pc` submap in `poe-pc.lua` / `poe-pc.conf` (setup rewrites that
+file, so keep a copy).
+
+What happens on a hotkey press: Hyprland runs `poe-pc trigger check --forward 'CTRL, D'`,
+which sends one message to the daemon over `$XDG_RUNTIME_DIR/poe-pc.sock`. The daemon checks
+that the game window is focused (otherwise it passes the pressed hotkey on to the focused
+window, so Ctrl+D keeps working elsewhere), puts a placeholder on the clipboard, sends
+**Ctrl+Alt+C** (the game's "advanced copy") to the game window, waits up to 400 ms for the
+item text, and prices it. With `daemon --no-gui` the submap is never entered.
 
 Without the overlay:
 
@@ -131,7 +184,9 @@ poe-pc gui                     # paste window
 ## Configuration reference
 
 `~/.config/poe-pc/config.toml` (respects `$XDG_CONFIG_HOME`). Every key is optional; missing
-keys use the defaults below. A malformed file is an error (poe-pc tells you where).
+keys use the defaults below. A malformed file, an unknown key (e.g. a typo) or a value
+outside the listed choices of `listing_status` / `display_currency` is an error (poe-pc tells
+you where).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -163,11 +218,17 @@ live in `~/.cache/poe-pc/`.
 | `poe-pc parse [FILE]` | Parse item text (file, or stdin when omitted / `-`) and print the item as JSON, with trade stat ids. |
 | `poe-pc check [FILE] [--json]` | Parse, build the trade query and price the item. Prints label, estimate, range, number listed, cheapest listings, notes and the trade URL; `--json` prints item, query plan and result. |
 | `poe-pc daemon [--no-gui]` | Run the daemon: socket, Hyprland integration, clipboard and the overlay. `--no-gui` logs results instead of showing the overlay. |
-| `poe-pc trigger <check\|details\|close\|ping> [--text FILE]` | Send one command to the daemon (this is what the Hyprland binds run). `check --text FILE` prices the text in FILE instead of copying from the game. `ping` prints the daemon version. |
+| `poe-pc trigger <check\|details\|close\|ping> [--text FILE] [--forward HOTKEY]` | Send one command to the daemon (this is what the Hyprland binds run). `check --text FILE` prices the text in FILE instead of copying from the game. `check`/`details --forward 'MODS, KEY'` names the hotkey that was pressed, which is passed on when the game is not focused (default: the hotkey from `config.toml`). `ping` prints the daemon version. |
 | `poe-pc gui` | Fallback window: paste item text and press Check. Needs no Hyprland. |
-| `poe-pc setup [--uninstall] [--dry-run]` | Install or remove the Hyprland integration (see above). |
+| `poe-pc setup [--uninstall] [--dry-run] [--no-autostart]` | Install or remove the Hyprland integration (see above). |
 
-Exit codes: `0` success, `1` error, `2` the input is not a Path of Exile 2 item.
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. Also `daemon` when another daemon is already running. |
+| `1` | Error (daemon not running, network, invalid config, unsupported item, ...). |
+| `2` | The input is not a Path of Exile 2 item (`parse`, `check`, `trigger check --text`). |
 
 Logging goes to stderr; set `RUST_LOG` (for example `RUST_LOG=debug poe-pc daemon`) for more
 detail. The default level is `info`.
@@ -176,9 +237,11 @@ detail. The default level is `info`.
 
 **Nothing happens when I press the hotkey.**
 Run `poe-pc trigger ping`. If it says the daemon is not running, start it with
-`poe-pc daemon` in a terminal and watch the log. Check that `hyprland.conf` sources
-`~/.config/hypr/poe-pc.conf` (`poe-pc setup` adds it) and that no other bind uses the same
-keys (`hyprctl binds`).
+`poe-pc daemon` in a terminal and watch the log. Check that `hyprland.lua` has
+`require("poe-pc")` (Hyprland 0.57+) or `hyprland.conf` sources `~/.config/hypr/poe-pc.conf`
+(older versions; `poe-pc setup` adds either), that `hyprctl configerrors` is empty, and that
+no other bind uses the same keys (`hyprctl binds`). If you upgraded to Hyprland 0.57, run
+`poe-pc setup` again: the old `poe-pc.conf` is no longer read.
 
 **The overlay is not visible.**
 Switch the game to Windowed Fullscreen / Borderless. Make sure the daemon runs with the GUI
@@ -209,12 +272,14 @@ when you press Search, and identical searches within 60 s come from a cache.
 
 **Esc or Enter stopped working in the game.**
 The overlay submap is still active (for example after the daemon crashed). Any
-`poe-pc trigger` resets it when the daemon isn't running; `hyprctl dispatch submap reset`
-does the same by hand.
+`poe-pc trigger` resets it when the daemon isn't running; by hand it is
+`hyprctl dispatch 'hl.dsp.submap("reset")'` on Hyprland 0.57+ and
+`hyprctl dispatch submap reset` on older versions.
 
 **"another poe-pc daemon is already running".**
-Only one daemon runs per session. If you use the systemd unit, remove the `exec-once` line
-from `poe-pc.conf` or don't enable the unit.
+Only one daemon runs per session; the second one exits (status 0). If you use the systemd
+unit, run `poe-pc setup` again (or `poe-pc setup --no-autostart`) so Hyprland doesn't start
+a second one.
 
 ## Terms of service
 

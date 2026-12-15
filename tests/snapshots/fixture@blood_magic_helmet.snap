@@ -4,6 +4,12 @@ expression: value
 ---
 {
   "category": "armour.helmet",
+  "derived": {
+    "energy_shield": 32.0,
+    "energy_shield_q20": 38.4,
+    "evasion": 63.0,
+    "evasion_q20": 75.6
+  },
   "item": {
     "base_type": "Face Mask",
     "corrupted": false,

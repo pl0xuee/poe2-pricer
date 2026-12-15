@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "map.tablet",
+  "derived": {},
   "item": {
     "base_type": "Delirium Precursor Tablet",
     "corrupted": true,

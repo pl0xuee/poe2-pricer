@@ -19,6 +19,7 @@ impl PasteWindow {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some("poe-pc"));
         window.set_default_size(520, 720);
+        window.add_css_class("poe-window");
 
         let (r1, r2) = (requests.clone(), requests.clone());
         let card = Card::new(CardCallbacks {
@@ -43,6 +44,7 @@ impl PasteWindow {
         ));
         hint.set_xalign(0.0);
         hint.set_wrap(true);
+        hint.add_css_class("paste-hint");
         outer.append(&hint);
 
         let text = gtk::TextView::new();

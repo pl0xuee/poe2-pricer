@@ -4,6 +4,12 @@ expression: value
 ---
 {
   "category": "armour.helmet",
+  "derived": {
+    "armour": 174.0,
+    "armour_q20": 191.6,
+    "energy_shield": 60.0,
+    "energy_shield_q20": 66.1
+  },
   "item": {
     "base_type": "Divine Crown",
     "corrupted": false,

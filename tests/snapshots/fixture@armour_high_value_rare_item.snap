@@ -4,6 +4,10 @@ expression: value
 ---
 {
   "category": "armour.chest",
+  "derived": {
+    "armour": 3075.0,
+    "armour_q20": 3075.0
+  },
   "item": {
     "base_type": "Soldier Cuirass",
     "corrupted": false,

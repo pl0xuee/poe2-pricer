@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use poe_pc::model::{AffixKind, Item, ItemMod, ModSource, Rarity};
 use poe_pc::parser::stats::split_option;
-use poe_pc::parser::{ParseContext, ParseError, parse_item};
+use poe_pc::parser::{ParseContext, ParseError, derived_stats, parse_item};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -162,7 +162,6 @@ fn non_items_are_rejected() {
         "hello world",
         "Rarity: Rare\nFoo\nBar",
         "https://www.pathofexile.com/trade2/search/poe2/Standard",
-        &fixture("meta_skill_gem"),
     ] {
         assert_eq!(parse_item(text), Err(ParseError::NotAnItem), "{text:?}");
     }
@@ -383,4 +382,162 @@ fn unmatched_mods_are_kept() {
     assert_eq!(m.stat_id, None);
     assert_eq!(m.stat_value, None);
     assert_eq!(find(&item, "+10 to maximum Life").stat_id.as_deref(), Some("explicit.stat_3299347043"));
+}
+
+/// Minimal plain-copy magic item (flask, charm, tablet, ...) with the given modifier lines.
+fn plain_magic(class: &str, base: &str, mods: &[&str]) -> String {
+    format!(
+        "Item Class: {class}\nRarity: Magic\n{base}\n--------\nItem Level: 80\n--------\n{}\n",
+        mods.join("\n")
+    )
+}
+
+fn stat_of(item: &Item, text: &str) -> (Option<String>, Option<f64>) {
+    let m = find(item, text);
+    (m.stat_id.clone(), m.stat_value)
+}
+
+#[test]
+fn duration_resolves_flask_or_charm() {
+    let flask = enriched(&plain_magic("Life Flasks", "Ultimate Life Flask", &["30% increased Duration"]));
+    assert_eq!(stat_of(&flask, "30% increased Duration"), (Some("explicit.stat_1256719186".into()), Some(30.0)));
+    let flask = enriched(&plain_magic("Mana Flasks", "Ultimate Mana Flask", &["20% reduced Duration"]));
+    assert_eq!(stat_of(&flask, "20% reduced Duration"), (Some("explicit.stat_1256719186".into()), Some(-20.0)));
+    let charm = enriched(&plain_magic("Charms", "Thawing Charm", &["25% increased Duration"]));
+    assert_eq!(stat_of(&charm, "25% increased Duration"), (Some("explicit.stat_2541588185".into()), Some(25.0)));
+}
+
+#[test]
+fn mana_on_kill_resolves_jewel_or_shield() {
+    let line = "Recover 2% of maximum Mana on Kill";
+    let jewel = enriched(&plain_magic("Jewels", "Sapphire", &[line]));
+    assert_eq!(stat_of(&jewel, line), (Some("explicit.stat_1604736568".into()), Some(2.0)));
+    let shield = enriched(&plain_rare("Shields", "Tower Shield", &[line]));
+    assert_eq!(stat_of(&shield, line), (Some("explicit.stat_1030153674".into()), Some(2.0)));
+    // The rune group only has the plain stat.
+    let rune = enriched(&plain_rare("Shields", "Tower Shield", &["Recover 2% of maximum Mana on Kill (rune)"]));
+    assert_eq!(stat_of(&rune, line).0.as_deref(), Some("rune.stat_1030153674"));
+}
+
+#[test]
+fn tablet_strongbox_resolves_overseer() {
+    let line = "Map contains an additional Strongbox";
+    let overseer = enriched(&plain_magic("Tablet", "Overseer Tablet", &[line]));
+    assert_eq!(stat_of(&overseer, line), (Some("explicit.stat_3040603554".into()), Some(1.0)));
+    let other = enriched(&plain_magic("Tablet", "Precursor Tablet", &[line]));
+    assert_eq!(stat_of(&other, line), (Some("explicit.stat_3240183538".into()), Some(1.0)));
+    let plural = enriched(&plain_magic("Tablet", "Precursor Tablet", &["Map contains 2 additional Strongboxes"]));
+    assert_eq!(
+        stat_of(&plural, "Map contains 2 additional Strongboxes"),
+        (Some("explicit.stat_3240183538".into()), Some(2.0))
+    );
+}
+
+#[test]
+fn game_text_variants_match_trade_text() {
+    let cases: &[(&str, &str, &str, f64)] = &[
+        // No-number forms of "#% chance to ..." stats.
+        ("Rings", "Always Poison on Hit", "explicit.stat_795138349", 100.0),
+        ("Rings", "Blind Enemies on Hit", "explicit.stat_2221570601", 100.0),
+        ("Rings", "Gain a Power Charge on Critical Hit", "explicit.stat_3814876985", 100.0),
+        // "No X" = -100% increased X.
+        ("Rings", "No Physical Damage", "explicit.stat_1509134228", -100.0),
+        ("Rings", "No Strength Requirement", "explicit.stat_295075366", -100.0),
+        // slower/faster and Lose/Gain/Recover: value negated.
+        ("Rings", "10% slower Curse Activation", "explicit.stat_1104825894", -10.0),
+        ("Rings", "Lose 5 Mana when you Block", "explicit.stat_2122183138", -5.0),
+        ("Rings", "Lose 3 Life per enemy killed", "explicit.stat_3695891184", -3.0),
+        ("Rings", "Lose 2% of maximum Life on Kill", "explicit.stat_2023107756", -2.0),
+        // Flask wording.
+        ("Life Flasks", "25% increased Charges per use. -1% to this value when used", "explicit.stat_388617051", 25.0),
+        // Tablet "in your Maps" wording.
+        ("Tablet", "12% increased Rarity of Items found in your Maps", "explicit.stat_2306002879", 12.0),
+        ("Tablet", "Breaches in your Maps open and close 20% slower", "explicit.stat_2504358770", -20.0),
+    ];
+    for (class, line, id, value) in cases {
+        let item = enriched(&plain_magic(class, "Test Base", &[line]));
+        assert_eq!(stat_of(&item, line), (Some((*id).to_string()), Some(*value)), "{line}");
+    }
+}
+
+#[test]
+fn meta_gem_without_item_class_parses() {
+    let item = enriched(&fixture("meta_skill_gem"));
+    assert_eq!(item.item_class, "Skill Gems");
+    assert_eq!(item.rarity, Rarity::Gem);
+    assert_eq!(item.base_type, "Mirage Archer");
+    assert_eq!(item.gem_level, Some(14));
+    assert_eq!(ctx().bases.category_for(&item).as_deref(), Some("gem.metagem"));
+    assert!(item.raw.starts_with("Rarity: Gem"), "raw text is kept as copied");
+
+    let support = "Rarity: Gem\nMagnified Area I\n--------\nSupport, AoE\nLevel: 1\n--------\nSupports any skill.";
+    let item = parse_item(support).unwrap();
+    assert_eq!(item.item_class, "Support Gems");
+    assert_eq!(ctx().bases.category_for(&item).as_deref(), Some("gem.supportgem"));
+
+    // Other text without an Item Class line is still rejected.
+    for text in ["Rarity: Rare\nFoo\nBar", "Rarity: Gem\nA\nB\nC\nD", "Rarity: Gem"] {
+        assert_eq!(parse_item(text), Err(ParseError::NotAnItem), "{text:?}");
+    }
+}
+
+#[test]
+fn weapon_dps_is_computed() {
+    let item = parse_item(&fixture("high_damage_rare_item")).unwrap();
+    let d = derived_stats(&item);
+    assert_eq!(d.physical, Some((414.0, 1043.0)));
+    assert_eq!(d.aps, Some(2.07));
+    assert_eq!(d.crit, Some(5.0));
+    // avg(414, 1043) × 2.07 = 1507.995
+    assert_eq!(d.pdps, Some(1508.0));
+    assert_eq!(d.edps, None);
+    assert_eq!(d.dps, Some(1508.0));
+    // Quality 29% is above 20: the normalised value is unchanged.
+    assert_eq!(d.pdps_q20, Some(1508.0));
+    assert_eq!(d.armour, None);
+
+    // Elemental damage: several comma-separated ranges, plus per-element lines.
+    let wand = "Item Class: Bows\nRarity: Rare\nX\nShortbow\n--------\nQuality: +10%\n\
+                Physical Damage: 10-20\nElemental Damage: 27-36 (fire), 9-13 (cold)\n\
+                Lightning Damage: 5-82 (lightning)\nChaos Damage: 10-30 (augmented)\n\
+                Critical Hit Chance: 5.00%\nAttacks per Second: 1.50 (augmented)\n--------\nItem Level: 80";
+    let d = derived_stats(&parse_item(wand).unwrap());
+    assert_eq!(d.pdps, Some(22.5));
+    // (31.5 + 11 + 43.5) × 1.5 = 129
+    assert_eq!(d.edps, Some(129.0));
+    assert_eq!(d.cdps, Some(30.0));
+    assert_eq!(d.dps, Some(181.5));
+    // Physical scaled from 10% to 20% quality: 22.5 × 1.2 / 1.1.
+    assert_eq!(d.pdps_q20, Some(24.5));
+    assert_eq!(d.dps_q20, Some(183.5));
+}
+
+#[test]
+fn armour_defences_are_computed() {
+    let item = parse_item(&fixture("armour_high_value_rare_item")).unwrap();
+    let d = derived_stats(&item);
+    assert_eq!(d.armour, Some(3075.0));
+    assert_eq!(d.armour_q20, Some(3075.0));
+    assert_eq!(d.evasion, None);
+    assert_eq!(d.energy_shield, None);
+    assert_eq!(d.pdps, None);
+
+    let text = "Item Class: Shields\nRarity: Rare\nX\nTower Shield\n--------\nQuality: +5%\n\
+                Block chance: 25%\nArmour: 1,050 (augmented)\nEvasion Rating: 210\nEnergy Shield: 42\n\
+                --------\nItem Level: 80";
+    let d = derived_stats(&parse_item(text).unwrap());
+    assert_eq!(d.block, Some(25.0));
+    assert_eq!(d.armour, Some(1050.0));
+    // Normalised to 20% quality: 1050 × 1.2 / 1.05 = 1200.
+    assert_eq!(d.armour_q20, Some(1200.0));
+    assert_eq!(d.evasion_q20, Some(240.0));
+    assert_eq!(d.energy_shield_q20, Some(48.0));
+
+    // Corrupted items cannot gain quality: no normalisation.
+    let d = derived_stats(&parse_item(&format!("{text}\n--------\nCorrupted")).unwrap());
+    assert_eq!(d.armour_q20, Some(1050.0));
+
+    let sceptre = "Item Class: Sceptres\nRarity: Rare\nX\nRattling Sceptre\n--------\nSpirit: 152 (augmented)\n\
+                   --------\nItem Level: 80";
+    assert_eq!(derived_stats(&parse_item(sceptre).unwrap()).spirit, Some(152.0));
 }

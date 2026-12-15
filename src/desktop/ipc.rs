@@ -16,6 +16,23 @@ pub const TRIGGER_TIMEOUT: Duration = Duration::from_secs(2);
 pub const MAX_LINE: usize = 1024 * 1024;
 /// An idle connection is dropped after this long without a complete line.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Ping timeout when probing whether a daemon owns the socket.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Answer to `Command::Ping`.
+pub fn ping_reply() -> Reply {
+    Reply { ok: true, message: Some(format!("poe-pc {}", env!("CARGO_PKG_VERSION"))), not_an_item: false }
+}
+
+/// Does a Ping result mean a daemon owns the socket? A timeout or garbled answer counts as
+/// running (busy or confused, but listening); only "nothing listens" means not running.
+pub fn ping_means_running(r: &Result<Reply, IpcError>) -> bool {
+    match r {
+        Ok(_) => true,
+        Err(IpcError::Timeout(_) | IpcError::Protocol(_)) => true,
+        Err(_) => false,
+    }
+}
 
 /// A command received by the server, with the channel to answer on.
 pub type Request = (Command, oneshot::Sender<Reply>);
@@ -89,8 +106,9 @@ pub struct IpcServer {
 }
 
 impl IpcServer {
-    /// Bind `path`. An existing socket file is probed first: if a daemon answers Ping we
-    /// refuse to start, otherwise the stale file is removed. Non-socket files are never
+    /// Bind `path`. An existing socket file is probed first: it is removed only when nothing
+    /// listens on it (connection refused). A daemon that answers, accepts but answers slowly,
+    /// or answers garbage owns the socket and we refuse to start. Non-socket files are never
     /// removed.
     pub async fn bind(path: &Path) -> Result<Self, IpcError> {
         match std::fs::symlink_metadata(path) {
@@ -98,11 +116,11 @@ impl IpcServer {
                 if !meta.file_type().is_socket() {
                     return Err(IpcError::NotASocket(path.display().to_string()));
                 }
-                match send(path, &Command::Ping, Duration::from_secs(1)).await {
-                    // Any reply at all means a live daemon owns the socket.
-                    Ok(_) => {
+                match send(path, &Command::Ping, PROBE_TIMEOUT).await {
+                    Ok(_) | Err(IpcError::Timeout(_) | IpcError::Protocol(_)) => {
                         return Err(IpcError::AlreadyRunning(path.display().to_string()));
                     }
+                    Err(e @ IpcError::Io(_)) => return Err(e),
                     Err(e) => {
                         tracing::info!("removing stale socket {} ({e})", path.display());
                         match std::fs::remove_file(path) {
@@ -178,8 +196,7 @@ async fn handle_conn(stream: UnixStream, requests: mpsc::Sender<Request>) -> std
             return Ok(());
         }
         if buf.len() > MAX_LINE {
-            let reply = Reply { ok: false, message: Some("request too large".into()) };
-            write_reply(&mut wr, &reply).await?;
+            write_reply(&mut wr, &failure("request too large")).await?;
             return Ok(());
         }
         let line = String::from_utf8_lossy(&buf);
@@ -188,21 +205,25 @@ async fn handle_conn(stream: UnixStream, requests: mpsc::Sender<Request>) -> std
             continue;
         }
         let reply = match serde_json::from_str::<Command>(line) {
-            Err(e) => Reply { ok: false, message: Some(format!("invalid command: {e}")) },
+            Err(e) => failure(format!("invalid command: {e}")),
+            // Answered here, not by the core: a busy core (mid-check) must still count as
+            // running for a second daemon or `poe-pc setup`.
+            Ok(Command::Ping) => ping_reply(),
             Ok(cmd) => {
                 let (tx, rx) = oneshot::channel();
                 if requests.send((cmd, tx)).await.is_err() {
-                    Reply { ok: false, message: Some("daemon is shutting down".into()) }
+                    failure("daemon is shutting down")
                 } else {
-                    rx.await.unwrap_or(Reply {
-                        ok: false,
-                        message: Some("daemon dropped the request".into()),
-                    })
+                    rx.await.unwrap_or_else(|_| failure("daemon dropped the request"))
                 }
             }
         };
         write_reply(&mut wr, &reply).await?;
     }
+}
+
+fn failure(message: impl Into<String>) -> Reply {
+    Reply { ok: false, message: Some(message.into()), not_an_item: false }
 }
 
 async fn write_reply(
@@ -226,7 +247,7 @@ mod tests {
                     Command::CheckText { text } => Some(format!("len {}", text.len())),
                     other => Some(format!("{other:?}")),
                 };
-                let _ = reply.send(Reply { ok: true, message });
+                let _ = reply.send(Reply { ok: true, message, not_an_item: false });
             }
         });
     }
@@ -245,9 +266,9 @@ mod tests {
             drop(server);
         });
         let r = send(&path, &Command::Ping, TRIGGER_TIMEOUT).await.unwrap();
-        assert_eq!(r, Reply { ok: true, message: Some("pong".into()) });
-        let r = send(&path, &Command::Check, TRIGGER_TIMEOUT).await.unwrap();
-        assert_eq!(r.message.as_deref(), Some("Check"));
+        assert_eq!(r, ping_reply());
+        let r = send(&path, &Command::Check { forward: Some("CTRL, E".into()) }, TRIGGER_TIMEOUT).await.unwrap();
+        assert_eq!(r.message.as_deref(), Some(r#"Check { forward: Some("CTRL, E") }"#));
         let text = "Item Class: Rings\n".repeat(200);
         let r = send(&path, &Command::CheckText { text: text.clone() }, TRIGGER_TIMEOUT)
             .await
@@ -280,7 +301,7 @@ mod tests {
         assert!(!r.ok);
         assert!(r.message.unwrap().starts_with("invalid command"));
         let r: Reply = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!(r.message.as_deref(), Some("pong"));
+        assert_eq!(r.message.as_deref(), ping_reply().message.as_deref());
         let r: Reply = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
         assert_eq!(r.message.as_deref(), Some("Close"));
     }
@@ -295,6 +316,37 @@ mod tests {
         let err = send(&path, &Command::Ping, TRIGGER_TIMEOUT).await.unwrap_err();
         assert!(matches!(err, IpcError::NotRunning { .. }), "{err}");
         let _server = IpcServer::bind(&path).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn busy_daemon_socket_is_not_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        // A live daemon whose answer takes longer than the probe (e.g. mid-check).
+        let listener = UnixListener::bind(&path).unwrap();
+        let err = IpcServer::bind(&path).await.err().expect("second bind must fail");
+        assert!(matches!(err, IpcError::AlreadyRunning(_)), "{err}");
+        assert!(path.exists(), "the live daemon's socket was unlinked");
+        // The probe really reached the original listener (it is still bound to that path).
+        let accepted = tokio::time::timeout(Duration::from_secs(1), listener.accept()).await;
+        assert!(matches!(accepted, Ok(Ok(_))), "{accepted:?}");
+        assert!(ping_means_running(&Err(IpcError::Timeout(PROBE_TIMEOUT))));
+        assert!(!ping_means_running(&Err(IpcError::NotRunning {
+            path: "x".into(),
+            source: std::io::ErrorKind::ConnectionRefused.into(),
+        })));
+    }
+
+    #[tokio::test]
+    async fn ping_is_answered_while_the_core_is_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        let server = IpcServer::bind(&path).await.unwrap();
+        // A core that never answers anything.
+        let (tx, _rx) = mpsc::channel(8);
+        tokio::spawn(async move { server.serve(tx).await });
+        let r = send(&path, &Command::Ping, Duration::from_millis(500)).await.unwrap();
+        assert_eq!(r, ping_reply());
     }
 
     #[tokio::test]
@@ -323,12 +375,20 @@ mod tests {
 
     #[test]
     fn wire_format() {
-        assert_eq!(serde_json::to_string(&Command::Check).unwrap(), r#"{"cmd":"check"}"#);
+        let check = Command::Check { forward: None };
+        assert_eq!(serde_json::to_string(&check).unwrap(), r#"{"cmd":"check"}"#);
+        assert_eq!(serde_json::from_str::<Command>(r#"{"cmd":"check"}"#).unwrap(), check);
+        assert_eq!(
+            serde_json::from_str::<Command>(r#"{"cmd":"details","forward":"SUPER, P"}"#).unwrap(),
+            Command::Details { forward: Some("SUPER, P".into()) }
+        );
+        let no_item = Reply { ok: false, message: None, not_an_item: true };
+        assert_eq!(serde_json::to_string(&no_item).unwrap(), r#"{"ok":false,"message":null,"not_an_item":true}"#);
         assert_eq!(
             serde_json::from_str::<Command>(r#"{"cmd":"check_text","text":"x"}"#).unwrap(),
             Command::CheckText { text: "x".into() }
         );
         let r: Reply = serde_json::from_str(r#"{"ok":true}"#).unwrap();
-        assert_eq!(r, Reply { ok: true, message: None });
+        assert_eq!(r, Reply { ok: true, message: None, not_an_item: false });
     }
 }

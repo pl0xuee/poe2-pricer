@@ -127,6 +127,10 @@ pub struct StatFilter {
     pub enabled: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
+    /// The item's value for this stat (summed roll or pseudo total) that `min`/`max` were
+    /// derived from; lets widening recompute bounds from the roll instead of the rounded bound.
+    #[serde(default)]
+    pub value: Option<f64>,
 }
 
 /// Everything needed to build one trade search. Produced by `Engine::plan`, editable in

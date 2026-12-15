@@ -4,6 +4,19 @@ expression: value
 ---
 {
   "category": "weapon.bow",
+  "derived": {
+    "aps": 1.2,
+    "crit": 5.0,
+    "dps": 161.4,
+    "dps_q20": 173.0,
+    "edps": 103.2,
+    "pdps": 58.2,
+    "pdps_q20": 69.8,
+    "physical": [
+      36.0,
+      61.0
+    ]
+  },
   "item": {
     "base_type": "Rider Bow",
     "corrupted": false,

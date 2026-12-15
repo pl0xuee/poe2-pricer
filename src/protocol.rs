@@ -8,10 +8,18 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
-    /// Copy the hovered item and show the compact overlay.
-    Check,
-    /// Copy the hovered item (or reuse the shown one) and open the details view.
-    Details,
+    /// Copy the hovered item and show the compact overlay. `forward` is the hotkey ("MODS,
+    /// KEY") that fired the bind, passed on to non-game windows; None = `hotkey_check`.
+    Check {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forward: Option<String>,
+    },
+    /// Copy the hovered item (or reuse the shown one) and open the details view. `forward`
+    /// as for `Check`; None = `hotkey_details`.
+    Details {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forward: Option<String>,
+    },
     /// Close the overlay.
     Close,
     /// Price this text directly (used by tests and `poe-pc trigger --text`).
@@ -24,6 +32,9 @@ pub struct Reply {
     pub ok: bool,
     #[serde(default)]
     pub message: Option<String>,
+    /// Set on failure when the text was not a Path of Exile 2 item (`trigger` exits 2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_an_item: bool,
 }
 
 /// Where to show the overlay: monitor-local logical coordinates of the cursor.
@@ -41,16 +52,19 @@ pub struct Anchor {
 /// Core → UI.
 #[derive(Debug, Clone)]
 pub enum UiEvent {
-    /// Item parsed, pricing in progress. Show compact card with spinner.
-    Loading { item: Box<Item>, anchor: Option<Anchor> },
+    /// Item parsed, pricing in progress. Show compact card with spinner. `seq` numbers the
+    /// showing (see `UiRequest::Closed`).
+    Loading { item: Box<Item>, anchor: Option<Anchor>, seq: u64 },
     /// Pricing finished (also sent after a details-view re-search).
     Result { item: Box<Item>, plan: Box<QueryPlan>, result: Box<PriceResult> },
     /// Pricing failed or was rate limited. `retry_after_s` set when rate limited.
     Error { message: String, retry_after_s: Option<u64> },
-    /// Short message with no item (e.g. "No item under cursor").
-    Toast { message: String, anchor: Option<Anchor> },
+    /// Short message with no item (e.g. "No item under cursor"). `seq` as for `Loading`.
+    Toast { message: String, anchor: Option<Anchor>, seq: u64 },
     /// Switch the current card to details mode (keyboard exclusive).
     ShowDetails,
+    /// The core already closed the card (pricing cancelled, submap left); the UI hides it
+    /// without answering `Closed`.
     Close,
 }
 
@@ -63,8 +77,10 @@ pub enum UiRequest {
     CheckText { text: String },
     /// Open a URL in the default browser (core runs `xdg-open`).
     OpenUrl { url: String },
-    /// Overlay was closed by the user or timeout; core leaves the Hyprland submap.
-    Closed,
+    /// Overlay was closed by the user or timeout; core leaves the Hyprland submap. `seq` is
+    /// the one of the last `Loading`/`Toast` the UI saw: a `Closed` that crossed a newer
+    /// showing (sent before the UI got it) is stale and ignored by the core.
+    Closed { seq: u64 },
     /// UI entered details mode (keyboard exclusive); core leaves the submap.
     DetailsOpened,
 }

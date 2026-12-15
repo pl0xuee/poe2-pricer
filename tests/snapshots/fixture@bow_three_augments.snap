@@ -4,6 +4,19 @@ expression: value
 ---
 {
   "category": "weapon.bow",
+  "derived": {
+    "aps": 1.27,
+    "crit": 8.45,
+    "dps": 610.2,
+    "dps_q20": 610.2,
+    "edps": 88.3,
+    "pdps": 522.0,
+    "pdps_q20": 522.0,
+    "physical": [
+      288.0,
+      534.0
+    ]
+  },
   "item": {
     "base_type": "Obliterator Bow",
     "corrupted": true,

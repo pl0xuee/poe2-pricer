@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "currency",
+  "derived": {},
   "item": {
     "base_type": "Exalted Orb",
     "corrupted": false,

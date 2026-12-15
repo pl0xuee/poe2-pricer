@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "map.waystone",
+  "derived": {},
   "item": {
     "base_type": "Waystone (Tier 14)",
     "corrupted": false,

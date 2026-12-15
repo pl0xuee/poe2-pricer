@@ -13,7 +13,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "quality_min": null,
     "gem_level_min": null,
     "sockets_min": null,
-    "corrupted": null,
+    "corrupted": false,
     "filters": [],
     "count_min": null,
     "listing_status": "online"
@@ -21,6 +21,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
   "body": {
     "query": {
       "filters": {
+        "misc_filters": {
+          "filters": {
+            "corrupted": {
+              "option": "false"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "rarity": {

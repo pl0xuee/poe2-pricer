@@ -77,7 +77,11 @@ const HELP_TEXT_PREFIXES: &[&str] = &[
 pub fn parse(text: &str) -> Result<Item, ParseError> {
     let raw = normalize(text);
     if !raw.starts_with(ITEM_CLASS) {
-        return Err(ParseError::NotAnItem);
+        // Some gem copies (meta gems) lack the "Item Class:" line: infer it.
+        let class = missing_gem_class(&raw).ok_or(ParseError::NotAnItem)?;
+        let mut item = parse(&format!("{ITEM_CLASS} {class}\n{raw}"))?;
+        item.raw = raw;
+        return Ok(item);
     }
 
     let mut sections = split_sections(&raw);
@@ -101,6 +105,22 @@ pub fn parse(text: &str) -> Result<Item, ParseError> {
     let body = classify_sections(&sections, &item);
     apply_sections(&mut item, &sections, &body);
     Ok(item)
+}
+
+/// Item class for a gem copy that starts with "Rarity: Gem" instead of "Item Class:"
+/// (Exiled Exchange 2's `isItemMissingItemClass`: a name plate of 2-3 lines). "Support Gems"
+/// when the tag line names the Support tag, else "Skill Gems". None for any other text.
+fn missing_gem_class(raw: &str) -> Option<&'static str> {
+    let sections = split_sections(raw);
+    let plate = sections.first()?;
+    if !(2..=3).contains(&plate.len()) || plate[0].trim() != "Rarity: Gem" {
+        return None;
+    }
+    let support = sections
+        .get(1)
+        .and_then(|s| s.first())
+        .is_some_and(|tags| !tags.contains(':') && tags.split(',').any(|t| t.trim() == "Support"));
+    Some(if support { "Support Gems" } else { "Skill Gems" })
 }
 
 /// CRLF → LF, stray CR removed, zero-width spaces removed (gem icon markers), trimmed.

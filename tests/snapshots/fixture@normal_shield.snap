@@ -4,6 +4,13 @@ expression: value
 ---
 {
   "category": "armour.shield",
+  "derived": {
+    "armour": 71.0,
+    "armour_q20": 85.2,
+    "block": 25.0,
+    "evasion": 64.0,
+    "evasion_q20": 76.8
+  },
   "item": {
     "base_type": "Polished Targe",
     "corrupted": false,

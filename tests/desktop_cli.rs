@@ -39,11 +39,13 @@ fn fake_core(mut rx: mpsc::Receiver<Request>) -> mpsc::UnboundedReceiver<Command
     tokio::spawn(async move {
         while let Some((c, reply)) = rx.recv().await {
             let r = match &c {
-                Command::Ping => Reply { ok: true, message: Some("poe-pc test".into()) },
-                Command::CheckText { text } if !text.starts_with("Item Class:") => {
-                    Reply { ok: false, message: Some("not an item".into()) }
+                Command::CheckText { text } if text.trim().is_empty() => {
+                    Reply { ok: false, message: Some("pricing failed".into()), not_an_item: false }
                 }
-                _ => Reply { ok: true, message: None },
+                Command::CheckText { text } if !text.starts_with("Item Class:") => {
+                    Reply { ok: false, message: Some("not an item".into()), not_an_item: true }
+                }
+                _ => Reply { ok: true, message: None, not_an_item: false },
             };
             let _ = seen_tx.send(c);
             let _ = reply.send(r);
@@ -61,17 +63,29 @@ async fn trigger_talks_to_daemon() {
     let mut seen = fake_core(rx);
     tokio::spawn(async move { server.serve(tx).await });
 
+    // Ping is answered by the socket server itself (works while the core is busy).
     let out = run(cmd(rt.path(), home.path()).args(["trigger", "ping"])).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "poe-pc test\n");
-    assert_eq!(seen.recv().await.unwrap(), Command::Ping);
+    assert_eq!(text(&out.stdout), format!("{}\n", poe_pc::desktop::ipc::ping_reply().message.unwrap()));
 
-    for (arg, expect) in [("check", Command::Check), ("details", Command::Details), ("close", Command::Close)] {
+    for (arg, expect) in [
+        ("check", Command::Check { forward: None }),
+        ("details", Command::Details { forward: None }),
+        ("close", Command::Close),
+    ] {
         let out = run(cmd(rt.path(), home.path()).args(["trigger", arg])).await;
         assert!(out.status.success(), "{arg}: {}", text(&out.stderr));
         assert!(out.stdout.is_empty());
         assert_eq!(seen.recv().await.unwrap(), expect);
     }
+
+    // The bind's own hotkey travels with the trigger.
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "check", "--forward", "SUPER, F1"])).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(seen.recv().await.unwrap(), Command::Check { forward: Some("SUPER, F1".into()) });
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "details", "--forward", "CTRL ALT, D"])).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(seen.recv().await.unwrap(), Command::Details { forward: Some("CTRL ALT, D".into()) });
 
     let item = home.path().join("item.txt");
     std::fs::write(&item, "Item Class: Rings\nRarity: Rare\n").unwrap();
@@ -82,11 +96,41 @@ async fn trigger_talks_to_daemon() {
         Command::CheckText { text: "Item Class: Rings\nRarity: Rare\n".into() }
     );
 
-    // Daemon-side failure → exit 1 with its message.
+    // Not an item → exit 2 (README exit codes) with the daemon's message.
     std::fs::write(&item, "hello").unwrap();
     let out = run(cmd(rt.path(), home.path()).args(["trigger", "check", "--text"]).arg(&item)).await;
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("not an item"), "{}", text(&out.stderr));
+    // Other daemon-side failure → exit 1.
+    std::fs::write(&item, "  ").unwrap();
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "check", "--text"]).arg(&item)).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("pricing failed"), "{}", text(&out.stderr));
+}
+
+#[tokio::test]
+async fn forward_is_validated() {
+    let rt = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "close", "--forward", "CTRL, D"])).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("--forward can only be used"), "{}", text(&out.stderr));
+    let out = run(cmd(rt.path(), home.path()).args(["trigger", "check", "--forward", "CTRL D"])).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("MODS, KEY"), "{}", text(&out.stderr));
+}
+
+#[tokio::test]
+async fn parse_of_non_item_file_is_exit_2_without_clipboard_wording() {
+    let rt = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let f = home.path().join("note.txt");
+    std::fs::write(&f, "hello\nworld\n").unwrap();
+    let out = run(cmd(rt.path(), home.path()).arg("parse").arg(&f)).await;
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains("Not a Path of Exile 2 item"), "{err}");
+    assert!(!err.contains("clipboard"), "{err}");
 }
 
 #[tokio::test]

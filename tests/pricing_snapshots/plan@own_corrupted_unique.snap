@@ -20,49 +20,56 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "label": "18% increased Armour, Evasion and Energy Shield",
         "enabled": false,
         "min": 16.0,
-        "max": null
+        "max": null,
+        "value": 18.0
       },
       {
         "stat_id": "explicit.stat_4080418644",
         "label": "+13 to Strength",
         "enabled": false,
         "min": 11.0,
-        "max": null
+        "max": null,
+        "value": 13.0
       },
       {
         "stat_id": "explicit.stat_328541901",
         "label": "+17 to Intelligence",
         "enabled": false,
         "min": 15.0,
-        "max": null
+        "max": null,
+        "value": 17.0
       },
       {
         "stat_id": "explicit.stat_737908626",
         "label": "21% increased Critical Hit Chance for Spells",
         "enabled": false,
         "min": 18.0,
-        "max": null
+        "max": null,
+        "value": 21.0
       },
       {
         "stat_id": "explicit.stat_2801937280",
         "label": "Blood Magic",
         "enabled": false,
         "min": null,
-        "max": null
+        "max": null,
+        "value": null
       },
       {
         "stat_id": "explicit.stat_53045048",
         "label": "+21 to Evasion Rating",
         "enabled": false,
         "min": 18.0,
-        "max": null
+        "max": null,
+        "value": 21.0
       },
       {
         "stat_id": "explicit.stat_4052037485",
         "label": "+11 to maximum Energy Shield",
         "enabled": false,
         "min": 9.0,
-        "max": null
+        "max": null,
+        "value": 11.0
       }
     ],
     "count_min": null,

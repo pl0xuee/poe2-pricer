@@ -4,6 +4,18 @@ expression: value
 ---
 {
   "category": "weapon.talisman",
+  "derived": {
+    "aps": 1.25,
+    "crit": 15.95,
+    "dps": 99.4,
+    "dps_q20": 119.3,
+    "pdps": 99.4,
+    "pdps_q20": 119.3,
+    "physical": [
+      60.0,
+      99.0
+    ]
+  },
   "item": {
     "base_type": "Spiny Talisman",
     "corrupted": false,

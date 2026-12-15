@@ -23,6 +23,8 @@ mod overlay;
 // normal test binary does not link GTK at all (see smoke.rs).
 #[cfg(all(test, poe_pc_display_tests))]
 mod smoke;
+#[cfg(all(test, poe_pc_display_tests))]
+mod showcase;
 mod window;
 
 use std::cell::RefCell;

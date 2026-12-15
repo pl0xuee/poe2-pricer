@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "weapon.wand",
+  "derived": {},
   "item": {
     "base_type": "Volatile Wand",
     "corrupted": false,

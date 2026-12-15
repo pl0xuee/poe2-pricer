@@ -13,7 +13,10 @@ use std::time::Duration;
 use gtk::glib;
 use gtk::prelude::*;
 
+use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
+
 use super::card::{Card, CardCallbacks, CardKind};
+use super::overlay::Overlay;
 use crate::config::Config;
 use crate::model::*;
 use crate::protocol::{Anchor, UiEvent, UiRequest};
@@ -48,6 +51,7 @@ fn plan() -> QueryPlan {
         enabled,
         min,
         max: None,
+        value: None,
     };
     QueryPlan {
         league: "Standard".into(),
@@ -218,12 +222,219 @@ fn card_editor_flow() {
     pump(50);
 }
 
+/// Count rule line + spin button, Enter-to-search, outlier rows.
+fn card_count_flow() {
+    let searches: Rc<RefCell<Vec<QueryPlan>>> = Rc::default();
+    let s = searches.clone();
+    let card = Card::new(CardCallbacks {
+        on_details: Box::new(|c: &Card| {
+            c.set_details(true);
+        }),
+        on_open_url: Box::new(|_| {}),
+        on_search: Box::new(move |_, p| s.borrow_mut().push(*p)),
+    });
+    let win = gtk::Window::new();
+    win.set_child(Some(&card.root));
+    win.present();
+    let it = item("raw-count");
+    let mut base = plan();
+    // Planner output for 3 mods: 2 of 3; the 4th unchecked.
+    base.filters[2].enabled = true;
+    base.filters.push(StatFilter {
+        stat_id: "explicit.stat_d".into(),
+        label: "+50 to Strength".into(),
+        enabled: false,
+        min: Some(50.0),
+        max: None,
+    });
+    base.count_min = Some(2);
+    let mut r = result();
+    r.plan = Some(base.clone());
+    card.show_result(&it, &base, &r);
+    card.set_details(true);
+    let (_, entries, checks, _, _, _) = card.test_widgets();
+    let (rule, spin) = card.test_count_widgets();
+    assert_eq!(rule.text(), "At least 2 of 3 checked mods must match");
+    assert!(spin.is_visible());
+    assert_eq!(spin.value_as_int(), 2);
+
+    // Checking a 4th mod recounts (and says so) instead of keeping "2".
+    checks[3].set_active(true);
+    assert_eq!(rule.text(), "At least 3 of 4 checked mods must match");
+    assert_eq!(spin.value_as_int(), 3);
+    // The user asks for all of them.
+    spin.set_value(4.0);
+    assert_eq!(rule.text(), "All 4 checked mods must match");
+
+    // Enter in a min entry runs the search with what the editor shows.
+    entries[3].emit_activate();
+    assert_eq!(searches.borrow().len(), 1, "Enter searches");
+    let sent = searches.borrow()[0].clone();
+    assert!(sent.filters[3].enabled);
+    assert_eq!(sent.count_min, None, "all checked must match");
+
+    // Enter in the item level entry too (after the in-flight search ends).
+    card.show_error("Rate limited", None);
+    card.test_ilvl_entry().emit_activate();
+    assert_eq!(searches.borrow().len(), 2, "Enter in item level searches");
+
+    // Outliers below the range low are marked.
+    let mut r = result();
+    r.low = Some(price(9.0, "exalted"));
+    card.show_result(&it, &plan(), &r);
+    let rows = card.test_listings();
+    let first = rows.first_child().expect("listing row");
+    assert!(first.has_css_class("outlier"), "0.3 ex < 9 ex low is ignored");
+    let second = first.next_sibling().expect("second row");
+    assert!(!second.has_css_class("outlier"));
+    win.destroy();
+    pump(50);
+}
+
+/// Overlay driven directly (no feeder thread): trade button, keyboard modes, placement.
+fn overlay_direct_flow() {
+    let app = gtk::Application::new(
+        Some("dev.poe-pc.SmokeDirect"),
+        gtk::gio::ApplicationFlags::NON_UNIQUE,
+    );
+    app.register(None::<&gtk::gio::Cancellable>)
+        .expect("register app");
+    let (rq_tx, rq_rx) = async_channel::unbounded::<UiRequest>();
+    let o = Overlay::new(&app, 8, rq_tx);
+    let win = o.window();
+    let drain = || {
+        let mut v = Vec::new();
+        while let Ok(r) = rq_rx.try_recv() {
+            v.push(kind(&r));
+        }
+        v
+    };
+    let low = Anchor {
+        monitor: Some("HEADLESS-1".into()),
+        x: 400,
+        y: 850,
+        monitor_width: 1920,
+        monitor_height: 1080,
+    };
+    let it = Box::new(item("raw-direct"));
+
+    // Loading low on the screen goes above the cursor, and the result stays there.
+    o.handle(UiEvent::Loading {
+        item: it.clone(),
+        anchor: Some(low.clone()),
+        seq: 11,
+    });
+    pump(300);
+    let top_loading = win.margin(Edge::Top);
+    let h_loading = win.height();
+    assert!(
+        top_loading + h_loading <= 850 - 16,
+        "loading card above the cursor: top {top_loading} h {h_loading}"
+    );
+    shot("10_loading_low");
+    o.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+    });
+    pump(300);
+    let (top, h) = (win.margin(Edge::Top), win.height());
+    assert!(h > h_loading);
+    assert_eq!(top + h, 850 - 16, "result still above the cursor, no jump");
+    shot("11_result_low");
+
+    // Open trade site: OpenUrl, then the card closes and releases everything.
+    let card = o.test_card();
+    card.test_trade_button().emit_clicked();
+    pump(100);
+    assert_eq!(drain(), vec![Req::OpenUrl, Req::Closed(11)]);
+    assert!(!win.is_visible());
+
+    // Same from details mode: the exclusive keyboard grab is dropped.
+    o.handle(UiEvent::Loading {
+        item: it.clone(),
+        anchor: Some(low.clone()),
+        seq: 12,
+    });
+    o.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+    });
+    o.handle(UiEvent::ShowDetails);
+    pump(300);
+    assert_eq!(win.keyboard_mode(), KeyboardMode::Exclusive);
+    shot("12_details_toggles");
+    assert_eq!(drain(), vec![Req::DetailsOpened]);
+    card.test_trade_button().emit_clicked();
+    pump(100);
+    assert_eq!(drain(), vec![Req::OpenUrl, Req::Closed(12)]);
+    assert_eq!(win.keyboard_mode(), KeyboardMode::None);
+    assert!(!win.is_visible());
+
+    // Details with many filters on a 720 px tall monitor: the card fits, Search included.
+    let small = Anchor {
+        monitor: Some("HEADLESS-2".into()),
+        x: 600,
+        y: 300,
+        monitor_width: 1280,
+        monitor_height: 720,
+    };
+    let mut big = plan();
+    for i in 0..14 {
+        big.filters.push(StatFilter {
+            stat_id: format!("explicit.stat_x{i}"),
+            label: format!("+{i}% increased something rather long to wrap a bit"),
+            enabled: i % 2 == 0,
+            min: Some(f64::from(i)),
+            max: None,
+        });
+    }
+    let mut r = result();
+    r.notes = vec![
+        "widened search: 0 results with all mods".into(),
+        "only 3 priced listing(s): low confidence".into(),
+        "ignored 1 suspiciously cheap listing(s) (below half the median)".into(),
+    ];
+    r.plan = Some(big.clone());
+    o.handle(UiEvent::Loading {
+        item: it.clone(),
+        anchor: Some(small),
+        seq: 13,
+    });
+    o.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(big),
+        result: Box::new(r),
+    });
+    o.handle(UiEvent::ShowDetails);
+    pump(500);
+    let (top, h) = (win.margin(Edge::Top), win.height());
+    assert!(top >= 0 && top + h <= 720, "details fit on 720 px: top {top} h {h}");
+    let (search, ..) = card.test_widgets();
+    let b = search
+        .compute_bounds(&win)
+        .expect("search button laid out");
+    assert!(
+        top as f32 + b.y() + b.height() <= 720.0,
+        "Search button on screen: top {top} y {} h {}",
+        b.y(),
+        b.height()
+    );
+    shot("13_details_small_monitor");
+    o.handle(UiEvent::Close);
+    pump(100);
+    assert_eq!(drain(), vec![Req::DetailsOpened], "no Closed echo");
+    win.destroy();
+    pump(50);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Req {
     Search,
     CheckText,
     OpenUrl,
-    Closed,
+    Closed(u64),
     DetailsOpened,
 }
 
@@ -232,7 +443,7 @@ fn kind(r: &UiRequest) -> Req {
         UiRequest::Search { .. } => Req::Search,
         UiRequest::CheckText { .. } => Req::CheckText,
         UiRequest::OpenUrl { .. } => Req::OpenUrl,
-        UiRequest::Closed => Req::Closed,
+        UiRequest::Closed { seq } => Req::Closed(*seq),
         UiRequest::DetailsOpened => Req::DetailsOpened,
     }
 }
@@ -268,7 +479,8 @@ fn overlay_flow() {
         wait(500);
         assert!(send(UiEvent::Loading {
             item: it.clone(),
-            anchor: Some(a1)
+            anchor: Some(a1),
+            seq: 1
         }));
         wait(600);
         shot("01_loading");
@@ -290,13 +502,14 @@ fn overlay_flow() {
         wait(300);
         assert!(send(UiEvent::Close));
         wait(300);
-        assert_eq!(drain(&rq_rx), vec![Req::Closed], "Closed exactly once");
+        assert_eq!(drain(&rq_rx), vec![], "no Closed echo for a core Close");
 
         // Bottom-right of the second monitor: flipped up-left, clamped inside.
         let it2 = Box::new(item("raw-b"));
         assert!(send(UiEvent::Loading {
             item: it2.clone(),
-            anchor: Some(a2)
+            anchor: Some(a2),
+            seq: 2
         }));
         wait(300);
         // Stale result for the old item is ignored while loading.
@@ -329,7 +542,8 @@ fn overlay_flow() {
         shot("06_error_countdown");
         assert!(send(UiEvent::Toast {
             message: "No item under cursor".into(),
-            anchor: None
+            anchor: None,
+            seq: 3
         }));
         wait(500);
         shot("07_toast");
@@ -337,14 +551,15 @@ fn overlay_flow() {
         wait(2300);
         assert_eq!(
             drain(&rq_rx),
-            vec![Req::Closed],
+            vec![Req::Closed(3)],
             "toast auto-closes after 2 s"
         );
 
         // Auto-close after overlay_timeout_s (2 s in this test).
         assert!(send(UiEvent::Loading {
             item: it.clone(),
-            anchor: None
+            anchor: None,
+            seq: 4
         }));
         assert!(send(UiEvent::Result {
             item: it.clone(),
@@ -354,12 +569,13 @@ fn overlay_flow() {
         wait(1000);
         assert_eq!(drain(&rq_rx), vec![]);
         wait(1600);
-        assert_eq!(drain(&rq_rx), vec![Req::Closed], "auto-close after timeout");
+        assert_eq!(drain(&rq_rx), vec![Req::Closed(4)], "auto-close after timeout");
 
         // Result after the user closed: not reopened, no second Closed.
         assert!(send(UiEvent::Loading {
             item: it.clone(),
-            anchor: None
+            anchor: None,
+            seq: 5
         }));
         wait(200);
         assert!(send(UiEvent::Close));
@@ -369,12 +585,29 @@ fn overlay_flow() {
             result: Box::new(result())
         }));
         wait(3000);
-        assert_eq!(drain(&rq_rx), vec![Req::Closed]);
+        assert_eq!(drain(&rq_rx), vec![], "the core closed it: no echo");
         // ...but ShowDetails reuses it (details mode never auto-closes).
         assert!(send(UiEvent::ShowDetails));
         wait(2500);
         shot("08_details_reopened");
         assert_eq!(drain(&rq_rx), vec![Req::DetailsOpened]);
+
+        // An error with no Loading before it (IPC failure, price data unavailable) is shown
+        // even though the last card was closed: it auto-closes, so it was visible.
+        assert!(send(UiEvent::Close));
+        wait(200);
+        assert!(send(UiEvent::Error {
+            message: "Hyprland IPC failed: no socket".into(),
+            retry_after_s: None
+        }));
+        wait(600);
+        shot("08b_error_after_close");
+        wait(1900);
+        assert_eq!(
+            drain(&rq_rx),
+            vec![Req::Closed(5)],
+            "standalone error shown after a close"
+        );
         drop(ev_tx);
         drain(&rq_rx)
     });
@@ -397,6 +630,7 @@ fn window_flow() {
         let _ = ev_tx.send_blocking(UiEvent::Loading {
             item: it.clone(),
             anchor: None,
+            seq: 1,
         });
         let _ = ev_tx.send_blocking(UiEvent::Result {
             item: it,
@@ -417,6 +651,8 @@ fn display_smoke() {
     gtk::init().expect("display available");
     super::load_css();
     card_editor_flow();
+    card_count_flow();
+    overlay_direct_flow();
     overlay_flow();
     window_flow();
 }
