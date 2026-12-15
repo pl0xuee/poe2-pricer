@@ -246,6 +246,7 @@ fn card_count_flow() {
         enabled: false,
         min: Some(50.0),
         max: None,
+        value: None,
     });
     base.count_min = Some(2);
     let mut r = result();
@@ -388,6 +389,7 @@ fn overlay_direct_flow() {
             enabled: i % 2 == 0,
             min: Some(f64::from(i)),
             max: None,
+            value: None,
         });
     }
     let mut r = result();
