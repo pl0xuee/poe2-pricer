@@ -1,0 +1,122 @@
+/* poe-pc overlay + fallback window. Sizes are logical px, so GTK scales them on HiDPI. */
+
+@define-color poepc_bg rgba(16, 17, 22, 0.92);
+@define-color poepc_fg #e8e6e3;
+@define-color poepc_muted #9a968f;
+@define-color poepc_accent #c8aa6e;
+@define-color poepc_border rgba(255, 255, 255, 0.10);
+@define-color poepc_warn #e0a84f;
+@define-color poepc_error #ef6b5b;
+
+/* The layer-shell window itself is invisible; only the card is drawn. */
+window.poe-pc-overlay,
+window.poe-pc-overlay.background {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+.poe-card {
+  background-color: @poepc_bg;
+  color: @poepc_fg;
+  border: 1px solid @poepc_border;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 14px;
+}
+
+.poe-card.toast {
+  padding: 8px 12px;
+}
+
+.poe-card label.title {
+  font-size: 16px;
+  font-weight: bold;
+}
+
+/* Rarity colours (POE palette). */
+.poe-card label.rarity-normal { color: #e8e8e8; }
+.poe-card label.rarity-magic { color: #8888ff; }
+.poe-card label.rarity-rare { color: #ffff77; }
+.poe-card label.rarity-unique { color: #e28a3c; }
+.poe-card label.rarity-currency { color: #c8b98f; }
+.poe-card label.rarity-gem { color: #1ba29b; }
+.poe-card label.rarity-other { color: @poepc_fg; }
+
+.poe-card label.estimate {
+  font-size: 26px;
+  font-weight: bold;
+  color: @poepc_accent;
+}
+
+.poe-card label.range {
+  font-size: 15px;
+}
+
+.poe-card label.muted,
+.poe-card .muted {
+  color: @poepc_muted;
+}
+
+.poe-card label.small {
+  font-size: 12px;
+}
+
+.poe-card label.warning {
+  color: @poepc_warn;
+  font-weight: bold;
+}
+
+.poe-card label.error-text {
+  color: @poepc_error;
+}
+
+.poe-card .listing label.listing-price {
+  font-weight: bold;
+}
+
+.poe-card .listings {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.poe-card separator {
+  background-color: @poepc_border;
+  min-height: 1px;
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+
+.poe-card button {
+  padding: 4px 10px;
+  min-height: 24px;
+}
+
+.poe-card entry {
+  min-height: 24px;
+}
+
+.poe-card entry.error {
+  color: @poepc_error;
+  border-color: @poepc_error;
+  outline-color: @poepc_error;
+}
+
+.poe-card .filter-row {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.poe-card .editor-heading {
+  font-weight: bold;
+  color: @poepc_accent;
+}
+
+/* Fallback window: the paste box. */
+.poe-paste textview,
+.poe-paste textview text {
+  font-family: monospace;
+  font-size: 12px;
+}
