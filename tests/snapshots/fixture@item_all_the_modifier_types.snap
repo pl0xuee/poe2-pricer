@@ -4,6 +4,19 @@ expression: value
 ---
 {
   "category": "weapon.crossbow",
+  "derived": {
+    "aps": 1.89,
+    "crit": 5.0,
+    "dps": 555.7,
+    "dps_q20": 555.7,
+    "edps": 267.4,
+    "pdps": 288.2,
+    "pdps_q20": 288.2,
+    "physical": [
+      74.0,
+      231.0
+    ]
+  },
   "item": {
     "base_type": "Gemini Crossbow",
     "corrupted": true,

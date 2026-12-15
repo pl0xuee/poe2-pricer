@@ -2,13 +2,16 @@
 //!
 //! `parse_item` turns clipboard text (Ctrl+C or Ctrl+Alt+C advanced copy, LF or CRLF) into an
 //! `Item` using text alone. `ParseContext::enrich` then uses trade data tables to resolve magic
-//! base types and match every mod to a trade stat id.
+//! base types and match every mod to a trade stat id. `derived_stats` computes weapon DPS and
+//! armour/evasion/energy shield totals (also normalised to 20% quality) from the properties.
 
+pub mod props;
 pub mod stats;
 pub mod text;
 
 use crate::model::Item;
 
+pub use props::{DerivedStats, derived_stats};
 pub use stats::StatIndex;
 
 #[derive(Debug, thiserror::Error, PartialEq)]

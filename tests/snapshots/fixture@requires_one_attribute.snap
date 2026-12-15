@@ -4,6 +4,10 @@ expression: value
 ---
 {
   "category": "armour.boots",
+  "derived": {
+    "energy_shield": 58.0,
+    "energy_shield_q20": 69.6
+  },
   "item": {
     "base_type": "Dunerunner Sandals",
     "corrupted": false,

@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "gem",
+  "derived": {},
   "item": {
     "base_type": "Uncut Support Gem (Level 5)",
     "corrupted": false,

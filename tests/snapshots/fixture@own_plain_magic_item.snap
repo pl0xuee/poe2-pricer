@@ -4,6 +4,19 @@ expression: value
 ---
 {
   "category": "weapon.twomace",
+  "derived": {
+    "aps": 1.2,
+    "crit": 5.0,
+    "dps": 94.8,
+    "dps_q20": 107.6,
+    "edps": 30.6,
+    "pdps": 64.2,
+    "pdps_q20": 77.0,
+    "physical": [
+      35.0,
+      72.0
+    ]
+  },
   "item": {
     "base_type": "Temple Maul",
     "corrupted": false,

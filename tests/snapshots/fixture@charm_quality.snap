@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "flask.charm",
+  "derived": {},
   "item": {
     "base_type": "Silver Charm",
     "corrupted": false,

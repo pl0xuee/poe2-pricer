@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "gem.metagem",
+  "derived": {},
   "item": {
     "base_type": "Mirage Archer",
     "corrupted": false,

@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "accessory.ring",
+  "derived": {},
   "item": {
     "base_type": "Prismatic Ring",
     "corrupted": false,

@@ -3,5 +3,37 @@ source: tests/parser_fixtures.rs
 expression: value
 ---
 {
-  "error": "clipboard does not contain a Path of Exile 2 item"
+  "category": "gem.metagem",
+  "derived": {},
+  "item": {
+    "base_type": "Mirage Archer",
+    "corrupted": false,
+    "gem_level": 14,
+    "item_class": "Skill Gems",
+    "item_level": null,
+    "map_tier": null,
+    "mirrored": false,
+    "mods": [],
+    "name": null,
+    "properties": [
+      {
+        "augmented": false,
+        "name": "Level",
+        "value": "14"
+      },
+      {
+        "augmented": false,
+        "name": "Reservation",
+        "value": "60 Spirit"
+      }
+    ],
+    "quality": null,
+    "rarity": "Gem",
+    "raw": "<668 bytes>",
+    "sanctified": false,
+    "sockets": 4,
+    "stack_size": null,
+    "unidentified": false,
+    "unmodifiable": false
+  }
 }

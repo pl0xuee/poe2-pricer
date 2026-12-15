@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "accessory.amulet",
+  "derived": {},
   "item": {
     "base_type": "Gold Amulet",
     "corrupted": false,

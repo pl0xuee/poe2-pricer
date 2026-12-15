@@ -4,6 +4,10 @@ expression: value
 ---
 {
   "category": "armour.focus",
+  "derived": {
+    "energy_shield": 44.0,
+    "energy_shield_q20": 52.8
+  },
   "item": {
     "base_type": "Crystal Focus",
     "corrupted": false,

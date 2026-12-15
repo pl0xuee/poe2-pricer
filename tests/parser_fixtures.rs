@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use poe_pc::model::{Item, ModSource};
-use poe_pc::parser::{ParseContext, ParseError, parse_item};
+use poe_pc::parser::{DerivedStats, ParseContext, ParseError, derived_stats, parse_item};
 use serde::Serialize;
 
 fn root() -> PathBuf {
@@ -42,6 +42,7 @@ fn read(p: &Path) -> String {
 #[derive(Serialize)]
 struct Snapshot {
     category: Option<String>,
+    derived: DerivedStats,
     item: Item,
 }
 
@@ -59,7 +60,8 @@ fn fixture_snapshots() {
             let category = ctx().bases.category_for(&item);
             // The raw text is the fixture itself; keep snapshots readable.
             item.raw = format!("<{} bytes>", item.raw.len());
-            Snapshot { category, item }
+            let derived = derived_stats(&item);
+            Snapshot { category, derived, item }
         });
         let value = match result {
             Ok(snap) => serde_json::to_value(&snap).unwrap(),
@@ -110,15 +112,15 @@ fn stat_coverage_at_least_95_percent() {
 }
 
 #[test]
-fn every_fixture_parses_except_known_not_items() {
+fn every_fixture_parses() {
     // meta_skill_gem.txt is ported verbatim from Exiled Exchange 2: that copy lacks the
-    // "Item Class:" line, and our contract is to reject such text as NotAnItem.
+    // "Item Class:" line, which is inferred from the gem name plate.
     for (name, path) in fixtures() {
         let r = parse_item(&read(&path));
-        if name == "meta_skill_gem" {
-            assert_eq!(r.unwrap_err(), ParseError::NotAnItem);
-        } else {
-            assert!(r.is_ok(), "{name}: {r:?}");
-        }
+        assert!(r.is_ok(), "{name}: {r:?}");
     }
+    let gem = parse_enriched(&read(&root().join("tests/fixtures/meta_skill_gem.txt"))).unwrap();
+    assert_eq!(gem.item_class, "Skill Gems");
+    assert_eq!(gem.gem_level, Some(14));
+    assert_eq!(ctx().bases.category_for(&gem).as_deref(), Some("gem.metagem"));
 }

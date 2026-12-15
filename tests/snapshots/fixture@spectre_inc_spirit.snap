@@ -4,6 +4,9 @@ expression: value
 ---
 {
   "category": "weapon.sceptre",
+  "derived": {
+    "spirit": 152.0
+  },
   "item": {
     "base_type": "Shrine Sceptre",
     "corrupted": false,

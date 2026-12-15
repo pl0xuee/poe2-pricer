@@ -4,6 +4,7 @@ expression: value
 ---
 {
   "category": "accessory.belt",
+  "derived": {},
   "item": {
     "base_type": "Ornate Belt",
     "corrupted": false,

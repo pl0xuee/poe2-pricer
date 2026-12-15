@@ -174,6 +174,109 @@ fn swap_polarity(key: &str) -> Option<String> {
     changed.then(|| lines.join("\n"))
 }
 
+/// Trade wordings of a game text that differs from the trade text, with the value
+/// transformed so it compares the same way (Exiled Exchange 2 keeps these as extra
+/// "matchers" per stat). Tried in order after the text itself fails to match:
+/// - "... in your Maps" / "Your Maps contain|have" → "... in Map" / "Map contains|has";
+/// - a trailing ". -1% to this value when used" (flask charges) is dropped;
+/// - "slower" ↔ "faster", value negated;
+/// - "Lose N ..." → "Gain -N ...", "Recover -N ...", "Lose N X when ..." → "-N X gained when ...";
+/// - lines without numbers: "Always X" / "X" → "100% chance to X" (also "100% Global chance
+///   to X"), "No X" → "-100% increased X".
+///
+/// Each rule also applies to the results of the rules before it, so "in your Maps ... slower"
+/// gets both rewrites.
+fn alternative_texts(text: &str) -> Vec<String> {
+    let rules: [fn(&str) -> Vec<String>; 5] = [alt_maps, alt_used_suffix, alt_speed, alt_lose, alt_no_number];
+    let mut out: Vec<String> = vec![text.to_string()];
+    for rule in rules {
+        let new: Vec<String> = out.iter().flat_map(|t| rule(t)).collect();
+        out.extend(new);
+    }
+    out.remove(0);
+    out
+}
+
+fn alt_maps(t: &str) -> Vec<String> {
+    let r = t
+        .replace(" in your Maps", " in Map")
+        .replace("Your Maps contain ", "Map contains ")
+        .replace("Your Maps have ", "Map has ");
+    if r == t { vec![] } else { vec![r] }
+}
+
+fn alt_used_suffix(t: &str) -> Vec<String> {
+    match t.rsplit_once(". ") {
+        Some((head, tail)) if tail.ends_with("to this value when used") => vec![head.to_string()],
+        _ => vec![],
+    }
+}
+
+fn alt_speed(t: &str) -> Vec<String> {
+    let words: Vec<&str> = t.split(' ').collect();
+    let swapped: Vec<&str> = words
+        .iter()
+        .map(|w| match *w {
+            "slower" => "faster",
+            "faster" => "slower",
+            w => w,
+        })
+        .collect();
+    if swapped == words {
+        return vec![];
+    }
+    negate_first_number(&swapped.join(" ")).into_iter().collect()
+}
+
+fn alt_lose(t: &str) -> Vec<String> {
+    let Some(neg) = t.strip_prefix("Lose ").and_then(negate_first_number) else {
+        return vec![];
+    };
+    let mut alts = vec![format!("Gain {neg}"), format!("Recover {neg}")];
+    if let Some((what, cond)) = neg.split_once(" when ") {
+        alts.push(format!("{what} gained when {cond}"));
+    }
+    alts
+}
+
+fn alt_no_number(t: &str) -> Vec<String> {
+    if t.contains('\n') || t.chars().any(|c| c.is_ascii_digit()) {
+        return vec![];
+    }
+    if let Some(rest) = t.strip_prefix("No ") {
+        return vec![format!("-100% increased {rest}")];
+    }
+    let rest = t.strip_prefix("Always ").unwrap_or(t);
+    let mut chars = rest.chars();
+    let lower: String = chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default();
+    vec![
+        format!("100% chance to {rest}"),
+        format!("100% chance to {lower}"),
+        format!("100% Global chance to {rest}"),
+    ]
+}
+
+/// Flip the sign of the first number in `text` ("10% slower" → "-10% slower",
+/// "-5 to X" → "5 to X"). None when there is no number.
+fn negate_first_number(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let start = (0..b.len())
+        .find(|&i| b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.')))?;
+    let signed = start > 0 && matches!(b[start - 1], b'-' | b'+') && is_sign_position(text, start - 1);
+    let mut out = String::with_capacity(text.len() + 1);
+    if signed {
+        out.push_str(&text[..start - 1]);
+        if b[start - 1] == b'+' {
+            out.push('-');
+        }
+    } else {
+        out.push_str(&text[..start]);
+        out.push('-');
+    }
+    out.push_str(&text[start..]);
+    Some(out)
+}
+
 /// Replace the article in "an additional"/"a additional" with `count` so singular and
 /// plural wordings line up ("fire an additional Arrow" ~ "fire # additional Arrows").
 fn number_articles(text: &str, count: &str) -> String {
@@ -204,9 +307,18 @@ fn depluralize(key: &str) -> String {
     key.split('\n')
         .map(|line| {
             line.split(' ')
-                .map(|w| match w.strip_suffix('s') {
-                    Some(stem) if stem.len() >= 3 && !stem.ends_with('s') => stem,
-                    _ => w,
+                .map(|w| {
+                    let w = match w.strip_suffix('s') {
+                        Some(stem) if stem.len() >= 3 && !stem.ends_with('s') => stem,
+                        _ => w,
+                    };
+                    // "-es" plurals: "Strongboxes"/"Strongbox" and "Abysses"/"Abyss" both end
+                    // up as the bare stem ("Axes"/"Axe" both become "Ax").
+                    if ["xe", "che", "she", "sse"].iter().any(|s| w.ends_with(s)) {
+                        &w[..w.len() - 1]
+                    } else {
+                        w
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -474,9 +586,18 @@ impl StatIndex {
         self.texts.get(stat_id).map(String::as_str)
     }
 
-    /// Match one (possibly multi-line, `\n`-joined) mod text. Tries the source's group,
-    /// then `explicit`.
+    /// Match one (possibly multi-line, `\n`-joined) mod text: first as written, then in the
+    /// trade wordings of `alternative_texts`.
     fn lookup(&self, text: &str, source: ModSource, ctx: &ItemCtx) -> Option<StatMatch> {
+        self.lookup_text(text, source, ctx).or_else(|| {
+            alternative_texts(text)
+                .iter()
+                .find_map(|alt| self.lookup_text(alt, source, ctx))
+        })
+    }
+
+    /// Match one text as written. Tries the source's group, then `explicit`.
+    fn lookup_text(&self, text: &str, source: ModSource, ctx: &ItemCtx) -> Option<StatMatch> {
         let own = trade_group(source);
         let mut groups = vec![own];
         if own != "explicit" {
@@ -487,6 +608,9 @@ impl StatIndex {
             let Some(by_key) = self.groups.get(g) else {
                 continue;
             };
+            if let Some(m) = self.lookup_article_rule(g, text, source, ctx) {
+                return Some(m);
+            }
             if let Some(m) = lookup_key(by_key, &key, &slots, source, ctx, false) {
                 return Some(m);
             }
@@ -514,6 +638,22 @@ impl StatIndex {
             }
         }
         None
+    }
+
+    /// "Map contains an additional Strongbox" and "Map contains # additional Strongboxes" can
+    /// be different stats that share a loose key; an item-class rule picks between them.
+    fn lookup_article_rule(&self, group: &str, text: &str, source: ModSource, ctx: &ItemCtx) -> Option<StatMatch> {
+        if !text.contains(" additional ") {
+            return None;
+        }
+        let (lkey, slots) = loose_template(text, "1");
+        let entry = self.loose.get(group)?.get(&lkey)?;
+        if entry.keys.len() < 2 {
+            return None;
+        }
+        let c = by_rule(&literal_matches(&entry.cands, &slots), source, ctx)?;
+        let value = stat_value(&lkey, &c.literals, &slots);
+        Some(StatMatch { id: c.id.clone(), value })
     }
 
     /// Singular/plural-insensitive lookup; only accepted when unambiguous.
@@ -592,20 +732,17 @@ fn choose<'c>(
     source: ModSource,
     ctx: &ItemCtx,
 ) -> Option<&'c Candidate> {
-    // Literal numbers in the trade text must equal the numbers on the line.
-    let mut list: Vec<&Candidate> = cands
-        .iter()
-        .filter(|c| {
-            c.literals.len() == slots.len()
-                && c.literals.iter().zip(slots).all(|(lit, v)| match (lit, v) {
-                    (Some(l), Some(v)) => (v.abs() - l.abs()).abs() < 1e-9,
-                    (Some(_), None) => false,
-                    (None, _) => true,
-                })
-        })
-        .collect();
+    let mut list = literal_matches(cands, slots);
     if list.len() <= 1 {
         return list.first().copied();
+    }
+
+    // An item-class rule may pick a "(Jewel)"-style alias over the exact text, which the
+    // alias pruning below would otherwise remove.
+    if let Some(c) = by_rule(&list, source, ctx)
+        && c.alias
+    {
+        return Some(c);
     }
 
     // Exact text beats "(...)"-stripped aliases.
@@ -626,12 +763,32 @@ fn choose<'c>(
     }
 
     if list.len() > 1
-        && let Some(pref) = preferred_suffix(&list, source, ctx)
-        && let Some(c) = list.iter().find(|c| id_suffix(&c.id) == pref)
+        && let Some(c) = by_rule(&list, source, ctx)
     {
         return Some(c);
     }
     list.first().copied()
+}
+
+/// Candidates whose literal numbers equal the numbers on the line.
+fn literal_matches<'c>(cands: &'c [Candidate], slots: &[Option<f64>]) -> Vec<&'c Candidate> {
+    cands
+        .iter()
+        .filter(|c| {
+            c.literals.len() == slots.len()
+                && c.literals.iter().zip(slots).all(|(lit, v)| match (lit, v) {
+                    (Some(l), Some(v)) => (v.abs() - l.abs()).abs() < 1e-9,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                })
+        })
+        .collect()
+}
+
+/// The candidate an item-class rule (`preferred_suffix`) selects, if any.
+fn by_rule<'c>(list: &[&'c Candidate], source: ModSource, ctx: &ItemCtx) -> Option<&'c Candidate> {
+    let pref = preferred_suffix(list, source, ctx)?;
+    list.iter().find(|c| id_suffix(&c.id) == pref).copied()
 }
 
 /// Whether the "(Local)" variant of a stat applies to this item.
@@ -701,7 +858,25 @@ fn preferred_suffix(list: &[&Candidate], source: ModSource, ctx: &ItemCtx) -> Op
             _ => None,
         };
     }
+    if has("stat_1256719186") && has("stat_2541588185") {
+        // #% increased Duration: flask or charm.
+        if class.ends_with("Flasks") {
+            return Some("stat_1256719186");
+        }
+        if class == "Charms" {
+            return Some("stat_2541588185");
+        }
+        return None;
+    }
+    if has("stat_1030153674") && has("stat_1604736568") {
+        // Recover #% of maximum Mana on Kill: the plain stat only on shields, else "(Jewel)".
+        return Some(pick(class == "Shields", "stat_1030153674", "stat_1604736568"));
+    }
     let overseer = ctx.base_type.contains("Overseer");
+    if has("stat_3040603554") && has("stat_3240183538") {
+        // Map contains an additional Strongbox
+        return Some(pick(overseer, "stat_3040603554", "stat_3240183538"));
+    }
     if has("stat_3042527515") && has("stat_1468737867") {
         // Map contains an additional Shrine
         return Some(pick(overseer, "stat_3042527515", "stat_1468737867"));
@@ -952,6 +1127,22 @@ mod tests {
         assert_eq!(number_articles("Loads an additional bolt", "#"), "Loads # additional bolt");
         assert_eq!(number_articles("Adds a Mirror of Delirium", "#"), "Adds a Mirror of Delirium");
         assert_eq!(depluralize("# uses remaining\nClass"), "# use remaining\nClass");
+        assert_eq!(depluralize("# Strongboxes"), depluralize("# Strongbox"));
+        assert_eq!(depluralize("# Abysses"), depluralize("# Abyss"));
+        assert_eq!(depluralize("# Essences"), depluralize("# Essence"));
+        assert_eq!(depluralize("with Axes"), depluralize("with Axe"));
+    }
+
+    #[test]
+    fn alternative_wordings() {
+        let alts = alternative_texts("Breaches in your Maps open and close 20% slower");
+        assert!(alts.contains(&"Breaches in Map open and close -20% faster".to_string()), "{alts:?}");
+        assert_eq!(alternative_texts("Lose 5 Mana when you Block").last().unwrap(), "-5 Mana gained when you Block");
+        assert_eq!(alternative_texts("No Physical Damage"), vec!["-100% increased Physical Damage"]);
+        assert!(alternative_texts("+75 to maximum Life").is_empty());
+        assert_eq!(negate_first_number("+5 to X").as_deref(), Some("-5 to X"));
+        assert_eq!(negate_first_number("-5 to X").as_deref(), Some("5 to X"));
+        assert_eq!(negate_first_number("no number"), None);
     }
 
     #[test]
