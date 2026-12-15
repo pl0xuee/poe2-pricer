@@ -131,7 +131,7 @@ impl PasteWindow {
                 self.card.set_details(true);
             }
             // The window is closed by the user, not by the daemon.
-            UiEvent::Close => {}
+            UiEvent::Close | UiEvent::Click => {}
         }
     }
 }

@@ -7,12 +7,22 @@ expression: read(&p.snippet_lua)
 hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"))
 hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
 -- While the price card is open only these binds are active (your other Hyprland
--- binds pause until it closes): Esc closes it, Enter or CTRL ALT, D opens details.
+-- binds pause until it closes): Esc closes it, Enter or CTRL ALT, D opens details,
+-- a click outside the card closes it (the click still reaches the game).
 hl.define_submap("poe2-pricer", function()
     hl.bind("escape", hl.dsp.exec_cmd("poe2-pricer trigger close"))
     hl.bind("return", hl.dsp.exec_cmd("poe2-pricer trigger details"))
     hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"))
     hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
+    hl.bind("mouse:272", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
+    hl.bind("mouse:273", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
+end)
+-- Details view: typed keys go to the card; clicks outside it close it.
+hl.define_submap("poe2-pricer-details", function()
+    hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"))
+    hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
+    hl.bind("mouse:272", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
+    hl.bind("mouse:273", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
 end)
 hl.on("hyprland.start", function()
     hl.exec_cmd("poe2-pricer daemon")

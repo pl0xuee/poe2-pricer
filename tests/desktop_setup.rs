@@ -339,5 +339,6 @@ fn exec_lines_use_the_given_command() {
         })
         .unwrap();
     assert!(snip.contains("exec-once = '/opt/my apps/poe2-pricer' daemon\n"), "{snip}");
-    assert_eq!(snip.matches("'/opt/my apps/poe2-pricer' trigger").count(), 6);
+    // 2 global binds, 4 keys + 2 clicks in the card submap, 2 keys + 2 clicks in details.
+    assert_eq!(snip.matches("'/opt/my apps/poe2-pricer' trigger").count(), 12);
 }

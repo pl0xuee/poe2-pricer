@@ -19,9 +19,9 @@ poe2-pricer is a fan-made tool. It is not affiliated with or endorsed by Grindin
 
 ## Requirements
 
-- Hyprland 0.57 or later (Lua config, `hyprland.lua`), or Hyprland 0.56 and older (hyprlang
-  config, `hyprland.conf`). poe2-pricer reads the version from the Hyprland socket
-  (`$XDG_RUNTIME_DIR/hypr/` or `/tmp/hypr/`) and uses the matching dispatch syntax.
+- Hyprland with a Lua config (`hyprland.lua`, 0.55 and later; the only option from 0.57) or
+  a hyprlang config (`hyprland.conf`, 0.56 and older). poe2-pricer talks to Hyprland over its
+  socket (`$XDG_RUNTIME_DIR/hypr/` or `/tmp/hypr/`) and uses the matching dispatch syntax.
 - GTK4 and `gtk4-layer-shell`.
 - The game in **Windowed Fullscreen / Borderless** mode. Layer-shell overlays are not shown
   over true exclusive fullscreen on every setup.
@@ -79,7 +79,7 @@ uses Lua. Hyprland 0.57 ignores `hyprland.conf`, so setup never edits a leftover
 `hyprland.conf` when `hyprland.lua` is in use. Then it does the following and prints each
 change:
 
-1. Writes the binds, the overlay submap and the daemon autostart. On Hyprland 0.57+ this is
+1. Writes the binds, the overlay submaps and the daemon autostart. With a Lua config this is
    `~/.config/hypr/poe2-pricer.lua`:
 
    ```lua
@@ -90,13 +90,21 @@ change:
        hl.bind("return", hl.dsp.exec_cmd("poe2-pricer trigger details"))
        hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"))
        hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
+       hl.bind("mouse:272", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
+       hl.bind("mouse:273", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
+   end)
+   hl.define_submap("poe2-pricer-details", function()
+       hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"))
+       hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
+       hl.bind("mouse:272", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
+       hl.bind("mouse:273", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
    end)
    hl.on("hyprland.start", function()
        hl.exec_cmd("poe2-pricer daemon")
    end)
    ```
 
-   On Hyprland 0.56 and older it is `~/.config/hypr/poe2-pricer.conf`:
+   With a hyprlang config (Hyprland 0.56 and older) it is `~/.config/hypr/poe2-pricer.conf`:
 
    ```
    bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'
@@ -106,6 +114,14 @@ change:
    bind = , return, exec, poe2-pricer trigger details
    bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'
    bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'
+   bindn = , mouse:272, exec, poe2-pricer trigger click
+   bindn = , mouse:273, exec, poe2-pricer trigger click
+   submap = reset
+   submap = poe2-pricer-details
+   bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'
+   bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'
+   bindn = , mouse:272, exec, poe2-pricer trigger click
+   bindn = , mouse:273, exec, poe2-pricer trigger click
    submap = reset
    exec-once = poe2-pricer daemon
    ```
@@ -161,17 +177,20 @@ daemons are started anyway, the second one sees the first, logs that and exits w
    then the estimate, the price range, how many are listed, the cheapest listings and a link
    to the same search on the trade site.
 2. **Enter** (or **Ctrl+Alt+D**) opens the details view: toggle mods, edit minimum values,
-   press **Search**. **Esc** closes the overlay.
+   press **Search**. **Esc** or a **click anywhere outside the card** closes the overlay (the
+   click still goes to the game).
 3. The overlay also closes on the next check or after `overlay_timeout_s` seconds (paused
    while the mouse is over it).
 
-While the compact overlay is open, **your other Hyprland binds are paused** (workspace
-switching, closing windows, launchers, ...) and Enter does not reach the game chat: the
-daemon enters the Hyprland submap `poe2-pricer`, where only Esc, Enter, the check hotkey and the
-details hotkey are bound. Keys you have not bound in Hyprland still go to the game. Press Esc
-(or wait for the timeout) to get your binds back. To keep a bind working while the overlay is
-up, add it inside the `poe2-pricer` submap in `poe2-pricer.lua` / `poe2-pricer.conf` (setup rewrites that
-file, so keep a copy).
+While the overlay is open, **your other Hyprland binds are paused** (workspace switching,
+closing windows, launchers, ...) and Enter does not reach the game chat: the daemon enters
+the Hyprland submap `poe2-pricer`, where only Esc, Enter, the two hotkeys and mouse clicks
+are bound (the details view uses `poe2-pricer-details`, where typed keys go to the card).
+Keys you have not bound in Hyprland still go to the game. Close the card (Esc, a click
+outside it, or the timeout) to get your binds back. To keep a bind working while the overlay
+is up, add it inside those submaps in `poe2-pricer.lua` / `poe2-pricer.conf` (setup rewrites
+that file, so keep a copy). After updating poe2-pricer, run `poe2-pricer setup` again so the
+snippet matches the new version.
 
 What happens on a hotkey press: Hyprland runs `poe2-pricer trigger check --forward 'CTRL, D'`,
 which sends one message to the daemon over `$XDG_RUNTIME_DIR/poe2-pricer.sock`. The daemon checks
@@ -225,7 +244,7 @@ live in `~/.cache/poe2-pricer/`.
 | `poe2-pricer parse [FILE]` | Parse item text (file, or stdin when omitted / `-`) and print the item as JSON, with trade stat ids. |
 | `poe2-pricer check [FILE] [--json]` | Parse, build the trade query and price the item. Prints label, estimate, range, number listed, cheapest listings, notes and the trade URL; `--json` prints item, query plan and result. |
 | `poe2-pricer daemon [--no-gui]` | Run the daemon: socket, Hyprland integration, clipboard and the overlay. `--no-gui` logs results instead of showing the overlay. |
-| `poe2-pricer trigger <check\|details\|close\|ping> [--text FILE] [--forward HOTKEY]` | Send one command to the daemon (this is what the Hyprland binds run). `check --text FILE` prices the text in FILE instead of copying from the game. `check`/`details --forward 'MODS, KEY'` names the hotkey that was pressed, which is passed on when the game is not focused (default: the hotkey from `config.toml`). `ping` prints the daemon version. |
+| `poe2-pricer trigger <check\|details\|close\|click\|ping> [--text FILE] [--forward HOTKEY]` | Send one command to the daemon (this is what the Hyprland binds run). `check --text FILE` prices the text in FILE instead of copying from the game. `check`/`details --forward 'MODS, KEY'` names the hotkey that was pressed, which is passed on when the game is not focused (default: the hotkey from `config.toml`). `click` closes the overlay unless the pointer is over it (bound to mouse clicks by setup). `ping` prints the daemon version. |
 | `poe2-pricer gui` | Fallback window: paste item text and press Check. Needs no Hyprland. |
 | `poe2-pricer setup [--uninstall] [--dry-run] [--no-autostart]` | Install or remove the Hyprland integration (see above). |
 
@@ -273,9 +292,16 @@ game within 3 seconds. Use the `class:` value for `game_window_class` (or part o
 "contains" match, so a browser tab titled "Path of Exile 2 …" also counts as the game.
 
 **"rate limited, retry in N s".**
-The trade API limits requests per IP, and lockouts get longer if you keep hitting them.
-poe2-pricer waits instead of retrying; wait for the countdown. The details view searches only
-when you press Search, and identical searches within 60 s come from a cache.
+The trade API limits searches per IP address: at the time of writing 5 per 10 seconds, 15
+per minute, 30 per 5 minutes and 600 per 6 hours, shared with the trade website in your
+browser. Each check costs one search (two when nothing matches and the search is widened) and
+one fetch. poe2-pricer stays under the limits so you don't get locked out (unless the trade
+website in your browser uses them up at the same time): waits up to
+10 seconds happen automatically (the card says "Waiting for the trade site…"), longer ones
+show a countdown. Checking the same item again within 5 minutes costs nothing, and currency
+is priced from poe.ninja without the trade API. There is no way around GGG's limits; tools
+that try (several IPs or accounts) break the terms of service. The details view searches only
+when you press Search, and identical searches within 5 minutes come from a cache.
 
 **Esc or Enter stopped working in the game.**
 The overlay submap is still active (for example after the daemon crashed). Any

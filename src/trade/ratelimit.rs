@@ -1,7 +1,7 @@
 //! Header-driven rate limiter, one per `X-Rate-Limit-Policy` (owner: trade agent).
 //!
 //! Before the first response for a policy, use conservative built-in rules (see trade/mod.rs).
-//! Never send a request that would exceed any window; if the required wait is short (≤ 2 s)
+//! Never send a request that would exceed any window; if the required wait is short (≤ 10 s)
 //! sleep, otherwise return `TradeError::RateLimited { retry_after_s }`. Honour `Retry-After`
 //! and active penalties from `-State` headers.
 //!
@@ -39,7 +39,7 @@ pub const FETCH_POLICY: &str = "trade-fetch-request-limit";
 pub const EXCHANGE_PROVISIONAL_POLICY: &str = "exchange (policy not yet known)";
 
 /// Longest wait that is slept through instead of returned as `RateLimited`.
-pub const MAX_SLEEP: Duration = Duration::from_secs(2);
+pub const MAX_SLEEP: Duration = Duration::from_secs(10);
 /// Fallback block after a 429 that carries neither `Retry-After` nor an active penalty.
 pub const DEFAULT_RETRY_AFTER_S: u64 = 60;
 /// All parsed periods/penalties/Retry-After values are clamped to this (7 days), so instant
@@ -600,7 +600,7 @@ impl RateLimiters {
         Some(guard.clone())
     }
 
-    /// Wait for permission to send a request of `kind`: sleeps for short waits (≤ 2 s),
+    /// Wait for permission to send a request of `kind`: sleeps for short waits (≤ 10 s),
     /// returns `RateLimited` for longer waits and while blocked. The returned permit holds the
     /// policy lock, so requests of one policy are strictly sequential.
     pub async fn acquire(&self, kind: RequestKind) -> Result<Permit, TradeError> {
@@ -1050,16 +1050,23 @@ mod tests {
             drop(p);
             clock.advance(Duration::from_millis(100));
         }
-        // 10th at t=0.9 s: oldest (t=0) expires at t=4 → 3.1 s > 2 s → RateLimited 4 s.
-        match rl.acquire(RequestKind::Fetch).await {
-            Err(TradeError::RateLimited { retry_after_s }) => assert_eq!(retry_after_s, 4),
-            other => panic!("expected RateLimited, got {:?}", other.map(|p| p.policy().map(str::to_owned))),
-        }
-        assert!(clock.slept().is_empty());
-        clock.advance(Duration::from_millis(1600)); // t=2.5 → wait 1.5 s → sleeps
+        // 10th at t=0.9 s: oldest (t=0) expires at t=4 → 3.1 s ≤ MAX_SLEEP → sleeps.
         let p = rl.acquire(RequestKind::Fetch).await.unwrap();
         drop(p);
-        assert_eq!(clock.slept(), vec![Duration::from_millis(1500)]);
+        assert_eq!(clock.slept(), vec![Duration::from_millis(3100)]);
+
+        // Searches: initial 4:10 and 12:60 → 3 per 10 s (slept through), 11 per 60 s.
+        for _ in 0..11 {
+            drop(rl.acquire(RequestKind::Search).await.unwrap());
+        }
+        // 12th: the 60 s window frees up only after much longer than MAX_SLEEP → refused.
+        match rl.acquire(RequestKind::Search).await {
+            Err(TradeError::RateLimited { retry_after_s }) => {
+                assert!(retry_after_s > MAX_SLEEP.as_secs() && retry_after_s <= 60, "{retry_after_s}")
+            }
+            other => panic!("expected RateLimited, got {:?}", other.map(|p| p.policy().map(str::to_owned))),
+        }
+        assert!(clock.slept().iter().all(|d| *d <= MAX_SLEEP));
     }
 
     #[tokio::test]
@@ -1073,15 +1080,15 @@ mod tests {
         let h = hm(&[
             ("X-Rate-Limit-Policy", "data-limit"),
             ("X-Rate-Limit-Rules", "Ip"),
-            ("X-Rate-Limit-Ip", "2:10:60"),
-            ("X-Rate-Limit-Ip-State", "1:10:0"),
+            ("X-Rate-Limit-Ip", "2:30:60"),
+            ("X-Rate-Limit-Ip-State", "1:30:0"),
         ]);
         rl.complete(p, &h, 200).await;
         assert_eq!(rl.policy_for(RequestKind::Data).as_deref(), Some("data-limit"));
-        // 2:10 → 1 allowed and used → 10 s wait → RateLimited.
+        // 2:30 → 1 allowed and used → 30 s wait (> MAX_SLEEP) → RateLimited.
         assert!(matches!(
             rl.acquire(RequestKind::Data).await,
-            Err(TradeError::RateLimited { retry_after_s: 10 })
+            Err(TradeError::RateLimited { retry_after_s: 30 })
         ));
     }
 

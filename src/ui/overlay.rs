@@ -281,6 +281,13 @@ impl Overlay {
                     tracing::debug!("ShowDetails with no result to show; ignored");
                 }
             }
+            // A click somewhere: outside the card closes it (with `Closed`, so the core
+            // leaves the submap); clicks on the card are its own.
+            UiEvent::Click => {
+                if self.visible.get() && !self.hovered.get() {
+                    self.close(true);
+                }
+            }
             // The core closed it already: no `Closed` echo.
             UiEvent::Close => self.close(false),
         }

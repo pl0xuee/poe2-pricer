@@ -12,6 +12,11 @@ use gtk::{glib, pango};
 use super::logic::{self, ListingStatus, PlanEdits};
 use crate::model::{Item, PriceResult, QueryPlan};
 
+const LOADING_TEXT: &str = "Divining the price…";
+const SLOW_LOADING_TEXT: &str = "Waiting for the trade site…";
+/// Show [`SLOW_LOADING_TEXT`] when the spinner has run this long.
+const SLOW_HINT_AFTER: Duration = Duration::from_secs(3);
+
 /// What the card is currently showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CardKind {
@@ -65,6 +70,11 @@ pub(crate) struct Card {
     tags: gtk::Box,
     chips: gtk::Box,
     loading: gtk::Box,
+    loading_text: gtk::Label,
+    /// Bumped whenever the spinner starts or stops; the "slow" hint only applies to the
+    /// loading phase it was armed for.
+    loading_gen: Rc<Cell<u64>>,
+    was_loading: Cell<bool>,
     spinner: gtk::Spinner,
     message: gtk::Label,
     countdown: gtk::Label,
@@ -220,7 +230,7 @@ impl Card {
         loading.add_css_class("loading");
         loading.set_halign(gtk::Align::Center);
         loading.append(&spinner);
-        let loading_text = label("Divining the price…", &["loading-text"]);
+        let loading_text = label(LOADING_TEXT, &["loading-text"]);
         loading_text.set_wrap(false);
         loading.append(&loading_text);
         root.append(&loading);
@@ -324,6 +334,9 @@ impl Card {
             tags,
             chips,
             loading,
+            loading_text,
+            loading_gen: Rc::new(Cell::new(0)),
+            was_loading: Cell::new(false),
             spinner,
             message,
             countdown,
@@ -682,6 +695,21 @@ impl Card {
             .set_visible(kind != CardKind::Toast && st.item.is_some());
         self.loading.set_visible(loading);
         self.spinner.set_spinning(loading);
+        if loading != self.was_loading.replace(loading) {
+            let generation = self.loading_gen.get().wrapping_add(1);
+            self.loading_gen.set(generation);
+            if loading {
+                // Still spinning after a few seconds: usually the trade site's rate limit
+                // (short waits are slept through), so say so.
+                self.loading_text.set_text(LOADING_TEXT);
+                let (gen_cell, text) = (self.loading_gen.clone(), self.loading_text.clone());
+                glib::timeout_add_local_once(SLOW_HINT_AFTER, move || {
+                    if gen_cell.get() == generation {
+                        text.set_text(SLOW_LOADING_TEXT);
+                    }
+                });
+            }
+        }
         self.message
             .set_visible(matches!(kind, CardKind::Error | CardKind::Toast));
         self.countdown

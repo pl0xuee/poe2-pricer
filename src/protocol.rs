@@ -22,6 +22,9 @@ pub enum Command {
     },
     /// Close the overlay.
     Close,
+    /// A mouse button was pressed somewhere (non-consuming bind in the overlay submaps): the
+    /// overlay closes unless the pointer is over it.
+    Click,
     /// Price this text directly (used by tests and `poe2-pricer trigger --text`).
     CheckText { text: String },
     Ping,
@@ -63,6 +66,9 @@ pub enum UiEvent {
     Toast { message: String, anchor: Option<Anchor>, seq: u64 },
     /// Switch the current card to details mode (keyboard exclusive).
     ShowDetails,
+    /// A mouse click happened somewhere while the card was up: close it unless the pointer
+    /// is over the card.
+    Click,
     /// The core already closed the card (pricing cancelled, submap left); the UI hides it
     /// without answering `Closed`.
     Close,
@@ -81,6 +87,7 @@ pub enum UiRequest {
     /// the one of the last `Loading`/`Toast` the UI saw: a `Closed` that crossed a newer
     /// showing (sent before the UI got it) is stale and ignored by the core.
     Closed { seq: u64 },
-    /// UI entered details mode (keyboard exclusive); core leaves the submap.
+    /// UI entered details mode (keyboard exclusive); core switches to the details submap
+    /// (mouse clicks and the hotkeys only, so typed keys reach the editor).
     DetailsOpened,
 }

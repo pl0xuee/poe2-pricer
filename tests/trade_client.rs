@@ -225,24 +225,24 @@ async fn learned_rules_stop_requests_before_the_server_would() {
             &hdrs(&[
                 ("X-Rate-Limit-Policy", SEARCH_POLICY),
                 ("X-Rate-Limit-Rules", "Ip"),
-                ("X-Rate-Limit-Ip", "3:10:60"),
-                ("X-Rate-Limit-Ip-State", "1:10:0"),
+                ("X-Rate-Limit-Ip", "3:30:60"),
+                ("X-Rate-Limit-Ip-State", "1:30:0"),
             ]),
         ))
         .expect(2)
         .mount(&s.server)
         .await;
-    // 3:10 with a 1-request margin → 2 per 10 s.
+    // 3:30 with a 1-request margin → 2 per 30 s.
     s.client.search(LEAGUE, &query()).await.unwrap();
     s.clock.advance(Duration::from_secs(1));
     s.client.search(LEAGUE, &query()).await.unwrap();
     s.clock.advance(Duration::from_secs(1));
     match s.client.search(LEAGUE, &query()).await {
-        Err(TradeError::RateLimited { retry_after_s }) => assert_eq!(retry_after_s, 8),
+        Err(TradeError::RateLimited { retry_after_s }) => assert_eq!(retry_after_s, 28),
         other => panic!("expected RateLimited, got {other:?}"),
     }
     // A short wait is slept through (ManualClock advances instantly).
-    s.clock.advance(Duration::from_millis(6500));
+    s.clock.advance(Duration::from_millis(26500));
     // 1.5 s left → sleeps, then sends. The first mock allowed exactly 2 requests; swap it.
     s.server.verify().await;
     s.server.reset().await;
@@ -266,22 +266,22 @@ async fn concurrent_searches_cannot_both_pass_the_check() {
                 &hdrs(&[
                     ("X-Rate-Limit-Policy", SEARCH_POLICY),
                     ("X-Rate-Limit-Rules", "Ip"),
-                    ("X-Rate-Limit-Ip", "2:10:60"),
-                    ("X-Rate-Limit-Ip-State", "1:10:0"),
+                    ("X-Rate-Limit-Ip", "2:30:60"),
+                    ("X-Rate-Limit-Ip-State", "1:30:0"),
                 ]),
             )
             .set_delay(Duration::from_millis(100)),
         )
         .mount(&s.server)
         .await;
-    // Learn the 2:10 rule (→ 1 request per 10 s locally) at t=0.
+    // Learn the 2:30 rule (→ 1 request per 30 s locally) at t=0.
     s.client.search(LEAGUE, &query()).await.unwrap();
-    s.clock.advance(Duration::from_secs(10));
+    s.clock.advance(Duration::from_secs(30));
     let q = query();
     let (a, b) = tokio::join!(s.client.search(LEAGUE, &q), s.client.search(LEAGUE, &q));
     let ok = [a.is_ok(), b.is_ok()].iter().filter(|x| **x).count();
     assert_eq!(ok, 1, "exactly one of two concurrent searches may be sent: {a:?} / {b:?}");
-    assert!(matches!(a.err().or(b.err()), Some(TradeError::RateLimited { retry_after_s: 10 })));
+    assert!(matches!(a.err().or(b.err()), Some(TradeError::RateLimited { retry_after_s: 30 })));
     assert_eq!(s.server.received_requests().await.unwrap().len(), 2);
 }
 

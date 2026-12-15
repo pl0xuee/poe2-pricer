@@ -20,7 +20,7 @@
 //!   once, so drops never cascade. Estimate = median of the rest (the cheapest when fewer than
 //!   3 remain), low/high = their min/max. The dropped listings stay in `listings` and a note
 //!   says so; fewer than 5 listings used gives a low-confidence note.
-//! - Identical searches (same league and body) within 60 s are served from memory. A failed
+//! - Identical searches (same league and body) within 5 min are served from memory. A failed
 //!   fetch keeps the search response cached, so a retry only redoes the fetch.
 //! - League "auto" is resolved at start and again every hour (from a fresh league list, not
 //!   the trade client's 24 h data cache), and after a search error that mentions the league.
@@ -62,7 +62,7 @@ pub enum PriceError {
 }
 
 /// Identical searches within this time are answered from memory.
-pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(60);
+pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(300);
 /// An "auto" league is re-resolved from a fresh league list this often.
 pub const LEAGUE_REFRESH: Duration = Duration::from_secs(3600);
 /// A league-related search error forces a refresh only when the last one is at least this old.

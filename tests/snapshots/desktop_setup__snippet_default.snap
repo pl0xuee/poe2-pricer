@@ -7,11 +7,21 @@ expression: read(&p.snippet)
 bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'
 bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'
 # While the price card is open only these binds are active (your other Hyprland
-# binds pause until it closes): Esc closes it, Enter or CTRL ALT, D opens details.
+# binds pause until it closes): Esc closes it, Enter or CTRL ALT, D opens details,
+# a click outside the card closes it (the click still reaches the game).
 submap = poe2-pricer
 bind = , escape, exec, poe2-pricer trigger close
 bind = , return, exec, poe2-pricer trigger details
 bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'
 bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'
+bindn = , mouse:272, exec, poe2-pricer trigger click
+bindn = , mouse:273, exec, poe2-pricer trigger click
+submap = reset
+# Details view: typed keys go to the card; clicks outside it close it.
+submap = poe2-pricer-details
+bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'
+bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'
+bindn = , mouse:272, exec, poe2-pricer trigger click
+bindn = , mouse:273, exec, poe2-pricer trigger click
 submap = reset
 exec-once = poe2-pricer daemon

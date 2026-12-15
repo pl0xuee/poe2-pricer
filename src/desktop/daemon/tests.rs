@@ -481,9 +481,9 @@ async fn details_with_and_without_card() {
     command(&mut core, details()).await;
     assert!(matches!(drain(&rx).as_slice(), [UiEvent::ShowDetails]));
     assert_eq!(d.calls().iter().filter(|c| c.contains("CTRL ALT, C")).count(), 1);
-    // UI entered details mode → submap left.
+    // UI entered details mode → details submap (mouse clicks and hotkeys only).
     core.handle_request(UiRequest::DetailsOpened).await;
-    assert_eq!(d.calls().last().unwrap(), "submap reset");
+    assert_eq!(d.calls().last().unwrap(), "submap poe2-pricer-details");
     // Nothing under the cursor → no ShowDetails.
     let d = FakeDesktop::with(Some(game()), None, None);
     let (mut core, rx) = setup(Config::default(), Some(d), Mode::Ok, 10);
@@ -746,4 +746,17 @@ async fn run_loop_handles_channels_and_shutdown() {
     let calls = d.calls();
     assert_eq!(calls.first().unwrap(), "submap reset");
     assert_eq!(calls.last().unwrap(), "submap reset");
+}
+
+#[tokio::test(start_paused = true)]
+async fn click_is_passed_to_the_ui_which_decides() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 10);
+    command(&mut core, check()).await;
+    drain(&rx);
+    let r = command(&mut core, Command::Click).await;
+    assert!(r.ok);
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Click]));
+    // The core itself does not close or leave the submap on a click.
+    assert_ne!(d.calls().last().map(String::as_str), Some("submap reset"));
 }

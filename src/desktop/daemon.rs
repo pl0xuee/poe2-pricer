@@ -28,6 +28,8 @@ use tokio::task::JoinHandle;
 
 /// Name of the Hyprland submap written by `poe2-pricer setup`.
 pub const SUBMAP: &str = "poe2-pricer";
+/// Submap while the details view has the keyboard: only the mouse-click and hotkey binds.
+pub const SUBMAP_DETAILS: &str = "poe2-pricer-details";
 /// POE2 "advanced copy" shortcut.
 const COPY_MODS: &str = "CTRL ALT";
 const COPY_KEY: &str = "C";
@@ -405,13 +407,17 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
     }
 
     async fn enter_submap(&self) {
+        self.enter(SUBMAP).await;
+    }
+
+    async fn enter(&self, name: &str) {
         if !self.has_ui {
             return;
         }
         if let Some(d) = &self.desktop
-            && let Err(e) = d.submap(SUBMAP).await
+            && let Err(e) = d.submap(name).await
         {
-            tracing::warn!("entering submap {SUBMAP} failed: {e}");
+            tracing::warn!("entering submap {name} failed (re-run `poe2-pricer setup`?): {e}");
         }
     }
 
@@ -642,6 +648,14 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 let _ = reply.send(ok);
                 self.close(true).await;
             }
+            Command::Click => {
+                let _ = reply.send(ok);
+                // Only the UI knows whether the pointer is over the card; it answers with
+                // `Closed` when it closes.
+                if self.has_ui {
+                    self.send(UiEvent::Click);
+                }
+            }
             Command::CheckText { text } => {
                 let a = match &self.desktop {
                     Some(d) => anchor(d).await,
@@ -680,7 +694,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 self.close(false).await
             }
             UiRequest::Closed { seq } => tracing::debug!(seq, "ignoring Closed for an older showing"),
-            UiRequest::DetailsOpened => self.leave_submap().await,
+            UiRequest::DetailsOpened => self.enter(SUBMAP_DETAILS).await,
         }
     }
 
@@ -893,6 +907,7 @@ async fn log_events(events: async_channel::Receiver<UiEvent>) {
             UiEvent::Toast { message, .. } => tracing::info!("{message}"),
             UiEvent::ShowDetails => tracing::info!("details requested"),
             UiEvent::Close => tracing::info!("overlay closed"),
+            UiEvent::Click => {}
         }
     }
 }

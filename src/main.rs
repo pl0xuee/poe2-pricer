@@ -75,6 +75,8 @@ enum TriggerAction {
     Check,
     Details,
     Close,
+    /// Close the overlay if the pointer is not over it (bound to mouse clicks by `setup`).
+    Click,
     Ping,
 }
 
@@ -222,6 +224,7 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
         (TriggerAction::Check, None) => Command::Check { forward },
         (TriggerAction::Details, None) => Command::Details { forward },
         (TriggerAction::Close, None) => Command::Close,
+        (TriggerAction::Click, None) => Command::Click,
         (TriggerAction::Ping, None) => Command::Ping,
     };
     let rt = current_thread()?;
