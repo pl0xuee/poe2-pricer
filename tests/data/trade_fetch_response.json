@@ -1,0 +1,611 @@
+{
+ "result": [
+  {
+   "id": "f4e0d060781f0e50cf9ac4417f9c3393efc57f96de25bc00f67cb17ed739b0dd",
+   "listing": {
+    "method": "psapi",
+    "indexed": "2026-12-15T02:13:18Z",
+    "stash": {
+     "name": "~price 1 exalted",
+     "x": 4,
+     "y": 9
+    },
+    "price": {
+     "type": "~price",
+     "amount": 1,
+     "currency": "regal"
+    },
+    "account": {
+     "name": "Seller0#0000",
+     "online": {
+      "league": "Conquerors of Wraeclast"
+     },
+     "lastCharacterName": "Char0",
+     "language": "en_US",
+     "realm": "poe2"
+    },
+    "whisper": "@Char0 Hi, I would like to buy your Bristleboar Leather Vest listed for 1 regal in Conquerors of Wraeclast (stash tab \"~price 1 exalted\"; position: left 5, top 10)"
+   },
+   "item": {
+    "realm": "poe2",
+    "verified": true,
+    "w": 2,
+    "h": 3,
+    "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQXJtb3Vycy9Cb2R5QXJtb3Vycy9VbmlxdWVzL0JyaXN0bGVib2FyIiwidyI6MiwiaCI6Mywic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/a990c318c3/Bristleboar.png",
+    "league": "Conquerors of Wraeclast",
+    "id": "f4e0d060781f0e50cf9ac4417f9c3393efc57f96de25bc00f67cb17ed739b0dd",
+    "name": "Bristleboar",
+    "typeLine": "Leather Vest",
+    "baseType": "Leather Vest",
+    "rarity": "Unique",
+    "ilvl": 40,
+    "identified": true,
+    "note": "~price 1 regal",
+    "properties": [
+     {
+      "name": "Ezomyte Body Armour",
+      "values": [],
+      "displayMode": 0,
+      "type": 109
+     },
+     {
+      "name": "[Evasion|Evasion Rating]",
+      "values": [
+       [
+        "15",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 17
+     }
+    ],
+    "explicitMods": [
+     {
+      "description": "50% reduced [Evasion|Evasion] Rating",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_124859000",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "-50",
+          "max": "-50"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+57 to maximum Life",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_3299347043",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "40",
+          "max": "60"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Every [Rage] also grants 1 Life Regeneration per second",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_990861711",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "1",
+          "max": "1"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Gain 5 [Rage] when [Hit] by an Enemy",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_3292710273",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "5",
+          "max": "5"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Gain 30 [Rage|Rage] when [Critical|Critically Hit] by an Enemy",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1466716929",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "30",
+          "max": "30"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+19 to Maximum [Rage]",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1181501418",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "15",
+          "max": "20"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "flavourText": [
+     "When cornered and desperate, look within for the rage to break loose."
+    ],
+    "frameType": 3,
+    "frameTypeId": "Unique",
+    "extended": {
+     "ev": 18,
+     "ev_aug": true,
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_124859000",
+        [
+         0
+        ]
+       ],
+       [
+        "explicit.stat_3299347043",
+        [
+         1
+        ]
+       ],
+       [
+        "explicit.stat_990861711",
+        [
+         2
+        ]
+       ],
+       [
+        "explicit.stat_3292710273",
+        [
+         3
+        ]
+       ],
+       [
+        "explicit.stat_1466716929",
+        [
+         4
+        ]
+       ],
+       [
+        "explicit.stat_1181501418",
+        [
+         5
+        ]
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "94749b980678cc07b66ea859a6a3d78bae2096958115d6959403d3c673151d46",
+   "listing": {
+    "method": "psapi",
+    "indexed": "2026-12-15T02:28:14Z",
+    "stash": {
+     "name": "~b/o 1 exalted",
+     "x": 13,
+     "y": 20
+    },
+    "price": {
+     "type": "~b/o",
+     "amount": 1,
+     "currency": "exalted"
+    },
+    "account": {
+     "name": "Seller1#0000",
+     "online": {
+      "league": "Conquerors of Wraeclast"
+     },
+     "lastCharacterName": "Char1",
+     "language": "zh_TW",
+     "realm": "poe2"
+    },
+    "whisper": "@Char1 \u4f60\u597d\uff0c\u6211\u60f3\u8cfc\u8cb7 \u9b03\u8c6c \u76ae\u9769\u80cc\u5fc3 \u6a19\u50f9 1 exalted \u5728 Conquerors of Wraeclast (\u5009\u5eab\u9801 \"~b/o 1 exalted\"; \u4f4d\u7f6e: \u5de6 14, \u4e0a 21)"
+   },
+   "item": {
+    "realm": "poe2",
+    "verified": true,
+    "w": 2,
+    "h": 3,
+    "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQXJtb3Vycy9Cb2R5QXJtb3Vycy9VbmlxdWVzL0JyaXN0bGVib2FyIiwidyI6MiwiaCI6Mywic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/a990c318c3/Bristleboar.png",
+    "league": "Conquerors of Wraeclast",
+    "id": "94749b980678cc07b66ea859a6a3d78bae2096958115d6959403d3c673151d46",
+    "name": "Bristleboar",
+    "typeLine": "Leather Vest",
+    "baseType": "Leather Vest",
+    "rarity": "Unique",
+    "ilvl": 53,
+    "identified": true,
+    "properties": [
+     {
+      "name": "Ezomyte Body Armour",
+      "values": [],
+      "displayMode": 0,
+      "type": 109
+     },
+     {
+      "name": "[Evasion|Evasion Rating]",
+      "values": [
+       [
+        "15",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 17
+     }
+    ],
+    "explicitMods": [
+     {
+      "description": "50% reduced [Evasion|Evasion] Rating",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_124859000",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "-50",
+          "max": "-50"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+42 to maximum Life",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_3299347043",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "40",
+          "max": "60"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Every [Rage] also grants 1 Life Regeneration per second",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_990861711",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "1",
+          "max": "1"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Gain 5 [Rage] when [Hit] by an Enemy",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_3292710273",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "5",
+          "max": "5"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Gain 30 [Rage|Rage] when [Critical|Critically Hit] by an Enemy",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1466716929",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "30",
+          "max": "30"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+19 to Maximum [Rage]",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1181501418",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "15",
+          "max": "20"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "flavourText": [
+     "When cornered and desperate, look within for the rage to break loose."
+    ],
+    "frameType": 3,
+    "frameTypeId": "Unique",
+    "extended": {
+     "ev": 18,
+     "ev_aug": true,
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_124859000",
+        [
+         0
+        ]
+       ],
+       [
+        "explicit.stat_3299347043",
+        [
+         1
+        ]
+       ],
+       [
+        "explicit.stat_990861711",
+        [
+         2
+        ]
+       ],
+       [
+        "explicit.stat_3292710273",
+        [
+         3
+        ]
+       ],
+       [
+        "explicit.stat_1466716929",
+        [
+         4
+        ]
+       ],
+       [
+        "explicit.stat_1181501418",
+        [
+         5
+        ]
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "466aee746dd3d995bde197bdca1dbdeef823bf5bbd9e69e0f0f5ba678845ff04",
+   "listing": {
+    "method": "psapi",
+    "indexed": "2026-12-13T18:15:18Z",
+    "stash": {
+     "name": "~price 1 exalted",
+     "x": 10,
+     "y": 2
+    },
+    "price": {
+     "type": "~price",
+     "amount": 1,
+     "currency": "exalted"
+    },
+    "account": {
+     "name": "Seller2#0000",
+     "online": {
+      "league": "Conquerors of Wraeclast"
+     },
+     "lastCharacterName": "Char2",
+     "language": "zh_TW",
+     "realm": "poe2"
+    },
+    "whisper": "@Char2 \u4f60\u597d\uff0c\u6211\u60f3\u8cfc\u8cb7 \u9b03\u8c6c \u76ae\u9769\u80cc\u5fc3 \u6a19\u50f9 1 exalted \u5728 Conquerors of Wraeclast (\u5009\u5eab\u9801 \"~price 1 exalted\"; \u4f4d\u7f6e: \u5de6 11, \u4e0a 3)"
+   },
+   "item": {
+    "realm": "poe2",
+    "verified": true,
+    "w": 2,
+    "h": 3,
+    "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQXJtb3Vycy9Cb2R5QXJtb3Vycy9VbmlxdWVzL0JyaXN0bGVib2FyIiwidyI6MiwiaCI6Mywic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/a990c318c3/Bristleboar.png",
+    "league": "Conquerors of Wraeclast",
+    "id": "466aee746dd3d995bde197bdca1dbdeef823bf5bbd9e69e0f0f5ba678845ff04",
+    "name": "Bristleboar",
+    "typeLine": "Leather Vest",
+    "baseType": "Leather Vest",
+    "rarity": "Unique",
+    "ilvl": 80,
+    "identified": true,
+    "properties": [
+     {
+      "name": "Ezomyte Body Armour",
+      "values": [],
+      "displayMode": 0,
+      "type": 109
+     },
+     {
+      "name": "[Evasion|Evasion Rating]",
+      "values": [
+       [
+        "15",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 17
+     }
+    ],
+    "explicitMods": [
+     {
+      "description": "50% reduced [Evasion|Evasion] Rating",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_124859000",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "-50",
+          "max": "-50"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+55 to maximum Life",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_3299347043",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "40",
+          "max": "60"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Every [Rage] also grants 1 Life Regeneration per second",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_990861711",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "1",
+          "max": "1"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Gain 5 [Rage] when [Hit] by an Enemy",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_3292710273",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "5",
+          "max": "5"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "Gain 30 [Rage|Rage] when [Critical|Critically Hit] by an Enemy",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1466716929",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "30",
+          "max": "30"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "description": "+20 to Maximum [Rage]",
+      "domain": "explicit",
+      "hash": "stat.explicit.stat_1181501418",
+      "mods": [
+       {
+        "magnitudes": [
+         {
+          "min": "15",
+          "max": "20"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "flavourText": [
+     "When cornered and desperate, look within for the rage to break loose."
+    ],
+    "frameType": 3,
+    "frameTypeId": "Unique",
+    "extended": {
+     "ev": 18,
+     "ev_aug": true,
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_124859000",
+        [
+         0
+        ]
+       ],
+       [
+        "explicit.stat_3299347043",
+        [
+         1
+        ]
+       ],
+       [
+        "explicit.stat_990861711",
+        [
+         2
+        ]
+       ],
+       [
+        "explicit.stat_3292710273",
+        [
+         3
+        ]
+       ],
+       [
+        "explicit.stat_1466716929",
+        [
+         4
+        ]
+       ],
+       [
+        "explicit.stat_1181501418",
+        [
+         5
+        ]
+       ]
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

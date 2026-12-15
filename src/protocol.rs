@@ -1,0 +1,70 @@
+//! Messages between the daemon core (tokio side), the GTK UI (main thread), and the
+//! `poe-pc trigger` CLI (unix socket). Always compiled, independent of the `gui` feature.
+
+use crate::model::{Item, PriceResult, QueryPlan};
+use serde::{Deserialize, Serialize};
+
+/// Socket command from `poe-pc trigger <cmd>`: one JSON line in, one JSON line (`Reply`) out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Command {
+    /// Copy the hovered item and show the compact overlay.
+    Check,
+    /// Copy the hovered item (or reuse the shown one) and open the details view.
+    Details,
+    /// Close the overlay.
+    Close,
+    /// Price this text directly (used by tests and `poe-pc trigger --text`).
+    CheckText { text: String },
+    Ping,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reply {
+    pub ok: bool,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Where to show the overlay: monitor-local logical coordinates of the cursor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Anchor {
+    /// Connector name, e.g. "DP-1" (matches GdkMonitor::connector()). None = default monitor.
+    pub monitor: Option<String>,
+    pub x: i32,
+    pub y: i32,
+    /// Logical size of that monitor, for clamping.
+    pub monitor_width: i32,
+    pub monitor_height: i32,
+}
+
+/// Core → UI.
+#[derive(Debug, Clone)]
+pub enum UiEvent {
+    /// Item parsed, pricing in progress. Show compact card with spinner.
+    Loading { item: Box<Item>, anchor: Option<Anchor> },
+    /// Pricing finished (also sent after a details-view re-search).
+    Result { item: Box<Item>, plan: Box<QueryPlan>, result: Box<PriceResult> },
+    /// Pricing failed or was rate limited. `retry_after_s` set when rate limited.
+    Error { message: String, retry_after_s: Option<u64> },
+    /// Short message with no item (e.g. "No item under cursor").
+    Toast { message: String, anchor: Option<Anchor> },
+    /// Switch the current card to details mode (keyboard exclusive).
+    ShowDetails,
+    Close,
+}
+
+/// UI → core.
+#[derive(Debug, Clone)]
+pub enum UiRequest {
+    /// Re-run pricing with an edited plan (details view Search button).
+    Search { item: Box<Item>, plan: Box<QueryPlan> },
+    /// Fallback window: user pasted text and pressed Check.
+    CheckText { text: String },
+    /// Open a URL in the default browser (core runs `xdg-open`).
+    OpenUrl { url: String },
+    /// Overlay was closed by the user or timeout; core leaves the Hyprland submap.
+    Closed,
+    /// UI entered details mode (keyboard exclusive); core leaves the submap.
+    DetailsOpened,
+}
