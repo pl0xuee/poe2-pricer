@@ -15,6 +15,8 @@ url="https://github.com/pl0xuee/poe2-pricer"
 license=('MIT' 'OFL-1.1')
 depends=('gtk4' 'gtk4-layer-shell' 'hyprland' 'gcc-libs' 'glibc')
 makedepends=('rust' 'cargo' 'git')
+# makepkg's LTO flags turn aws-lc-sys (rustls crypto) objects into GCC bitcode the Rust linker can't read.
+options=('!lto')
 optdepends=('libnotify: "daemon not running" notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
 provides=("$_name")
