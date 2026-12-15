@@ -392,6 +392,22 @@ mod tests {
         assert!(!is_json_object("<html>"));
     }
 
+    /// The engine runs requests on tokio worker threads, so client and futures must be Send.
+    #[test]
+    fn client_and_futures_are_send_and_sync() {
+        fn send<T: Send>(_: &T) {}
+        fn send_sync<T: Send + Sync>(_: &T) {}
+        let c = client(&Config::default());
+        send_sync(&c);
+        let q = serde_json::json!({});
+        let ids: Vec<String> = Vec::new();
+        send(&c.search("x", &q));
+        send(&c.fetch(&ids, "q"));
+        send(&c.exchange("x", &q));
+        send(&c.data(DataKind::Stats));
+        send(&c.leagues());
+    }
+
     #[test]
     fn control_chars_in_contact_do_not_break_the_client() {
         let cfg = Config { contact: "me\r\nX-Evil: 1".into(), ..Config::default() };

@@ -461,13 +461,11 @@ impl Limiter {
     /// Apply the rate-limit headers of a response received at `now`: adopt rules, reconcile
     /// hit counts with the server state, and honour active penalties.
     pub fn apply(&mut self, now: Instant, info: &RateLimitInfo) {
-        let new_rules: Vec<(&str, &[Rule])> = info
-            .rule_sets
-            .iter()
-            .filter(|rs| !rs.rules.is_empty())
-            .map(|rs| (rs.name.as_str(), rs.rules.as_slice()))
-            .collect();
-        if !new_rules.is_empty() {
+        // Adopt the rules only if every listed rule set was understood: a partially parsed
+        // header would silently drop windows, so keep the previous rules instead.
+        if !info.rule_sets.is_empty() && info.rule_sets.iter().all(|rs| !rs.rules.is_empty()) {
+            let new_rules: Vec<(&str, &[Rule])> =
+                info.rule_sets.iter().map(|rs| (rs.name.as_str(), rs.rules.as_slice())).collect();
             self.set_rules(now, &new_rules);
         }
         for rs in &info.rule_sets {
@@ -659,7 +657,14 @@ impl RateLimiters {
             }
         };
 
-        match (held, info.policy.as_deref()) {
+        // A 429 for a kind without a limiter and without a policy header still has to block
+        // that kind: give it a limiter of its own.
+        let reported_policy = info
+            .policy
+            .clone()
+            .or_else(|| (held.is_none() && retry.is_some()).then(|| format!("{kind:?} (no policy header)")));
+
+        match (held, reported_policy.as_deref()) {
             // No policy header: update the limiter we hold.
             (Some((_, mut guard)), None) => {
                 guard.touch_last(now);
@@ -999,6 +1004,24 @@ mod tests {
         // Malformed or missing rule headers keep the learned rules.
         l.apply(t0 + S(7), &RateLimitInfo::default());
         assert_eq!(l.windows(t0 + S(7)).len(), 4);
+        let partial = RateLimitInfo::from_headers(&hm(&[
+            ("X-Rate-Limit-Rules", "Ip,Account"),
+            ("X-Rate-Limit-Ip", "5:10:60"),
+            ("X-Rate-Limit-Account", "garbage"),
+        ]));
+        l.apply(t0 + S(7), &partial);
+        assert_eq!(l.windows(t0 + S(7)).len(), 4, "partially understood rules are not adopted");
+        let both = RateLimitInfo::from_headers(&hm(&[
+            ("X-Rate-Limit-Rules", "Ip,Account"),
+            ("X-Rate-Limit-Ip", "5:10:60"),
+            ("X-Rate-Limit-Account", "3:5:60"),
+        ]));
+        l.apply(t0 + S(7), &both);
+        assert_eq!(
+            l.windows(t0 + S(7)),
+            vec![("Ip".to_string(), 5, 10, 2), ("Account".to_string(), 3, 5, 1)],
+            "Account 5 s window seeded from the longest old window (21600 s), pruned to 5 s"
+        );
     }
 
     #[test]
@@ -1060,6 +1083,23 @@ mod tests {
             rl.acquire(RequestKind::Data).await,
             Err(TradeError::RateLimited { retry_after_s: 10 })
         ));
+    }
+
+    #[tokio::test]
+    async fn status_429_without_headers_blocks_an_unlimited_kind() {
+        let (clock, rl) = registry();
+        let p = rl.acquire(RequestKind::Data).await.unwrap();
+        assert_eq!(rl.complete(p, &HeaderMap::new(), 429).await, Some(DEFAULT_RETRY_AFTER_S));
+        assert!(matches!(
+            rl.acquire(RequestKind::Data).await,
+            Err(TradeError::RateLimited { retry_after_s: DEFAULT_RETRY_AFTER_S })
+        ));
+        // Other kinds are unaffected; after the block, data is unlimited again.
+        drop(rl.acquire(RequestKind::Search).await.unwrap());
+        clock.advance(S(DEFAULT_RETRY_AFTER_S));
+        for _ in 0..20 {
+            drop(rl.acquire(RequestKind::Data).await.unwrap());
+        }
     }
 
     #[tokio::test]
