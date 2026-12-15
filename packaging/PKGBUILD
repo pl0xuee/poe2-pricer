@@ -16,7 +16,7 @@ options=('!lto')
 optdepends=('libnotify: "daemon not running" notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('711e97628ce4e74518e5d702426c27723375bad95d0c9555d68f1560429c9d5e')
 
 prepare() {
   cd "$pkgname-$pkgver"
