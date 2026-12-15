@@ -1,0 +1,97 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Prismatic Ring",
+    "category": "accessory.ring",
+    "name": null,
+    "rarity": "Rare",
+    "item_level_min": 79,
+    "quality_min": null,
+    "gem_level_min": null,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [
+      {
+        "stat_id": "pseudo.pseudo_total_elemental_resistance",
+        "label": "+39% total Elemental Resistance",
+        "enabled": true,
+        "min": 35.0,
+        "max": null
+      },
+      {
+        "stat_id": "pseudo.pseudo_total_strength",
+        "label": "+12 total to Strength",
+        "enabled": false,
+        "min": 10.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_2144192055",
+        "label": "+143 to Evasion Rating",
+        "enabled": false,
+        "min": 128.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_789117908",
+        "label": "8% increased Mana Regeneration Rate",
+        "enabled": false,
+        "min": 8.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_1263695895",
+        "label": "5% increased Light Radius",
+        "enabled": false,
+        "min": 5.0,
+        "max": null
+      }
+    ],
+    "count_min": null,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "filters": {
+        "type_filters": {
+          "filters": {
+            "category": {
+              "option": "accessory.ring"
+            },
+            "ilvl": {
+              "min": 79
+            },
+            "rarity": {
+              "option": "nonunique"
+            }
+          }
+        }
+      },
+      "stats": [
+        {
+          "filters": [
+            {
+              "disabled": false,
+              "id": "pseudo.pseudo_total_elemental_resistance",
+              "value": {
+                "min": 35
+              }
+            }
+          ],
+          "type": "and"
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Prismatic Ring"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}

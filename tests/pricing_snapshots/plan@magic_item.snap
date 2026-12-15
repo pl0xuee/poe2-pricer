@@ -1,0 +1,76 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Temple Maul",
+    "category": "weapon.twomace",
+    "name": null,
+    "rarity": "Magic",
+    "item_level_min": 32,
+    "quality_min": null,
+    "gem_level_min": null,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [
+      {
+        "stat_id": "pseudo.pseudo_total_strength",
+        "label": "+8 total to Strength",
+        "enabled": false,
+        "min": 8.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_3336890334",
+        "label": "Adds 1 to 50 Lightning Damage",
+        "enabled": true,
+        "min": 22.9,
+        "max": null
+      }
+    ],
+    "count_min": null,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "filters": {
+        "type_filters": {
+          "filters": {
+            "category": {
+              "option": "weapon.twomace"
+            },
+            "ilvl": {
+              "min": 32
+            },
+            "rarity": {
+              "option": "nonunique"
+            }
+          }
+        }
+      },
+      "stats": [
+        {
+          "filters": [
+            {
+              "disabled": false,
+              "id": "explicit.stat_3336890334",
+              "value": {
+                "min": 22.9
+              }
+            }
+          ],
+          "type": "and"
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Temple Maul"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}

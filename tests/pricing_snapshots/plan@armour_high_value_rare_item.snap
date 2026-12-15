@@ -1,0 +1,142 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Soldier Cuirass",
+    "category": "armour.chest",
+    "name": null,
+    "rarity": "Rare",
+    "item_level_min": 80,
+    "quality_min": null,
+    "gem_level_min": null,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [
+      {
+        "stat_id": "pseudo.pseudo_total_strength",
+        "label": "+32 total to Strength",
+        "enabled": true,
+        "min": 28.0,
+        "max": null
+      },
+      {
+        "stat_id": "rune.stat_3523867985",
+        "label": "54% increased Armour, Evasion and Energy Shield",
+        "enabled": false,
+        "min": 48.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_1062208444",
+        "label": "144% increased Armour",
+        "enabled": true,
+        "min": 129.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_3484657501",
+        "label": "+70 to Armour",
+        "enabled": true,
+        "min": 63.0,
+        "max": null
+      },
+      {
+        "stat_id": "desecrated.stat_3484657501",
+        "label": "+256 to Armour",
+        "enabled": true,
+        "min": 230.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_1692879867",
+        "label": "48% reduced Duration of Bleeding on You",
+        "enabled": false,
+        "min": null,
+        "max": -43.0
+      },
+      {
+        "stat_id": "explicit.stat_3855016469",
+        "label": "Hits against you have 44% reduced Critical Damage Bonus",
+        "enabled": true,
+        "min": 39.0,
+        "max": null
+      }
+    ],
+    "count_min": 4,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "filters": {
+        "type_filters": {
+          "filters": {
+            "category": {
+              "option": "armour.chest"
+            },
+            "ilvl": {
+              "min": 80
+            },
+            "rarity": {
+              "option": "nonunique"
+            }
+          }
+        }
+      },
+      "stats": [
+        {
+          "filters": [
+            {
+              "disabled": false,
+              "id": "pseudo.pseudo_total_strength",
+              "value": {
+                "min": 28
+              }
+            },
+            {
+              "disabled": false,
+              "id": "explicit.stat_1062208444",
+              "value": {
+                "min": 129
+              }
+            },
+            {
+              "disabled": false,
+              "id": "explicit.stat_3484657501",
+              "value": {
+                "min": 63
+              }
+            },
+            {
+              "disabled": false,
+              "id": "desecrated.stat_3484657501",
+              "value": {
+                "min": 230
+              }
+            },
+            {
+              "disabled": false,
+              "id": "explicit.stat_3855016469",
+              "value": {
+                "min": 39
+              }
+            }
+          ],
+          "type": "count",
+          "value": {
+            "min": 4
+          }
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Soldier Cuirass"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}

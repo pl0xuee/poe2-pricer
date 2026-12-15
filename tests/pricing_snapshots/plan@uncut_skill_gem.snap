@@ -1,0 +1,38 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Uncut Skill Gem (Level 19)",
+    "category": null,
+    "name": null,
+    "rarity": "Currency",
+    "item_level_min": null,
+    "quality_min": null,
+    "gem_level_min": null,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [],
+    "count_min": null,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "stats": [
+        {
+          "filters": [],
+          "type": "and"
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Uncut Skill Gem (Level 19)"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}

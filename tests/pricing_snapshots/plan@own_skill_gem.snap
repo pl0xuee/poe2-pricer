@@ -1,0 +1,54 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Mirage Archer",
+    "category": null,
+    "name": null,
+    "rarity": "Gem",
+    "item_level_min": null,
+    "quality_min": 13,
+    "gem_level_min": 14,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [],
+    "count_min": null,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "filters": {
+        "misc_filters": {
+          "filters": {
+            "gem_level": {
+              "min": 14
+            }
+          }
+        },
+        "type_filters": {
+          "filters": {
+            "quality": {
+              "min": 13
+            }
+          }
+        }
+      },
+      "stats": [
+        {
+          "filters": [],
+          "type": "and"
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Mirage Archer"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}

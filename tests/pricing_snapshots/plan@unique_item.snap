@@ -1,0 +1,84 @@
+---
+source: tests/pricing_query.rs
+expression: "Snap { plan: p.clone(), body: body.clone() }"
+---
+{
+  "plan": {
+    "league": "Conquerors of Wraeclast",
+    "base_type": "Crystal Focus",
+    "category": null,
+    "name": "The Eternal Spark",
+    "rarity": "Unique",
+    "item_level_min": null,
+    "quality_min": null,
+    "gem_level_min": null,
+    "sockets_min": null,
+    "corrupted": null,
+    "filters": [
+      {
+        "stat_id": "explicit.stat_4015621042",
+        "label": "56% increased Energy Shield",
+        "enabled": false,
+        "min": 50.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_3308030688",
+        "label": "40% increased Mana Regeneration Rate while stationary",
+        "enabled": false,
+        "min": 36.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_1671376347",
+        "label": "+26% to Lightning Resistance",
+        "enabled": false,
+        "min": 23.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_1011760251",
+        "label": "+5% to Maximum Lightning Resistance",
+        "enabled": false,
+        "min": 5.0,
+        "max": null
+      },
+      {
+        "stat_id": "explicit.stat_789117908",
+        "label": "40% increased Mana Regeneration Rate",
+        "enabled": false,
+        "min": 36.0,
+        "max": null
+      }
+    ],
+    "count_min": null,
+    "listing_status": "online"
+  },
+  "body": {
+    "query": {
+      "filters": {
+        "type_filters": {
+          "filters": {
+            "rarity": {
+              "option": "unique"
+            }
+          }
+        }
+      },
+      "name": "The Eternal Spark",
+      "stats": [
+        {
+          "filters": [],
+          "type": "and"
+        }
+      ],
+      "status": {
+        "option": "online"
+      },
+      "type": "Crystal Focus"
+    },
+    "sort": {
+      "price": "asc"
+    }
+  }
+}

@@ -1,0 +1,342 @@
+//! End-to-end `Engine` tests: trade2 and poe.ninja served by wiremock from captured responses
+//! (no live network).
+
+use std::path::PathBuf;
+
+use poe_pc::config::Config;
+use poe_pc::model::PriceSource;
+use poe_pc::pricing::query::to_search_json;
+use poe_pc::pricing::{Engine, PriceError};
+use poe_pc::trade::TradeError;
+use serde_json::json;
+use wiremock::matchers::{body_json, method, path, path_regex, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const LEAGUE: &str = "Conquerors of Wraeclast";
+const LEAGUE_PATH: &str = "Conquerors%20of%20Wraeclast";
+
+fn read(rel: &str) -> String {
+    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+}
+
+fn fixture_text(name: &str) -> String {
+    read(&format!("tests/fixtures/{name}.txt"))
+}
+
+fn json_resp(status: u16, body: String) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_raw(body, "application/json")
+}
+
+fn config(uri: &str) -> Config {
+    let mut cfg = Config::default();
+    cfg.endpoints.trade_api = format!("{uri}/api/trade2");
+    cfg.endpoints.trade_site = format!("{uri}/trade2");
+    cfg.endpoints.ninja_api = format!("{uri}/poe2/api/economy");
+    cfg.contact = "test@example.invalid".into();
+    cfg
+}
+
+/// Server with data/* tables (leagues as given) and the poe.ninja Currency overview.
+async fn server_with(leagues: String, ninja_status: u16) -> MockServer {
+    let server = MockServer::start().await;
+    for (kind, file) in [
+        ("stats", "trade_data_stats.json"),
+        ("items", "trade_data_items.json"),
+        ("static", "trade_data_static.json"),
+        ("filters", "trade_data_filters.json"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/trade2/data/{kind}")))
+            .respond_with(json_resp(200, read(&format!("tests/data/{file}"))))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/leagues"))
+        .respond_with(json_resp(200, leagues))
+        .mount(&server)
+        .await;
+    let ninja_body = if ninja_status == 200 { read("tests/data/ninja_exchange_currency.json") } else { String::new() };
+    Mock::given(method("GET"))
+        .and(path("/poe2/api/economy/exchange/current/overview"))
+        .and(query_param("league", LEAGUE))
+        .and(query_param("type", "Currency"))
+        .respond_with(json_resp(ninja_status, ninja_body))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn server() -> MockServer {
+    server_with(read("tests/data/trade_leagues.json"), 200).await
+}
+
+async fn engine(server: &MockServer, cfg: Config) -> (Engine, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let e = Engine::new_with_cache_dir(cfg, dir.path().join("cache")).await.unwrap();
+    let _ = server;
+    (e, dir)
+}
+
+fn search_id() -> String {
+    let v: serde_json::Value = serde_json::from_str(&read("tests/data/trade_search_response.json")).unwrap();
+    v["id"].as_str().unwrap().to_string()
+}
+
+fn search_path() -> String {
+    format!("/api/trade2/search/poe2/{LEAGUE_PATH}")
+}
+
+async fn mount_fetch(server: &MockServer, times: u64) {
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/trade2/fetch/[^/]+$"))
+        .and(query_param("query", search_id().as_str()))
+        .and(query_param("realm", "poe2"))
+        .respond_with(json_resp(200, read("tests/data/trade_fetch_response.json")))
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn league_auto_picks_the_current_softcore_trade_league() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    assert_eq!(e.league(), LEAGUE);
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    assert_eq!(e.plan(&item).league, LEAGUE);
+}
+
+#[tokio::test]
+async fn league_falls_back_to_standard_with_a_note() {
+    let leagues = json!({"result": [
+        {"id": "Standard", "realm": "poe2", "text": "Standard"},
+        {"id": "Hardcore", "realm": "poe2", "text": "Hardcore"}
+    ]})
+    .to_string();
+    let server = server_with(leagues, 200).await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/search/poe2/Standard"))
+        .respond_with(json_resp(200, json!({"id": "abc", "result": [], "total": 0}).to_string()))
+        .mount(&server)
+        .await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    assert_eq!(e.league(), "Standard");
+    let item = e.parse(&fixture_text("own_unidentified_unique")).unwrap();
+    let r = e.price(&item, &e.plan(&item)).await.unwrap();
+    assert!(r.notes[0].starts_with("no current trade league found; using Standard"), "{:?}", r.notes);
+}
+
+#[tokio::test]
+async fn configured_league_is_used_as_is() {
+    let server = server().await;
+    let mut cfg = config(&server.uri());
+    cfg.league = "Hardcore".into();
+    let (e, _d) = engine(&server, cfg).await;
+    assert_eq!(e.league(), "Hardcore");
+}
+
+#[tokio::test]
+async fn currency_is_priced_from_poe_ninja_without_trade_requests() {
+    let server = server().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(500)).expect(0).mount(&server).await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+
+    let item = e.parse(&fixture_text("own_stackable_currency")).unwrap();
+    let plan = e.plan(&item);
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.source, PriceSource::Ninja);
+    let est = r.estimate.unwrap();
+    assert_eq!(est.currency, "exalted");
+    assert!((est.amount - 1.0).abs() < 0.01, "{est:?}");
+    assert!(r.listings.is_empty());
+    assert_eq!(r.plan, None);
+    assert_eq!(r.notes, vec!["stack of 3: ≈ 3 exalted".to_string(), "poe.ninja exchange (Currency)".to_string()]);
+    let url = r.trade_url.unwrap();
+    assert!(url.starts_with(&format!("{}/trade2/search/poe2/{LEAGUE_PATH}?q=", server.uri())), "{url}");
+
+    // Divine display currency.
+    let mut cfg = config(&server.uri());
+    cfg.display_currency = "divine".into();
+    let (e, _d2) = engine(&server, cfg).await;
+    let r = e.price(&item, &plan).await.unwrap();
+    let est = r.estimate.unwrap();
+    assert_eq!(est.currency, "divine");
+    assert!((est.amount - 0.006638).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn rare_is_searched_fetched_and_estimated_then_cached() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("armour_high_value_rare_item")).unwrap();
+    let plan = e.plan(&item);
+
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&plan)))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 1).await;
+
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.source, PriceSource::Trade);
+    assert_eq!(r.total_listed, Some(686));
+    assert_eq!(r.listings.len(), 3);
+    let est = r.estimate.clone().unwrap();
+    assert_eq!(est.currency, "exalted");
+    assert!((est.amount - 1.0).abs() < 1e-9);
+    assert_eq!(r.plan.as_ref(), Some(&plan));
+    assert_eq!(
+        r.trade_url.as_deref(),
+        Some(format!("{}/trade2/search/poe2/{LEAGUE_PATH}/{}", server.uri(), search_id()).as_str())
+    );
+    assert!(r.notes.iter().any(|n| n.contains("suspiciously cheap")), "{:?}", r.notes);
+
+    // Same search again within 60 s: served from memory (search/fetch expect(1)).
+    let r2 = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r2, r);
+}
+
+#[tokio::test]
+async fn zero_results_widen_once() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("armour_high_value_rare_item")).unwrap();
+    let plan = e.plan(&item);
+    let (wider, desc) = poe_pc::pricing::query::widen(&plan).unwrap();
+
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&plan)))
+        .respond_with(json_resp(200, json!({"id": "nothing", "result": [], "total": 0}).to_string()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&wider)))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 1).await;
+
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.plan.as_ref(), Some(&wider));
+    assert_eq!(r.total_listed, Some(686));
+    assert!(r.notes.contains(&format!("widened search (no results with all filters): {desc}")), "{:?}", r.notes);
+    assert!(r.estimate.is_some());
+}
+
+#[tokio::test]
+async fn zero_results_after_widening_is_an_empty_result() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("own_unidentified_unique")).unwrap();
+    let plan = e.plan(&item);
+    // Nothing to widen for an unidentified unique: exactly one search, no fetch.
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, json!({"id": "nothing", "result": [], "total": 0}).to_string()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 0).await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!((r.total_listed, r.estimate.clone(), r.listings.len()), (Some(0), None, 0));
+    assert_eq!(r.trade_url.as_deref(), Some(format!("{}/trade2/search/poe2/{LEAGUE_PATH}/nothing", server.uri()).as_str()));
+}
+
+#[tokio::test]
+async fn api_error_gives_ok_with_a_query_link() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    let plan = e.plan(&item);
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(400, json!({"error": {"code": 2, "message": "Invalid query"}}).to_string()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.source, PriceSource::Trade);
+    assert_eq!(r.estimate, None);
+    assert!(r.notes.iter().any(|n| n.starts_with("trade search failed:") && n.contains("Invalid query")), "{:?}", r.notes);
+    let url = r.trade_url.unwrap();
+    let expected = e.trade_client().site_url_for_query(LEAGUE, &to_search_json(&plan));
+    assert_eq!(url, expected);
+    assert!(url.contains("?q=%7B"), "{url}");
+}
+
+#[tokio::test]
+async fn fetch_failure_keeps_the_search_result() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    let plan = e.plan(&item);
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/trade2/fetch/"))
+        .respond_with(json_resp(500, "{}".into()))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.total_listed, Some(686));
+    assert!(r.listings.is_empty());
+    assert!(r.notes.iter().any(|n| n.starts_with("listings not loaded:")), "{:?}", r.notes);
+    // Incomplete results are not cached: the second call searches again.
+    let _ = e.price(&item, &plan).await.unwrap();
+}
+
+#[tokio::test]
+async fn rate_limit_is_an_error() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(ResponseTemplate::new(429).append_header("Retry-After", "30"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let err = e.price(&item, &e.plan(&item)).await.unwrap_err();
+    match err {
+        PriceError::Trade(TradeError::RateLimited { retry_after_s }) => assert_eq!(retry_after_s, 30),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn currency_without_ninja_price_uses_trade() {
+    let server = server_with(read("tests/data/trade_leagues.json"), 503).await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("own_stackable_currency")).unwrap();
+    let plan = e.plan(&item);
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&plan)))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 1).await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.source, PriceSource::Trade);
+    assert_eq!(r.notes[0], "no poe.ninja price; using trade listings");
+    // No rates (poe.ninja down): the exalted listings still count (same currency as the display
+    // currency), the regal one cannot be converted and is left out of the estimate.
+    assert_eq!(r.listings.len(), 3);
+    assert_eq!(r.estimate.as_ref().map(|p| (p.amount, p.currency.as_str())), Some((1.0, "exalted")));
+    assert!(r.listings[2].normalized.is_none() && r.listings[2].price.currency == "regal");
+    assert!(r.notes.iter().any(|n| n.starts_with("1 listing(s) in a currency without a known rate")), "{:?}", r.notes);
+}
