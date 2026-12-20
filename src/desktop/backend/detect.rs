@@ -219,7 +219,7 @@ pub async fn probe_data_control() -> Option<bool> {
     tokio::time::timeout(Duration::from_secs(1), task).await.ok()?.ok()?
 }
 
-/// What a desktop can do, from the cross-desktop table in docs/desktops.md.
+/// What a desktop can do (the supported-desktops table in README.md).
 pub fn capabilities(det: &Detection) -> Capabilities {
     let x11 = det.x11;
     let layer_shell = det.layer_shell != Some(false);

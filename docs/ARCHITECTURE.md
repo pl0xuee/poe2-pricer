@@ -1,253 +1,205 @@
 # poe2-pricer architecture
 
-The design poe2-pricer was built from (v0.1, Omarchy: Arch + Hyprland). Details have moved on
-since; the code and its module docs are the reference.
+How the pieces fit together. The module docs in the code have the details and are the
+reference when this file and the code disagree.
 
-## Goal
+## Overview
 
-Hover an item in Path of Exile 2, press a hotkey, and a small overlay appears at the cursor
-with a price estimate within ~1 s. Esc closes it. One native binary that fits an Omarchy
-desktop: no Electron, no X11 tricks.
+```
+Hyprland bind / desktop shortcut ─► poe2-pricer trigger ─(unix socket)─┐
+X11 key grab while the game is focused ────────────────────────────────┤
+item text copied in the game (copy mode) ──────────────────────────────┤
+                                                                       ▼
+                                                     daemon core (tokio, background thread)
+                                                       ├─ Backend: focus, pointer, keys, clipboard,
+                                                       │           modal keys, hotkeys, links
+                                                       ├─ Engine:  parser, query plan, trade client
+                                                       │           with rate limiter, poe.ninja cache
+                                                       └─ UI (GTK, main thread): price card,
+                                                                  app window, paste window
+```
 
-Fallback if the overlay is not workable on a given setup: the same engine behind a normal
-window you paste item text into, plus a CLI (`poe2-pricer check < item.txt`). The CLI is built
-first anyway, so the fallback costs almost nothing.
+One binary does everything:
 
-## Is an in-game overlay possible? Yes.
+- `poe2-pricer app` runs the daemon, the price card and the app window, and stops when the
+  window closes. `daemon` is the same without the window (`--no-gui` also without the card),
+  and `gui` is the paste window with the same engine.
+- `trigger` is a short-lived client: it sends one `protocol::Command` as JSON to
+  `$XDG_RUNTIME_DIR/poe2-pricer.sock` and exits. When nothing listens, it resets the card's key
+  mode and passes a `--forward` hotkey on to a non-game window; pressed in the game, it shows
+  a "not running" notification.
+- `parse` and `check` run the engine once on text from a file or stdin. `setup` and `doctor`
+  work without a running daemon.
 
-Omarchy runs Hyprland (Wayland). Existing tools (Awakened PoE Trade, Exiled Exchange 2) are
-Electron apps built around Win32/X11 overlay tricks, which is why they are flaky on Wayland.
-Wayland and Hyprland have proper mechanisms for every piece:
+Only one daemon runs at a time (a lock file next to the socket). `app` asks a running windowless
+daemon to quit and takes over; a second `app` asks the first to show its window.
 
-| Need | Mechanism |
+In the daemon, GTK owns the main thread. A tokio runtime with two worker threads runs on a
+background thread; the core loop there owns all state (engine, shown item, running checks)
+and talks to the UI over two `async-channel`s: `UiEvent` to the UI, `UiRequest` back
+(`protocol.rs`). Blocking calls (the clipboard crate, x11rb) run on tokio's blocking pool.
+
+## Modules
+
+| Path | What it does |
 |---|---|
-| Global hotkey | Hyprland `bind` → `poe2-pricer trigger` |
-| Copy the hovered item | Hyprland IPC `dispatch sendshortcut CTRL ALT, C, <game window>` (POE2 "advanced copy") |
-| Read the clipboard | `wl-clipboard-rs` crate (wlr-data-control) in the daemon; Hyprland syncs XWayland's clipboard |
-| Draw above the game | `wlr-layer-shell` surface on the **overlay** layer (GTK4 + gtk4-layer-shell) |
-| Esc/Enter without stealing game focus | a temporary Hyprland **submap** that binds only Esc/Enter/hotkey while the overlay is open |
-| Position at cursor | Hyprland IPC `cursorpos` + `monitors` |
+| `main.rs` | CLI (clap), exit codes, the `trigger` fallback without a daemon |
+| `config.rs` | `config.toml`: defaults, validation, saving edited keys with `toml_edit` |
+| `model.rs` | Shared types: `Item`, `QueryPlan`, `PriceResult`, `Note`, ... |
+| `protocol.rs` | Socket commands and replies, UI events and requests |
+| `keycombo.rs` | One hotkey type, parsed from `"Ctrl+D"` or `"CTRL, D"`, rendered per desktop |
+| `icons.rs` | Currency icons from the game's CDN, cached on disk |
+| `parser/` | Item text to `Item` (`text.rs`), DPS and defence totals (`props.rs`), mod text to trade stat ids (`stats.rs`) |
+| `pricing/` | `Engine` (`mod.rs`), default query plans, search JSON and widening (`query.rs`), poe.ninja cache and rates (`ninja.rs`) |
+| `trade/` | trade2 HTTP client with the data cache (`client.rs`), rate limiter (`ratelimit.rs`), response types (`api.rs`) |
+| `desktop/backend.rs` | The `Backend` traits and `Capabilities` |
+| `desktop/backend/detect.rs` | Which desktop runs, what it can do, and how its backend is put together |
+| `desktop/backend/hyprland.rs`, `sway.rs`, `x11.rs` | The Hyprland, sway and X11 parts of a backend |
+| `desktop/hypr.rs` | Hyprland socket client, for both dispatch syntaxes (hyprlang and Lua) |
+| `desktop/clip.rs` | Wayland data-control clipboard, copy-watch, clipboard restore |
+| `desktop/ipc.rs` | The unix socket server and client |
+| `desktop/daemon.rs` | The core loop and the check flow |
+| `desktop/setup/` | `poe2-pricer setup`, one file per desktop that needs config written |
+| `desktop/doctor.rs` | `poe2-pricer doctor` |
+| `desktop/report.rs` | Plain-text results for the CLI and the log |
+| `ui/` | GTK 4: the card (`card.rs`) and its overlay (`overlay.rs`, `x11_popup.rs`), the paste window (`window.rs`), the app window (`app/`), display-free logic (`logic.rs`) |
 
-Requirement: the game in **Windowed Fullscreen / borderless**. Whether the overlay shows over
-true fullscreen had to be verified on a real setup first.
+`ui` is compiled only with the `gui` feature (on by default). Everything else builds without
+GTK.
 
-Terms of service: one client-side copy keystroke per hotkey press and public trade data — the
-same model GGG has tolerated for Awakened PoE Trade for years. No memory reading, no process
-injection, no automated in-game actions. The app must not present itself as made or endorsed
-by GGG.
+## Desktop backends
 
-## Stack
+The daemon needs seven things from the desktop, each a trait in `desktop/backend.rs`: the
+focused window (`Focus`), an anchor for the card at the cursor (`Pointer`), sending a key
+press to a window (`Keys`), the clipboard, the card's key mode (`Modal`), a hotkey source
+(`HotkeySource`) and opening links (`Opener`). A `Backend` holds one of each, so it can mix
+sources. Every method defaults to "unsupported", and `Capabilities` tells the daemon and the
+UI what to expect: whether Esc/Enter and click-outside work, whether the cursor is known,
+which kind of card to show (layer-shell overlay, X11 popup or plain window), whether sending
+the copy key may ask for consent, and whether a hotkey can be passed on.
 
-**Rust**:
+`detect::detect` reads `HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK`, `NIRI_SOCKET`,
+`XDG_CURRENT_DESKTOP` and the session type, in that order; `backend` in `config.toml`
+overrides it. `daemon::session_backend` builds the backend:
 
-- `gtk4` + `gtk4-layer-shell` (overlay + fallback window). Link-order gotcha: libgtk4-layer-shell
-  must load before libwayland-client, or layer-shell silently does nothing. Follow the crate
-  docs and add a startup check that the surface really is a layer surface.
-- `tokio` multi-thread runtime on a background thread; GTK main loop on the main thread;
-  results passed with `async-channel` and handled via `glib::spawn_future_local`.
-- `reqwest` (rustls), `serde`, `wl-clipboard-rs`, `regex`, `thiserror`, `tracing`
-- Hyprland IPC: talk directly to `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`
-  (small hand-written client or the `hyprland` crate) instead of spawning `hyprctl`.
-- Config TOML at `~/.config/poe2-pricer/config.toml`, cache in `~/.cache/poe2-pricer/`.
+- **Hyprland** does everything over its request socket: `activewindow`, `cursorpos` and
+  `monitors`, `sendshortcut` for the copy key, submaps for the card's keys. Hotkeys are binds
+  in the Hyprland config, so there is no hotkey source in the daemon.
+- **Everywhere else** the game is an X11 client (Xwayland under Proton by default), and the
+  X11 bridge (`backend/x11.rs`) talks to it: `_NET_ACTIVE_WINDOW` for focus, `QueryPointer`
+  and RandR for the anchor, XTEST for the copy key, `XGrabKey` on the root window for the
+  hotkeys and the card's keys, held only while the game is focused or a card is shown.
+  `detect::compose` combines it with the desktop's own parts: sway keeps its binding modes for
+  the card's keys and its outputs for the anchor when there is no X display; the clipboard is
+  Wayland data-control where the compositor has it, otherwise the X11 `CLIPBOARD` selection.
+- **Copy mode** (`trigger_mode = "copy"`) replaces the hotkey source with a clipboard watch:
+  each new item text that arrives while the game is focused starts a check. The text of a
+  hotkey check's own copy is not priced twice.
 
-Why Rust: one binary for a simple PKGBUILD, fast trigger path, strong types for the parser and
-the API structs. Why not Tauri/Electron: no layer-shell, heavier, the problem the existing tools
-already have.
+The card's surface is picked from `Capabilities::overlay` at its first showing: a
+`wlr-layer-shell` surface on the overlay layer (Hyprland, sway, KDE Plasma, other wlroots
+compositors), an override-redirect X11 popup on Xorg sessions, or a normal window (GNOME, which
+has no layer-shell).
 
-## Architecture
+## Check flow
 
-```
-Hyprland bind ──► poe2-pricer trigger ──(unix socket, one message)──► poe2-pricer daemon
-                                                                  ├─ hypr     (IPC: activewindow, sendshortcut, cursorpos, submap)
-                                                                  ├─ clip     (wl-clipboard-rs)
-                                                                  ├─ parser   (item text → Item)
-                                                                  ├─ pricer   (poe.ninja cache, trade2 client, rate limiter)
-                                                                  └─ ui       (GTK4 layer-shell overlay, fallback window)
-```
+1. The focused window must be the game: its class is `game_window_class` or its title is
+   exactly `game_window_title`. Otherwise the hotkey passed with `--forward` is sent on to that
+   window (Hyprland binds take the key everywhere), and nothing else happens.
+2. With `restore_clipboard`, the clipboard's content is saved. Then a placeholder is written
+   to the clipboard, so a failed copy can't be mistaken for the previous text; clearing it
+   instead makes some Proton versions never publish the copy.
+3. Ctrl+Alt+C (the game's advanced copy) is sent to the game window, once.
+4. The daemon waits up to 400 ms for text that starts with `item_header`. Nothing arrives: a
+   "No item under cursor" toast.
+5. Saved text is put back. Non-text content (an image, files) can't be, so the item text stays.
+6. The text is parsed, the card shows the item with a spinner and the card's key mode is
+   switched on, the engine prices it, and the result replaces the spinner. Missing currency
+   icons are downloaded afterwards and the card redraws when they arrive.
 
-- `trigger` is the same binary in a short-lived mode: it only sends `{"cmd":"check"}` (or
-  `details`, `close`) to `$XDG_RUNTIME_DIR/poe2-pricer.sock` and exits. Daemon not running →
-  `notify-send` error.
-- The **daemon** does all the work and keeps the GTK app, HTTP pool, stat table and price caches
-  warm, so a check costs only the network round-trip.
-- Started with Omarchy's `exec-once` in `~/.config/hypr/autostart.conf` (simplest, inherits the
-  session env). Optional systemd user unit bound to `graphical-session.target`
-  (`PartOf=`/`After=`), since Omarchy runs Hyprland under uwsm.
-
-### Check flow
-
-1. Active window via IPC. POE2 is detected by class **or** title (class is `steam_app_2694490`
-   under XWayland but differs with Proton's Wayland driver; both configurable). Not POE2 →
-   forward the hotkey to the window with `sendshortcut` and stop.
-2. Clear the clipboard (otherwise checking the same item twice looks like "nothing copied").
-   Optionally save the previous text first.
-3. `sendshortcut CTRL ALT, C` to the game window.
-4. Wait for the clipboard to change (data-control events, poll fallback), timeout 400 ms.
-   Content must start with `Item Class:` (configurable for localized clients). Timeout →
-   small "no item under cursor" toast.
-5. Restore the previous clipboard **text** if enabled (off by default: multi-type restore is
-   lossy and races the XWayland bridge).
-6. Parse → show overlay with spinner → price → fill in.
-
-### Hotkeys
-
-Defaults are configurable; the installer writes them to a sourced snippet:
-
-```
-bind = CTRL, D, exec, poe2-pricer trigger check
-bind = CTRL ALT, D, exec, poe2-pricer trigger details
-submap = poe2-pricer
-bind = , escape, exec, poe2-pricer trigger close
-bind = , return, exec, poe2-pricer trigger details
-bind = CTRL, D, exec, poe2-pricer trigger check
-submap = reset
-```
-
-A plain `bind` swallows the key in every app; step 1 forwards it back to non-game windows.
-If that misbehaves anywhere, switch to a combo nothing else uses. Ctrl+D is not a POE2 default
-binding, but verify against your own keybinds.
-
-While the overlay is open the daemon enters `submap poe2-pricer`: Esc/Enter go to the overlay, every
-other key still goes to the game (unbound keys pass through in a submap). Closing resets the
-submap. So the game never loses keyboard focus in compact mode.
+A new check cancels the one in flight. Parsing and planning run under `catch_unwind`, pricing
+in its own task, so bad input can't take the daemon down.
 
 ## Item parser
 
-Normalize first: `\r\n` → `\n` (Wine clipboard text keeps Windows line endings), trim.
+Copied item text is sections separated by `--------` (LF or CRLF; Ctrl+C or Ctrl+Alt+C). The
+parser reads the header (class, rarity, name, base type), properties, requirements, sockets,
+item level, the mods with their source (implicit, rune, enchant, explicit, fractured,
+desecrated, crafted) and, from an advanced copy, each mod's affix kind, name and tier, plus
+flags such as corrupted, unidentified, mirrored, twice corrupted and sanctified.
+`ParseContext::enrich` then uses the trade data tables (`data/stats`, `data/items`,
+`data/static`, cached for a day) to find a magic item's base type and match every mod line to
+a trade stat id. Unmatched mods are listed in the details view, never dropped silently.
 
-POE2 copy text is sections separated by `--------`. Parse into:
-
-- header: item class, rarity, name, base type (magic items: base found inside the name via the
-  base-type list from `data/items`)
-- properties: quality, armour/evasion/ES, damage, APS, crit, spirit; computed DPS/defences
-- requirements, item level, sockets / rune sockets, stack size
-- mods with source tag: implicit, enchant, rune, explicit, desecrated/fractured; for explicits,
-  prefix/suffix, name and tier from the advanced-copy `{ Prefix Modifier "Name" (Tier: N) }`
-  headers. One header can cover several lines (hybrid mods).
-- advanced copy puts roll ranges in values (`+75(70-79) to maximum Life`): keep the range for
-  display, strip it before matching
-- flags: corrupted, unidentified, mirrored, unmodifiable
-
-Tier meaning (is Tier 1 the best?) is checked on real items before any scoring uses it.
-
-**Stat matching:** download trade2 `data/stats`, `data/items`, `data/static` once a day, cache to
-disk. Normalize each mod line (numbers → `#`, `+#`/`#%`, "increased"/"reduced" sign flips,
-multi-line stats) and look it up in a map built from the stat table. Unmatched mods are greyed
-out, never silently dropped.
-
-**Tests:** fixture corpus of real copied items in `tests/fixtures/` — every rarity and item
-class, both Ctrl+C and Ctrl+Alt+C, CRLF and LF — with snapshot tests (`insta`). This is the most
-important test suite; every bug report becomes a fixture.
+Tests run on a corpus of copied items in `tests/fixtures/` with `insta` snapshots. New
+fixtures must be text copied from the game, not written by hand.
 
 ## Pricing
 
-| Item kind | Source |
-|---|---|
-| Currency, fragments, runes, soul cores, omens, essences, catalysts, other stackables | poe.ninja PoE2 exchange overview, cached 1 h; trade2 exchange as fallback |
-| Uniques | trade2 search by name (+ corrupted, sockets) |
-| Rares / magic / bases | trade2 search with stat filters |
-| Gems | trade2 search by name + level + quality |
+`Engine` (`pricing/mod.rs`) is the one entry point for the CLI, the daemon and the UI: parse,
+plan, price.
 
-**poe.ninja:** endpoint documented on poe.ninja/docs/api as
-`/poe2/api/economy/exchange/current/overview?league=…&type=…`. It exists to serve
-poe.ninja, not third parties: one request per type per hour, descriptive User-Agent, and treat it
-as optional (if it fails, currency goes to the trade2 exchange endpoint).
+- **Currency and other items poe.ninja lists** are priced from its exchange overview (cached
+  for an hour, refreshed in the background). There are no listings; the trade link runs the
+  plan on the trade site.
+- **Everything else** goes to the trade API. `query::plan` builds the default search:
+  - uniques by name and base type, with wide high rolls and a corrupted unique's enchantments
+    checked;
+  - gems by level and quality;
+  - normal, magic and rare items by base type and category, with resistances, life and other
+    stats folded into pseudo totals, mods of tier 1–2 or on a per-class valuable list checked,
+    and, with three or more checked mods, a count group that lets one of them be missing;
+  - weapons by physical or elemental DPS and armour by its defences, at 20% quality;
+  - waystones by tier, rarity, drop chance and item rarity;
+  - every plan collapses listings by seller and requires the item's states (sanctified,
+    mirrored, fractured, ...).
+- A search that finds nothing is widened once (lower minimums, one more mod may be missing)
+  and the card says so. Then one fetch of the first 10 results, and a second of results 10–19
+  when the search matched at least 20.
+- Prices are converted with poe.ninja's rates. The estimate is the median of the cheapest 20
+  (the lower middle one for an even count), after dropping one or two cheap outliers below
+  half the median that stand alone; the dropped listings stay visible.
+- Confidence comes from the result's notes: few listings or sellers, low poe.ninja volume or
+  many unconvertible prices make it low; a widened search, fewer required mods than the
+  default, dropped outliers, a wide spread in the middle half of the prices, unrecognised
+  mods or old data make it medium, two of those low. A trade result without an estimate is
+  low.
+- An edited plan from the details view always searches the trade site, even for items
+  poe.ninja prices.
 
-**trade2 search** (`POST /api/trade2/search/poe2/{league}`, then `GET /api/trade2/fetch/{ids}?query={id}`;
-paths and `realm` param verified against Exiled Exchange 2's source and kept in config so a
-change is a one-line fix):
+The "auto" league is the first trade league that is not Standard, hardcore or SSF. A
+background task re-resolves it every hour and after a search error that names the league.
+The trade data tables are downloaded again (at most hourly) when the league changes or a mod
+matches no stat. A whole check is limited to 20 seconds.
 
-- **Rare default query** (strict queries return zero listings):
-  - base type (or category), item level floor
-  - resistances and life collapsed into **pseudo totals** (and those explicit mods dropped, so
-    nothing is counted twice)
-  - other mods enabled only if high-tier or on a "valuable stats" list per item class
-  - enabled mods in a `count` group with min = N−1; values `min = roll × 0.9`
-  - 0 results → widen once automatically (drop to count N−2, tolerance 0.8) and say so
-- fetch the first 10 IDs (API maximum per request), and IDs 10–19 when the search matched at
-  least 20; show cheapest 5, estimate, total listed, age
-- estimate: median of the cheapest 20 (the lower middle one for an even count), after dropping
-  a cheap outlier or two below half the median; the dropped listings stay visible
-- confidence from notes: few listings or sellers make it low; a widened search, fewer required
-  mods than N−1, dropped outliers or a wide spread in the middle half of the prices make it
-  medium (two of those: low); no estimate is low
-- `status: online` default, `securable` (instant buyout) option
-- prices normalized to exalted (divine above a threshold) with poe.ninja rates
-- **always** show "open on trade site" with the same query — it is the escape hatch if the API
-  changes or adds Cloudflare/login
+### Rate limits
 
-**Rate limiting (important, lockouts escalate to minutes):**
+- One limiter per `X-Rate-Limit-Policy` (search and fetch have different rules), with the
+  windows from the `X-Rate-Limit-Rules`, `X-Rate-Limit-<rule>` and `-State` headers.
+  Conservative built-in rules apply until the first response.
+- A request is only sent if every window keeps one free slot afterwards. Waits up to 10 s are
+  slept through; a longer wait, or one that doesn't fit the 20 s limit, is an error with a
+  countdown on the card. A 429 or an active penalty blocks the policy until it expires.
+- Identical searches within 5 minutes are served from memory. The details view searches only
+  on Search. The limiters survive config changes that keep the same trade API, so a Retry-After
+  is never forgotten.
 
-- one limiter per `X-Rate-Limit-Policy` (search and fetch differ), windows from
-  `X-Rate-Limit-Rules` / `X-Rate-Limit-<rule>` / `-State` headers
-- conservative hard-coded limits until the first response arrives
-- never send a request that would breach a window; queue and show "waiting 3 s"
-- 429 → honour `Retry-After`, show the countdown, no silent retries
-- details view uses an explicit **Search** button (or ≥ 1 s debounce with only one search in
-  flight), never re-search on every checkbox
-- identical query within 5 min served from cache
-- a whole check is limited to 20 s; a rate-limit wait that does not fit is shown as an error
-  with its countdown
+`config.contact` goes into the User-Agent. There is no login and no session cookie.
 
-**User-Agent:** `poe2-pricer/<version> (contact: <user-configured>)`. No login/POESESSID for v1.
+## Setup and doctor
 
-**League:** read from the trade2 leagues data at startup; default current softcore trade
-league; config override.
+`setup` (`desktop/setup/`) plans every change first (`plan`, pure apart from reading files and
+desktop settings through the `Settings` trait), then prints and applies it, so `--dry-run`
+and tests share the code. Hyprland gets a snippet in Lua or hyprlang, sway an include file
+with binding modes; GNOME and XFCE get desktop shortcuts only with `--desktop-binds`, through
+`gsettings` and `xfconf-query`. All paths come from `SetupPaths`, so tests run against a
+temporary home. [setup.md](setup.md) describes the result for users.
 
-## Overlay UI
+`doctor` gathers the facts (the only part that touches the system and the network: the
+league list and one poe.ninja request) and turns them into one line per check, so the checks
+are tested without a desktop.
 
-- compact card near the cursor, ~360 px wide, clamped to the monitor. Cursor position is
-  global; subtract the monitor's x/y and bind the surface to the GdkMonitor with the same
-  connector name.
-- content: item name, price estimate ("~12 ex", "9–15 ex", "24 listed"), cheapest 5 listings
-  with age, low-confidence hint when < 5 listings, "open on trade site"
-- compact mode: keyboard mode `None` + submap for Esc/Enter; the game keeps focus
-- details mode: keyboard mode `Exclusive`, mod list with checkboxes and editable min values,
-  Search button; Esc returns to the game
-- closes on Esc, on the next check, or after a timeout (default 8 s, paused while hovered).
-  Layer surfaces get no pointer events outside themselves, so "close when the mouse moves away"
-  would need ~20 Hz cursor polling; leave it as a later option.
-- GTK CSS; Omarchy theme colors are a v1.1 polish item
+## Out of scope
 
-## Config (`~/.config/poe2-pricer/config.toml`)
-
-```toml
-league = "auto"
-game_window_class = "steam_app_2694490"
-game_window_title = "Path of Exile 2"
-item_header = "Item Class:"
-roll_tolerance = 0.9
-listing_status = "online"         # or "securable"
-display_currency = "exalted"
-restore_clipboard = false
-overlay_timeout_s = 8
-contact = ""                      # included in the User-Agent
-
-[endpoints]                       # override if GGG / poe.ninja change paths
-trade_api = "https://www.pathofexile.com/api/trade2"
-ninja_api = "https://poe.ninja/poe2/api/economy"
-```
-
-## Packaging
-
-- `PKGBUILD` (`poe2-pricer-git`): depends `gtk4`, `gtk4-layer-shell`, `hyprland`, `libnotify`
-- `poe2-pricer setup` writes the Hyprland snippet (`~/.config/hypr/poe2-pricer.conf` + one `source =`
-  line in `hyprland.conf`), the `exec-once` line, and a default config; prints every change.
-  `poe2-pricer setup --uninstall` reverses it.
-
-## Risks
-
-| Risk | Mitigation |
-|---|---|
-| Overlay hidden over fullscreen | borderless; fallback window |
-| Clipboard not synced from Proton/XWayland | manual paste fallback |
-| trade2 endpoints change or get Cloudflare/login | endpoints in config, tolerant deserialization, "open on trade site" always available |
-| Rate-limit lockouts | per-policy limiter, Search button, cache, visible waits |
-| Mod → stat ID mismatches | daily stat refresh, fixture corpus, greyed-out unmatched mods |
-| poe.ninja blocks or changes | hourly cache, optional source, trade2 exchange fallback |
-| Hotkey conflicts | configurable; forward to non-game windows; documented |
-
-## Out of scope for v1
-
-Stash-tab pricing, auto-listing, whisper/trade automation, anything beyond the single copy
-keystroke per hotkey press.
+Stash-tab pricing, listing items, whisper or trade automation, reading game memory, and any
+input to the game beyond the single copy keystroke per hotkey press.

@@ -80,7 +80,8 @@ enum Cmd {
         #[arg(long, hide = true)]
         no_autostart: bool,
     },
-    /// Check the desktop, the config, the hotkey binds, the daemon and the APIs.
+    /// Check the desktop, the config, the hotkey binds, the daemon, the game window and the
+    /// price APIs.
     Doctor,
 }
 

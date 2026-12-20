@@ -19,7 +19,7 @@ pub const TRIGGER_MODES: &[&str] = &["auto", "hotkey", "copy"];
 pub struct Config {
     /// League id, or "auto" = first non-Standard, non-Hardcore league from the trade leagues list.
     pub league: String,
-    /// Hyprland window class of the game (XWayland under Proton).
+    /// Window class of the game (Xwayland under Proton).
     pub game_window_class: String,
     /// Window title used as an alternative match (Proton Wayland driver changes the class).
     pub game_window_title: String,
