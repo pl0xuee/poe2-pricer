@@ -166,8 +166,15 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 /// `poe2-pricer app`. Started from the launcher there is no terminal, so failures are also
 /// shown as a desktop notification.
 fn app() -> anyhow::Result<ExitCode> {
-    let r = Config::load().and_then(daemon::run_app);
-    match r {
+    let cfg = match app_config() {
+        Ok(Some(cfg)) => cfg,
+        Ok(None) => return Ok(ExitCode::SUCCESS),
+        Err(e) => {
+            notify(&format!("could not start: {e:#}"));
+            return Err(e);
+        }
+    };
+    match daemon::run_app(cfg) {
         Ok(daemon::AppOutcome::Ran) => Ok(ExitCode::SUCCESS),
         Ok(daemon::AppOutcome::ShowedRunning) => {
             eprintln!("poe2-pricer is already running; showed its window");
@@ -178,6 +185,22 @@ fn app() -> anyhow::Result<ExitCode> {
             Err(e)
         }
     }
+}
+
+/// The config for `poe2-pricer app`. When config.toml is invalid a window shows the error
+/// until the file is fixed (None: the user quit there); without a display the error is
+/// returned.
+fn app_config() -> anyhow::Result<Option<Config>> {
+    let e = match Config::load() {
+        Ok(cfg) => return Ok(Some(cfg)),
+        Err(e) => e,
+    };
+    #[cfg(feature = "gui")]
+    match poe2_pricer::ui::run_config_error(&Config::path(), &format!("{e:#}")) {
+        Ok(cfg) => return Ok(cfg),
+        Err(gtk) => tracing::warn!("cannot show the config error window: {gtk:#}"),
+    }
+    Err(e)
 }
 
 /// The xdg-activation token a launcher passed to this process, if any.

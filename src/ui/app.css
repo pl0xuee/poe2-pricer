@@ -1,0 +1,335 @@
+/* poe2-pricer app window (`poe2-pricer app`) and its config error window. Loaded after
+ * style.css; the embedded price card keeps its own look from there. */
+
+window.poe-app {
+  background-image: radial-gradient(ellipse at top, #241d15, #0d0b09 70%);
+  color: @poepc_fg;
+  font-size: 14px;
+}
+
+/* ---- Header, tabs, banner, footer ---- */
+
+window.poe-app .app-header {
+  padding: 16px 20px 10px 20px;
+}
+window.poe-app label.app-title {
+  font-family: "Cinzel", "Fontin SmallCaps", "Cormorant SC", serif;
+  font-size: 20px;
+  font-weight: 700;
+  color: @poepc_gold;
+}
+window.poe-app label.app-subtitle {
+  color: @poepc_muted;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+}
+
+window.poe-app label.status-pill {
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid #6e532d;
+  background-color: rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  font-weight: bold;
+}
+window.poe-app label.status-pill.level-ok      { color: #9fd38a; border-color: #4f7a3f; }
+window.poe-app label.status-pill.level-warn    { color: @poepc_warn; border-color: #8a6326; }
+window.poe-app label.status-pill.level-fail    { color: @poepc_error; border-color: #8c3a30; }
+window.poe-app label.status-pill.level-pending  { color: @poepc_muted; }
+
+window.poe-app .app-tabbar {
+  padding: 0 20px 12px 20px;
+  border-bottom: 1px solid rgba(138, 106, 58, 0.45);
+}
+/* The page switcher looks like the card's segmented control. */
+window.poe-app .app-tabbar stackswitcher.app-tabs > button {
+  padding: 4px 18px;
+  min-height: 24px;
+  border-radius: 0;
+}
+window.poe-app .app-tabbar stackswitcher.app-tabs > button:first-child { border-radius: 6px 0 0 6px; }
+window.poe-app .app-tabbar stackswitcher.app-tabs > button:last-child  { border-radius: 0 6px 6px 0; }
+
+window.poe-app .app-banner {
+  margin: 12px 20px 0 20px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #6e532d;
+  background-color: rgba(229, 165, 75, 0.10);
+}
+window.poe-app .app-banner.level-warn { border-color: #8a6326; }
+window.poe-app .app-banner.level-fail { border-color: #8c3a30; background-color: rgba(239, 107, 91, 0.10); }
+window.poe-app .app-banner.level-ok   { border-color: #4f7a3f; background-color: rgba(159, 211, 138, 0.08); }
+window.poe-app label.banner-text {
+  font-weight: bold;
+}
+
+window.poe-app .app-footer {
+  padding: 8px 20px;
+  border-top: 1px solid rgba(138, 106, 58, 0.45);
+  background-color: rgba(0, 0, 0, 0.25);
+}
+window.poe-app label.footer-text {
+  color: @poepc_muted;
+  font-size: 12px;
+}
+
+/* ---- Pages ---- */
+
+window.poe-app .app-page {
+  padding: 16px 20px 20px 20px;
+}
+window.poe-app .detail-bar {
+  padding: 12px 20px 4px 20px;
+}
+window.poe-app label.page-title {
+  font-family: "Cinzel", "Fontin SmallCaps", serif;
+  font-size: 17px;
+  font-weight: bold;
+  color: @poepc_bronze_hi;
+}
+window.poe-app label.group-title,
+window.poe-app expander.group-expander > title label {
+  font-family: "Cinzel", "Fontin SmallCaps", serif;
+  font-weight: bold;
+  color: @poepc_bronze_hi;
+  letter-spacing: 0.5px;
+  margin-top: 8px;
+}
+window.poe-app expander.group-expander > title {
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+window.poe-app label.app-lead {
+  color: #dcd3c2;
+}
+window.poe-app label.muted { color: @poepc_muted; }
+window.poe-app label.small { font-size: 12px; }
+window.poe-app label.app-note {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background-color: rgba(0, 0, 0, 0.30);
+}
+window.poe-app label.app-note.level-warn { color: @poepc_warn; }
+
+/* A framed list of rows. */
+window.poe-app .app-list {
+  border: 1px solid #4d3c24;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.30);
+}
+window.poe-app list.app-list {
+  background-color: rgba(0, 0, 0, 0.30);
+}
+window.poe-app .status-row,
+window.poe-app .setting-row,
+window.poe-app .recent-row {
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(77, 60, 36, 0.6);
+}
+window.poe-app .app-list > :last-child,
+window.poe-app .app-list > :last-child > .recent-row {
+  border-bottom: none;
+}
+window.poe-app list.app-list > row {
+  padding: 0;
+  border-radius: 0;
+}
+window.poe-app list.app-list > row:hover {
+  background-color: rgba(200, 170, 110, 0.08);
+}
+window.poe-app list.app-list > row:focus-visible {
+  outline: 1px solid @poepc_bronze_hi;
+  outline-offset: -2px;
+}
+window.poe-app label.list-empty {
+  padding: 28px 20px;
+}
+window.poe-app label.row-title {
+  font-weight: bold;
+}
+window.poe-app label.row-detail {
+  color: @poepc_muted;
+  font-size: 13px;
+}
+window.poe-app label.row-price {
+  color: @poepc_gold;
+  font-weight: bold;
+}
+window.poe-app label.field-error {
+  color: @poepc_error;
+  font-size: 13px;
+}
+
+window.poe-app label.status-icon {
+  min-width: 22px;
+  font-weight: bold;
+  font-size: 15px;
+}
+window.poe-app label.level-ok      { color: #9fd38a; }
+window.poe-app label.level-warn    { color: @poepc_warn; }
+window.poe-app label.level-fail    { color: @poepc_error; }
+window.poe-app label.level-pending { color: @poepc_muted; }
+
+/* Item names in the recent list, in the in-game rarity colours. */
+window.poe-app label.item-name.rarity-normal   { color: #e8e8e8; }
+window.poe-app label.item-name.rarity-magic    { color: #8f93ff; }
+window.poe-app label.item-name.rarity-rare     { color: #ffff77; }
+window.poe-app label.item-name.rarity-unique   { color: #e5883a; }
+window.poe-app label.item-name.rarity-currency { color: #d6c69a; }
+window.poe-app label.item-name.rarity-gem      { color: #2cc4bc; }
+
+/* Setup view. */
+window.poe-app .change-list {
+  padding: 10px 14px;
+}
+window.poe-app label.bullet { color: @poepc_bronze_hi; }
+window.poe-app label.code {
+  font-family: monospace;
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid #4d3c24;
+  background-color: rgba(0, 0, 0, 0.45);
+  color: #dcd3c2;
+}
+window.poe-app label.config-error {
+  border-color: #8c3a30;
+}
+window.poe-app label.error-line {
+  color: @poepc_error;
+}
+
+/* Save bar and button rows at the bottom of a page. */
+window.poe-app .action-bar {
+  padding: 10px 20px;
+  border-top: 1px solid rgba(138, 106, 58, 0.45);
+  background-color: rgba(0, 0, 0, 0.25);
+}
+window.poe-app label.bar-message { color: @poepc_muted; }
+window.poe-app label.bar-message.level-fail { color: @poepc_error; }
+
+/* ---- Controls (the embedded price card keeps its own) ---- */
+
+window.poe-app .app-page button,
+window.poe-app .action-bar button,
+window.poe-app .app-footer button,
+window.poe-app .app-banner button,
+window.poe-app .app-tabbar button,
+window.poe-app .detail-bar button {
+  padding: 4px 14px;
+  min-height: 24px;
+  color: #eadbb8;
+  background-image: linear-gradient(180deg, #3a2d1c, #221910);
+  border: 1px solid #6e532d;
+  border-radius: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 225, 170, 0.10);
+}
+window.poe-app .app-page button:hover,
+window.poe-app .action-bar button:hover,
+window.poe-app .app-footer button:hover,
+window.poe-app .app-banner button:hover,
+window.poe-app .app-tabbar button:hover,
+window.poe-app .detail-bar button:hover {
+  border-color: @poepc_bronze_hi;
+  box-shadow: inset 0 1px 0 rgba(255, 225, 170, 0.14), 0 0 8px rgba(200, 170, 110, 0.30);
+}
+window.poe-app .app-page button:active,
+window.poe-app .action-bar button:active,
+window.poe-app .app-footer button:active,
+window.poe-app .app-banner button:active,
+window.poe-app .app-tabbar button:active,
+window.poe-app .detail-bar button:active,
+window.poe-app .app-page button:checked,
+window.poe-app .action-bar button:checked,
+window.poe-app .app-footer button:checked,
+window.poe-app .app-banner button:checked,
+window.poe-app .app-tabbar button:checked,
+window.poe-app .detail-bar button:checked {
+  background-image: linear-gradient(180deg, #5a4322, #3b2b15);
+  border-color: @poepc_bronze_hi;
+  color: #fff3d6;
+}
+window.poe-app .app-page button:disabled,
+window.poe-app .action-bar button:disabled,
+window.poe-app .app-footer button:disabled,
+window.poe-app .app-banner button:disabled,
+window.poe-app .app-tabbar button:disabled,
+window.poe-app .detail-bar button:disabled {
+  color: #7a6a50;
+  background-image: linear-gradient(180deg, #2a2116, #1c150d);
+  border-color: #4d3c24;
+  box-shadow: none;
+}
+window.poe-app .app-page button.suggested-action,
+window.poe-app .action-bar button.suggested-action,
+window.poe-app .app-footer button.suggested-action,
+window.poe-app .app-banner button.suggested-action,
+window.poe-app .app-tabbar button.suggested-action,
+window.poe-app .detail-bar button.suggested-action {
+  color: #1a1208;
+  font-weight: bold;
+  background-image: linear-gradient(180deg, #f0d48a, #c49a45);
+  border-color: #f0d48a;
+}
+window.poe-app .app-page button.suggested-action:hover,
+window.poe-app .action-bar button.suggested-action:hover,
+window.poe-app .app-footer button.suggested-action:hover,
+window.poe-app .app-banner button.suggested-action:hover,
+window.poe-app .app-tabbar button.suggested-action:hover,
+window.poe-app .detail-bar button.suggested-action:hover {
+  box-shadow: 0 0 10px rgba(240, 212, 138, 0.45);
+}
+window.poe-app .app-page button.suggested-action:disabled,
+window.poe-app .action-bar button.suggested-action:disabled,
+window.poe-app .app-footer button.suggested-action:disabled,
+window.poe-app .app-banner button.suggested-action:disabled,
+window.poe-app .app-tabbar button.suggested-action:disabled,
+window.poe-app .detail-bar button.suggested-action:disabled {
+  color: #6d5a36;
+  background-image: linear-gradient(180deg, #4a3d24, #3a2f1b);
+  border-color: #5a4a2c;
+}
+
+window.poe-app .app-page entry,
+window.poe-app .app-page spinbutton,
+window.poe-app .app-page dropdown > button {
+  min-height: 28px;
+  background-color: rgba(0, 0, 0, 0.35);
+  border: 1px solid #4d3c24;
+  border-radius: 5px;
+  color: @poepc_fg;
+}
+window.poe-app .app-page dropdown > button {
+  background-image: none;
+  box-shadow: none;
+}
+window.poe-app .app-page spinbutton > button {
+  border: none;
+  border-radius: 0;
+  background-image: none;
+  background-color: transparent;
+  box-shadow: none;
+  padding: 0 8px;
+}
+window.poe-app .app-page entry:focus-within,
+window.poe-app .app-page spinbutton:focus-within,
+window.poe-app .app-page dropdown > button:focus-visible {
+  border-color: @poepc_bronze_hi;
+}
+window.poe-app .app-page entry.error {
+  color: @poepc_error;
+  border-color: @poepc_error;
+}
+window.poe-app .app-page switch {
+  border: 1px solid #6e532d;
+  background-color: rgba(0, 0, 0, 0.45);
+}
+window.poe-app .app-page switch:checked {
+  background-color: #c49a45;
+  border-color: #f0d48a;
+}
+window.poe-app .app-page switch > slider {
+  background-image: linear-gradient(180deg, #eadbb8, #b9a37a);
+  border: none;
+}
