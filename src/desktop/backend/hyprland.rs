@@ -3,8 +3,8 @@
 //! (`poe2-pricer setup`), so there is no daemon-side hotkey source.
 
 use super::{
-    Backend, BackendError, BackendResult, BoxFuture, Capabilities, Clipboard, DesktopKind, Focus,
-    HotkeySource, Keys, Modal, Mode, Opener, OverlayKind, Pointer, WindowInfo, WindowRef,
+    Backend, BackendError, BackendResult, BoxFuture, Capabilities, DesktopKind, Focus, HotkeySource, Keys,
+    Modal, Mode, Opener, OverlayKind, Pointer, WindowInfo, WindowRef,
 };
 use crate::desktop::hypr::{self, ActiveWindow, Hypr, HyprError};
 use crate::desktop::{clip, setup};
@@ -46,7 +46,7 @@ pub fn with_hypr(hypr: Result<Hypr, String>) -> Backend {
         focus: h.clone(),
         pointer: h.clone(),
         keys: h.clone(),
-        clipboard: Arc::new(WaylandClipboard),
+        clipboard: Arc::new(clip::WlClipboard),
         modal: h.clone(),
         hotkeys: h.clone(),
         opener: h,
@@ -147,30 +147,6 @@ impl Opener for HyprlandBackend {
                 Err(e) => tracing::debug!("{e}; running xdg-open"),
             }
             super::xdg_open(url)
-        })
-    }
-}
-
-/// The Wayland clipboard (wl-clipboard-rs).
-struct WaylandClipboard;
-
-fn clip_failed(e: clip::ClipError) -> BackendError {
-    BackendError::Failed(e.to_string())
-}
-
-impl Clipboard for WaylandClipboard {
-    fn read(&self) -> BoxFuture<'_, BackendResult<Option<String>>> {
-        Box::pin(async { clip::read_text().await.map_err(clip_failed) })
-    }
-    fn write(&self, text: String) -> BoxFuture<'_, BackendResult<()>> {
-        Box::pin(async { clip::write_text(text).await.map_err(clip_failed) })
-    }
-    fn clear(&self) -> BoxFuture<'_, BackendResult<()>> {
-        Box::pin(async { clip::clear().await.map_err(clip_failed) })
-    }
-    fn wait_for_item<'a>(&'a self, header: &'a str) -> BoxFuture<'a, BackendResult<Option<String>>> {
-        Box::pin(async move {
-            clip::wait_for_item(header, clip::ITEM_TIMEOUT, clip::ITEM_POLL).await.map_err(clip_failed)
         })
     }
 }
