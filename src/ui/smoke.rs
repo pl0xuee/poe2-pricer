@@ -444,7 +444,7 @@ fn kind(r: &UiRequest) -> Req {
         UiRequest::Closed { seq } => Req::Closed(*seq),
         UiRequest::DetailsOpened { .. } => Req::DetailsOpened,
         UiRequest::DetailsClosed { .. } => Req::DetailsClosed,
-        UiRequest::Retry => Req::Retry,
+        UiRequest::Retry { .. } => Req::Retry,
         UiRequest::OpenSearch { .. } => Req::OpenSearch,
         UiRequest::ApplyConfig(_) => Req::ApplyConfig,
     }

@@ -28,7 +28,7 @@ pub struct TradeClient {
     site: String,
     realm: String,
     cache_dir: PathBuf,
-    limiters: RateLimiters,
+    limiters: Arc<RateLimiters>,
 }
 
 /// `{"error":{"code":N,"message":"..."}}`
@@ -68,6 +68,16 @@ impl TradeClient {
 
     /// Like [`TradeClient::new`] with an injected clock for the rate limiter (tests).
     pub fn with_clock(cfg: &Config, cache_dir: PathBuf, clock: Arc<dyn Clock>) -> Result<Self, TradeError> {
+        Self::with_limiters(cfg, cache_dir, Arc::new(RateLimiters::new(clock)))
+    }
+
+    /// Like [`TradeClient::new`], sharing the rate limiters of another client for the same
+    /// API (e.g. `limiters()` of the client this one replaces), so their state carries over.
+    pub fn with_limiters(
+        cfg: &Config,
+        cache_dir: PathBuf,
+        limiters: Arc<RateLimiters>,
+    ) -> Result<Self, TradeError> {
         let mut headers = HeaderMap::new();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         let http = reqwest::Client::builder()
@@ -84,12 +94,12 @@ impl TradeClient {
             site: trade_site.trim_end_matches('/').to_owned(),
             realm: realm.clone(),
             cache_dir,
-            limiters: RateLimiters::new(clock),
+            limiters,
         })
     }
 
-    /// The client's rate limiters (diagnostics, tests).
-    pub fn limiters(&self) -> &RateLimiters {
+    /// The client's rate limiters.
+    pub fn limiters(&self) -> &Arc<RateLimiters> {
         &self.limiters
     }
 

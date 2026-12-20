@@ -17,6 +17,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+pub mod hyprland;
 pub mod x11;
 
 /// Boxed future returned by the backend traits (they are used as trait objects).

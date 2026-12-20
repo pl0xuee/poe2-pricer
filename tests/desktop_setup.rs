@@ -182,7 +182,7 @@ fn missing_hyprland_config_is_not_created() {
     let p = paths(home.path());
     let out = install(&p, false);
     assert!(out.contains("hyprland.lua not found"), "{out}");
-    assert!(out.contains("    require(\"poe2-pricer\")"), "{out}");
+    assert!(out.contains("    pcall(require, \"poe2-pricer\")"), "{out}");
     assert!(!p.hyprland_lua.exists());
     assert!(!p.hyprland_conf.exists());
     assert!(p.snippet_lua.exists());
@@ -218,25 +218,55 @@ fn lua_install_and_uninstall() {
         out.contains("back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe2-pricer.bak"),
         "{out}"
     );
-    assert!(out.contains("append `require(\"poe2-pricer\")`"), "{out}");
-    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe2-pricer\")\n"));
+    assert!(out.contains("append `pcall(require, \"poe2-pricer\")`"), "{out}");
+    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}{}\n", setup::REQUIRE_LINE));
     assert!(!p.snippet.exists());
     assert!(!p.hyprland_conf.exists());
     insta::assert_snapshot!("snippet_lua_default", read(&p.snippet_lua));
+    let snip = read(&p.snippet_lua);
+    // The hotkeys are live only while the game has focus; where they can't be switched off,
+    // --forward still hands the key to the focused window.
+    assert!(snip.contains("b:set_enabled(on)") && snip.contains("if binds[1] and binds[1].set_enabled then"));
+    assert!(snip.contains(
+        "hl.bind(\"CTRL + D\", hl.dsp.exec_cmd(\"poe2-pricer trigger check --forward 'CTRL, D'\"), \
+         { description = \"Price check the item under the cursor (poe2-pricer)\" })"
+    ));
+    // The rules can't stop the rest of the snippet from loading.
+    assert!(snip.contains("pcall(hl.window_rule, {") && snip.contains("pcall(hl.layer_rule, {"));
+    assert!(read(&p.hyprland_lua).contains("pcall(require, \"poe2-pricer\")"));
 
     let out = install(&p, false);
     assert!(out.contains("poe2-pricer.lua is up to date"), "{out}");
     assert!(out.contains("already requires poe2-pricer.lua"), "{out}");
-    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe2-pricer\")\n"));
+    assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}{}\n", setup::REQUIRE_LINE));
 
     let out = uninstall(&p, false);
-    assert!(out.contains("remove `require(\"poe2-pricer\")`"), "{out}");
+    assert!(out.contains("remove `pcall(require, \"poe2-pricer\")`"), "{out}");
     assert!(out.contains("remove ~/.config/hypr/poe2-pricer.lua"), "{out}");
     assert_eq!(read(&p.hyprland_lua), HYPRLAND_LUA);
     assert!(!p.snippet_lua.exists());
     let out = uninstall(&p, false);
     assert!(out.contains("has no poe2-pricer require line"), "{out}");
     assert!(out.contains("already removed"), "{out}");
+}
+
+#[test]
+fn plain_require_line_is_upgraded() {
+    // Written by older versions: Hyprland reports an error once the snippet is removed.
+    let old =
+        format!("{HYPRLAND_LUA}require(\"poe2-pricer\")\r\nhl.bind(\"SUPER + Q\", hl.dsp.window.close())\n");
+    let (_home, p) = with_hyprland_lua(&old);
+    let out = install(&p, false);
+    assert!(out.contains("replace the require line with `pcall(require, \"poe2-pricer\")`"), "{out}");
+    assert_eq!(
+        read(&p.hyprland_lua),
+        format!(
+            "{HYPRLAND_LUA}pcall(require, \"poe2-pricer\")\r\nhl.bind(\"SUPER + Q\", hl.dsp.window.close())\n"
+        )
+    );
+    assert_eq!(read(&setup::backup_of(&p.hyprland_lua)), old);
+    let out = install(&p, false);
+    assert!(out.contains("already requires poe2-pricer.lua"), "{out}");
 }
 
 #[test]
@@ -250,7 +280,7 @@ fn leftover_hyprland_conf_is_not_touched_on_lua() {
     install(&p, false);
     assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
     assert!(!p.snippet.exists());
-    assert!(read(&p.hyprland_lua).ends_with("require(\"poe2-pricer\")\n"));
+    assert!(read(&p.hyprland_lua).ends_with("pcall(require, \"poe2-pricer\")\n"));
 
     // Only hyprland.conf on disk, but the running Hyprland is 0.57+.
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
@@ -299,7 +329,10 @@ fn autostart_is_opt_in() {
     assert!(!snip.contains("hyprland.start"), "{snip}");
     assert!(snip.contains("hl.define_submap"), "{snip}");
     run_with(&p, Options { autostart: true, ..Options::default() });
-    assert!(read(&p.snippet_lua).contains("hl.on(\"hyprland.start\""));
+    let snip = read(&p.snippet_lua);
+    let autostart = snip.find("hl.on(\"hyprland.start\"").expect("autostart");
+    // Before the rules, the only calls that may fail on an older Hyprland.
+    assert!(autostart < snip.find("hl.window_rule").unwrap(), "{snip}");
 }
 
 #[test]

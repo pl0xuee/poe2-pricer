@@ -177,8 +177,8 @@ pub enum UiRequest {
     Search { item: Box<Item>, plan: Box<QueryPlan>, origin: Origin },
     /// Fallback window: user pasted text and pressed Check.
     CheckText { text: String, origin: Origin },
-    /// Price the shown item again with its current plan (after an error).
-    Retry,
+    /// Price the last search of `origin` again with its plan (after an error).
+    Retry { origin: Origin },
     /// Open the trade site with this plan's search.
     OpenSearch { plan: Box<QueryPlan> },
     /// Use this config from now on (settings were saved).

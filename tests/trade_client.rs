@@ -218,6 +218,30 @@ async fn status_429_returns_retry_after_and_blocks_further_requests() {
 }
 
 #[tokio::test]
+async fn a_client_sharing_the_limiters_honours_their_block() {
+    let s = setup().await;
+    Mock::given(method("POST"))
+        .respond_with(json_response(
+            429,
+            r#"{"error":{"code":3,"message":"Rate limit exceeded"}}"#,
+            &hdrs(&[("Retry-After", "30")]),
+        ))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    assert!(matches!(s.client.search(LEAGUE, &query()).await, Err(TradeError::RateLimited { .. })));
+    // Replaced after a User-Agent change: still blocked, without a request.
+    let mut cfg = config(&s.server.uri());
+    cfg.contact = "other@example.invalid".into();
+    let client =
+        TradeClient::with_limiters(&cfg, s.cache.path().join("cache"), s.client.limiters().clone()).unwrap();
+    match client.search(LEAGUE, &query()).await {
+        Err(TradeError::RateLimited { retry_after_s }) => assert_eq!(retry_after_s, 30),
+        other => panic!("expected RateLimited, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn learned_rules_stop_requests_before_the_server_would() {
     let s = setup().await;
     Mock::given(method("POST"))
