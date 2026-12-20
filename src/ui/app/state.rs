@@ -127,7 +127,11 @@ fn remaining(until_unix: Option<u64>, now: i64) -> Option<u64> {
     until_unix.filter(|&t| t > now).map(|t| t - now)
 }
 
+/// `s` with a capital first letter. The program's name stays in lower case.
 fn capitalized(s: &str) -> String {
+    if s.starts_with("poe2-pricer") {
+        return s.to_string();
+    }
     let mut c = s.chars();
     match c.next() {
         Some(first) => first.to_uppercase().chain(c).collect(),
@@ -268,10 +272,7 @@ pub fn describe_change(change: &Change, home: &Path) -> Option<String> {
         Change::Write { path, created: false, summary, .. } => format!("Update {} ({summary})", t(path)),
         Change::Backup { from, to } => format!("Back up {} to {}", t(from), t(to)),
         Change::Remove { path } => format!("Remove {}", t(path)),
-        Change::Run { summary, .. } => {
-            let mut chars = summary.chars();
-            chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
-        }
+        Change::Run { summary, .. } => capitalized(summary),
         Change::Notice(_) => return None,
     })
 }
@@ -762,6 +763,7 @@ mod tests {
         assert_eq!(sentence("add this line yourself:"), "Add this line yourself:");
         assert_eq!(sentence(" Done. "), "Done.");
         assert_eq!(sentence(""), "");
+        assert_eq!(sentence("poe2-pricer is already running"), "poe2-pricer is already running.");
     }
 
     #[test]
