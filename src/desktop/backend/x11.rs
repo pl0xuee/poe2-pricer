@@ -44,7 +44,8 @@ use x11rb::x11_utils::X11Error;
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
 /// What an Xorg session offers: grabs for every key, XTEST without a prompt, and the card as
-/// an override-redirect popup at the cursor. A click outside the card does not close it.
+/// an override-redirect popup at the cursor. The details view takes the keyboard itself
+/// (`ui::x11_popup::take_focus`). A click outside the card does not close it.
 pub const XORG_CAPABILITIES: Capabilities = Capabilities {
     modal_keys: true,
     click_outside: false,
