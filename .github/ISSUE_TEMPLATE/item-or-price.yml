@@ -1,0 +1,31 @@
+name: Wrong price or item not recognised
+description: The card shows a wrong price, misses a mod, or says the item can't be read.
+body:
+  - type: textarea
+    id: item
+    attributes:
+      label: Item text
+      description: >
+        Hover the item in the game, press Ctrl+Alt+C, and paste the result here unchanged.
+        Please don't retype or shorten it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What the card showed, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `poe2-pricer --version`.
+    validations:
+      required: true
+  - type: input
+    id: league
+    attributes:
+      label: League

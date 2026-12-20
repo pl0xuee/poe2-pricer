@@ -1,0 +1,40 @@
+name: Desktop or setup problem
+description: Hotkeys, the card, the app window or `poe2-pricer setup` don't work on your desktop.
+body:
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `poe2-pricer doctor`
+      description: Run it while the game is open and paste the whole output.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop and version
+      description: For example Hyprland 0.57.0, sway 1.11, KDE Plasma 6.5, GNOME 49, XFCE 4.20.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: poe2-pricer version
+      description: Output of `poe2-pricer --version`, and how you installed it (package, -git package, tarball, cargo).
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >
+        Optional. Start poe2-pricer from a terminal with `RUST_LOG=debug poe2-pricer app`,
+        reproduce the problem and paste the relevant lines.
+      render: text
