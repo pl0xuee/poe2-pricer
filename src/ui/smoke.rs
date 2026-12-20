@@ -516,6 +516,44 @@ fn overlay_capabilities_flow() {
     }
 }
 
+/// A changed `overlay_timeout_s` applies to the next card without a restart.
+fn overlay_timeout_flow() {
+    let app =
+        gtk::Application::new(Some("dev.poe2-pricer.SmokeTimeout"), gtk::gio::ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk::gio::Cancellable>).expect("register app");
+    let (rq_tx, rq_rx) = async_channel::unbounded::<UiRequest>();
+    let o = Overlay::new(&app, 0, rq_tx);
+    let win = o.window();
+    let cfg = Config { overlay_timeout_s: 1, ..Config::default() };
+    o.handle(UiEvent::Config((&cfg).into()));
+    let it = Box::new(item("raw-timeout"));
+    let anchor = Anchor {
+        monitor: Some("HEADLESS-1".into()),
+        x: 900,
+        y: 300,
+        monitor_width: 1920,
+        monitor_height: 1080,
+    };
+    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(anchor), seq: 1, origin: Origin::Overlay });
+    o.handle(UiEvent::Result {
+        item: it,
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+        origin: Origin::Overlay,
+    });
+    pump(300);
+    assert!(win.is_visible());
+    pump(1200);
+    assert!(!win.is_visible(), "closed after the new one-second timeout");
+    let mut reqs = Vec::new();
+    while let Ok(r) = rq_rx.try_recv() {
+        reqs.push(kind(&r));
+    }
+    assert_eq!(reqs, vec![Req::Closed(1)]);
+    win.destroy();
+    pump(50);
+}
+
 /// Overlay driven directly (no feeder thread): trade button, keyboard modes, placement.
 fn overlay_direct_flow() {
     let app =
@@ -952,6 +990,7 @@ fn display_smoke() {
     card_states_flow();
     overlay_capabilities_flow();
     overlay_direct_flow();
+    overlay_timeout_flow();
     overlay_flow();
     window_flow();
     window_retry_flow();

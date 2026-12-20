@@ -34,7 +34,8 @@ pub(crate) struct Overlay {
     /// What the desktop backend can do. Until it says, what Hyprland does.
     caps: RefCell<Capabilities>,
     requests: async_channel::Sender<UiRequest>,
-    timeout_s: u32,
+    /// `overlay_timeout_s`; follows config changes.
+    timeout_s: Cell<u32>,
     visible: Cell<bool>,
     /// Current showing: its number for `Closed`, and whether the user closed it (then a
     /// Result only updates the card, and a late Error of the closed check stays hidden).
@@ -131,7 +132,7 @@ impl Overlay {
                     ..Capabilities::default()
                 }),
                 requests,
-                timeout_s,
+                timeout_s: Cell::new(timeout_s),
                 visible: Cell::new(false),
                 showing: RefCell::new(logic::Showing::default()),
                 flip_y: Cell::new(None),
@@ -233,7 +234,8 @@ impl Overlay {
                 }
                 self.card.show_loading(&item);
                 self.show();
-                let secs = if self.timeout_s == 0 { 0 } else { self.timeout_s.max(LOADING_TIMEOUT_S) };
+                let timeout_s = self.timeout_s.get();
+                let secs = if timeout_s == 0 { 0 } else { timeout_s.max(LOADING_TIMEOUT_S) };
                 self.arm_timer(secs);
             }
             UiEvent::Result { item, plan, result, .. } => {
@@ -249,7 +251,7 @@ impl Overlay {
                     self.enter_details();
                 } else {
                     self.show();
-                    self.arm_timer(self.timeout_s);
+                    self.arm_timer(self.timeout_s.get());
                 }
             }
             UiEvent::Error { message, retry_after_s, kind, detail, .. } => {
@@ -266,7 +268,7 @@ impl Overlay {
                     self.details_closed();
                 }
                 self.show();
-                self.arm_timer(self.timeout_s);
+                self.arm_timer(self.timeout_s.get());
             }
             UiEvent::Toast { message, anchor, seq } => {
                 if let Some(a) = anchor {
@@ -317,7 +319,8 @@ impl Overlay {
                     self.refit();
                 }
             }
-            UiEvent::Status(_) | UiEvent::Config(_) => {}
+            UiEvent::Config(ui) => self.timeout_s.set(ui.overlay_timeout_s),
+            UiEvent::Status(_) => {}
         }
     }
 
