@@ -90,7 +90,8 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true
   },
   "body": {
     "query": {
@@ -105,6 +106,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "misc_filters": {
           "filters": {
             "corrupted": {
+              "option": "true"
+            }
+          }
+        },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
               "option": "true"
             }
           }

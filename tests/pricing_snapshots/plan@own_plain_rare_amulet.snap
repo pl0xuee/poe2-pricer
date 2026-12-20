@@ -98,7 +98,12 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": 3,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true,
+    "item_level_enabled": false,
+    "misc": {
+      "fractured": true
+    }
   },
   "body": {
     "query": {
@@ -107,6 +112,16 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           "filters": {
             "corrupted": {
               "option": "false"
+            },
+            "fractured_item": {
+              "option": "true"
+            }
+          }
+        },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
             }
           }
         },
@@ -114,9 +129,6 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           "filters": {
             "category": {
               "option": "accessory.amulet"
-            },
-            "ilvl": {
-              "min": 81
             },
             "rarity": {
               "option": "nonunique"

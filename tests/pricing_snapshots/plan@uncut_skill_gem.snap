@@ -17,10 +17,20 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "identified": null,
     "filters": [],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true
   },
   "body": {
     "query": {
+      "filters": {
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
+            }
+          }
+        }
+      },
       "stats": [
         {
           "filters": [],

@@ -18,11 +18,11 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "filters": [
       {
         "stat_id": "prop.es",
-        "label": "44 Energy Shield",
+        "label": "53 Energy Shield (at 20% quality)",
         "enabled": false,
-        "min": 39.0,
+        "min": 47.5,
         "max": null,
-        "value": 44.0
+        "value": 52.8
       },
       {
         "stat_id": "explicit.stat_4015621042",
@@ -66,7 +66,8 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true
   },
   "body": {
     "query": {
@@ -75,6 +76,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           "filters": {
             "corrupted": {
               "option": "false"
+            }
+          }
+        },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
             }
           }
         },

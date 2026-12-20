@@ -18,11 +18,11 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "filters": [
       {
         "stat_id": "prop.pdps",
-        "label": "64 Physical DPS",
+        "label": "77 Physical DPS (at 20% quality)",
         "enabled": true,
-        "min": 57.7,
+        "min": 69.0,
         "max": null,
-        "value": 64.2
+        "value": 77.0
       },
       {
         "stat_id": "prop.edps",
@@ -34,11 +34,11 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       },
       {
         "stat_id": "prop.dps",
-        "label": "95 Total DPS",
+        "label": "108 Total DPS (at 20% quality)",
         "enabled": false,
-        "min": 85.3,
+        "min": 96.8,
         "max": null,
-        "value": 94.8
+        "value": 107.6
       },
       {
         "stat_id": "pseudo.pseudo_total_strength",
@@ -58,7 +58,8 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true
   },
   "body": {
     "query": {
@@ -66,7 +67,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "equipment_filters": {
           "filters": {
             "pdps": {
-              "min": 57.7
+              "min": 69
             }
           }
         },
@@ -74,6 +75,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           "filters": {
             "corrupted": {
               "option": "false"
+            }
+          }
+        },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
             }
           }
         },

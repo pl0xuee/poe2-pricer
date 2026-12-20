@@ -58,21 +58,60 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true,
+    "item_level_enabled": false,
+    "map": [
+      {
+        "stat_id": "map_bonus",
+        "label": "Waystone Drop Chance: +75%",
+        "enabled": true,
+        "min": 67.0,
+        "max": null,
+        "value": 75.0
+      },
+      {
+        "stat_id": "map_packsize",
+        "label": "Pack Size: +34%",
+        "enabled": false,
+        "min": 30.0,
+        "max": null,
+        "value": 34.0
+      },
+      {
+        "stat_id": "map_rare_monsters",
+        "label": "Rare Monsters: +28%",
+        "enabled": false,
+        "min": 25.0,
+        "max": null,
+        "value": 28.0
+      }
+    ]
   },
   "body": {
     "query": {
       "filters": {
+        "map_filters": {
+          "filters": {
+            "map_bonus": {
+              "min": 67
+            }
+          }
+        },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "category": {
               "option": "map.waystone"
             },
-            "ilvl": {
-              "min": 80
-            },
             "rarity": {
-              "option": "nonunique"
+              "option": "rare"
             }
           }
         }

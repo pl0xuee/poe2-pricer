@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use poe2_pricer::config::Config;
-use poe2_pricer::model::{Item, QueryPlan, Rarity, StatFilter};
+use poe2_pricer::model::{AffixKind, Item, ItemMod, MiscFlags, ModSource, QueryPlan, Rarity, StatFilter};
 use poe2_pricer::parser::{ParseContext, parse_item};
 use poe2_pricer::pricing::query::{self, plan, to_search_json, widen};
 use serde_json::{Value, json};
@@ -195,7 +195,9 @@ fn rare_body_armour() {
     assert_eq!(it.rarity, Rarity::Rare);
     assert_eq!(p.base_type.as_deref(), Some("Soldier Cuirass"));
     assert_eq!(p.category.as_deref(), Some("armour.chest"));
-    assert_eq!(p.item_level_min, Some(80));
+    // An identified rare's mods are known: its item level is kept but not sent.
+    assert_eq!((p.item_level_min, p.item_level_enabled), (Some(80), false));
+    assert!(body["query"]["filters"]["type_filters"]["filters"].get("ilvl").is_none());
     // Uncorrupted: corrupted copies are excluded.
     assert_eq!(p.corrupted, Some(false));
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "false");
@@ -237,6 +239,11 @@ fn rare_body_armour() {
 fn rare_ring_with_implicit() {
     let (_, p, _) = snapshot("rare_with_implicit");
     assert_eq!(p.category.as_deref(), Some("accessory.ring"));
+    // One prefix, three suffixes: two prefixes are free, offered unchecked.
+    let empty = filter(&p, "pseudo.pseudo_number_of_empty_prefix_mods");
+    assert_eq!((empty.min, empty.enabled), (Some(2.0), false));
+    assert_eq!(empty.label, "2 Empty Prefix Modifiers");
+    assert!(!p.filters.iter().any(|f| f.stat_id == "pseudo.pseudo_number_of_empty_suffix_mods"));
     // implicit +8% all ele (×3 = 24) + 15% cold = 39 → min floor(35.1) = 35.
     let ele = filter(&p, "pseudo.pseudo_total_elemental_resistance");
     assert_eq!((ele.min, ele.enabled), (Some(35.0), true));
@@ -273,11 +280,18 @@ fn rare_bow() {
     // Adds 5 to 82 Lightning: average 43.5 → floor(39.15) to one decimal.
     let l = filter(&p, "explicit.stat_3336890334");
     assert_eq!((l.min, l.enabled), (Some(39.1), false));
-    // Elemental DPS (103 of 161) is the main figure; it replaces the local damage mods.
+    // Elemental DPS (103 of 173) is the main figure; it replaces the local damage mods.
     let edps = filter(&p, "prop.edps");
     assert_eq!((edps.min, edps.enabled), (Some(92.8), true));
-    assert!(!filter(&p, "prop.pdps").enabled);
+    assert_eq!(edps.label, "103 Elemental DPS");
+    // Physical DPS is compared at 20% quality: 58.2 × 1.2 = 69.8.
+    let pdps = filter(&p, "prop.pdps");
+    assert_eq!((pdps.value, pdps.enabled), (Some(69.8), false));
+    assert_eq!(pdps.label, "70 Physical DPS (at 20% quality)");
     assert!(!filter(&p, "prop.dps").enabled);
+    // Three prefixes and one (hybrid) suffix.
+    assert_eq!(filter(&p, "pseudo.pseudo_number_of_empty_suffix_mods").min, Some(2.0));
+    assert!(!p.filters.iter().any(|f| f.stat_id == "pseudo.pseudo_number_of_empty_prefix_mods"));
     // Accuracy T1 (hybrid "of Radiance") enabled by tier; its light radius line is filler.
     assert!(filter(&p, "explicit.stat_691932474").enabled);
     assert!(!filter(&p, "explicit.stat_1263695895").enabled);
@@ -290,8 +304,13 @@ fn normal_base_searches_normal_items_only() {
     let (_, p, body) = snapshot("normal_item");
     assert_eq!(p.base_type.as_deref(), Some("Divine Crown"));
     assert_eq!(p.category.as_deref(), Some("armour.helmet"));
-    assert_eq!(p.item_level_min, Some(81));
+    assert_eq!((p.item_level_min, p.item_level_enabled), (Some(81), true));
+    assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["ilvl"]["min"], 81);
     assert!(enabled(&p).is_empty());
+    // Defences are compared at 20% quality: 174 armour at 9% → 174 × 1.2 / 1.09 = 191.6.
+    let ar = filter(&p, "prop.ar");
+    assert_eq!((ar.value, ar.min), (Some(191.6), Some(172.4)));
+    assert_eq!(ar.label, "192 Armour (at 20% quality)");
     assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "normal");
 }
 
@@ -300,7 +319,7 @@ fn magic_two_hand_mace() {
     let (_, p, body) = snapshot("magic_item");
     assert_eq!(p.base_type.as_deref(), Some("Temple Maul"));
     assert_eq!(p.category.as_deref(), Some("weapon.twomace"));
-    assert_eq!(p.item_level_min, Some(32));
+    assert_eq!((p.item_level_min, p.item_level_enabled), (Some(32), true));
     // Lightning damage is valuable on weapons; +8 Strength becomes a disabled total.
     assert!(filter(&p, "explicit.stat_3336890334").enabled);
     assert!(!filter(&p, "pseudo.pseudo_total_strength").enabled);
@@ -339,11 +358,25 @@ fn corrupted_unique_with_socket() {
 
 #[test]
 fn unidentified_unique() {
+    // Face Mask has one unique: the item is priced as that unique, identified or not.
     let (_, p, body) = snapshot("own_unidentified_unique");
-    assert_eq!(p.name, None);
+    assert_eq!(p.name.as_deref(), Some("Mask of the Sanguimancer"));
+    assert_eq!(p.identified, None);
     assert_eq!(p.base_type.as_deref(), Some("Face Mask"));
-    assert!(body["query"].get("name").is_none());
+    assert_eq!(body["query"]["name"], "Mask of the Sanguimancer");
+    assert!(body["query"]["filters"]["misc_filters"]["filters"].get("identified").is_none());
     assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "unique");
+}
+
+#[test]
+fn unidentified_unique_with_several_candidates() {
+    // Rawhide Belt carries two current uniques: search unidentified copies of the base.
+    let mut it = item("own_unidentified_unique");
+    it.item_class = "Belts".into();
+    it.base_type = "Rawhide Belt".into();
+    it.properties.clear();
+    let p = plan(&it, ctx(), &Config::default(), LEAGUE);
+    assert_eq!((p.name, p.identified), (None, Some(false)));
 }
 
 #[test]
@@ -353,8 +386,10 @@ fn skill_gem() {
     assert_eq!(p.gem_level_min, Some(14));
     assert_eq!(p.quality_min, Some(13));
     assert_eq!(p.sockets_min, None);
+    assert_eq!(p.gem_sockets_min, Some(4));
     assert!(p.filters.is_empty());
     assert_eq!(p.corrupted, Some(false));
+    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["gem_sockets"]["min"], 4);
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "false");
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["gem_level"]["min"], 14);
     assert_eq!(body["query"]["filters"]["type_filters"]["filters"]["quality"]["min"], 13);
@@ -366,7 +401,8 @@ fn stackable_currency() {
     let (_, p, body) = snapshot("own_stackable_currency");
     assert_eq!(p.base_type.as_deref(), Some("Exalted Orb"));
     assert!(p.filters.is_empty());
-    assert!(body["query"].get("filters").is_none());
+    let groups: Vec<&String> = body["query"]["filters"].as_object().unwrap().keys().collect();
+    assert_eq!(groups, ["trade_filters"]);
     assert!(item_types().contains("Exalted Orb"));
 }
 
@@ -393,6 +429,21 @@ fn all_fixture_bodies_are_valid() {
         let p = plan(&it, ctx(), &Config::default(), LEAGUE);
         let body = to_search_json(&p);
         assert_valid_body(&body);
+        // Filters that start unchecked are valid too, and so are all item states.
+        let mut all = p.clone();
+        for f in all.filters.iter_mut().chain(all.map.iter_mut()) {
+            f.enabled = true;
+        }
+        all.misc = MiscFlags {
+            sanctified: Some(false),
+            mirrored: Some(true),
+            twice_corrupted: Some(false),
+            fractured: Some(true),
+            mutated: Some(false),
+            foil: true,
+        };
+        all.item_level_enabled = true;
+        assert_valid_body(&to_search_json(&all));
         // Widened bodies stay valid too.
         let mut cur = p.clone();
         while let Some((w, desc)) = widen(&cur) {
@@ -415,6 +466,23 @@ fn listing_status_from_config() {
     cfg.listing_status = "nonsense".into();
     let p = plan(&it, ctx(), &cfg, LEAGUE);
     assert_eq!(p.listing_status, "online");
+}
+
+#[test]
+fn every_listing_status_is_accepted_and_sent() {
+    let it = item("rare_item");
+    let trade = filter_spec().groups["status_filters"]["status"].as_ref().unwrap();
+    for &status in query::STATUS_OPTIONS {
+        assert!(trade.contains(status), "{status}");
+        for written in [status.to_string(), status.to_uppercase(), format!(" {status} ")] {
+            let cfg = Config { listing_status: written.clone(), ..Config::default() };
+            assert_eq!(cfg.validate(), Ok(()), "{written:?}");
+            let p = plan(&it, ctx(), &cfg, LEAGUE);
+            assert_eq!(to_search_json(&p)["query"]["status"]["option"], status, "{written:?}");
+        }
+    }
+    let cfg = Config { listing_status: "instant".into(), ..Config::default() };
+    assert!(cfg.validate().is_err());
 }
 
 #[test]
@@ -508,6 +576,7 @@ Fractured Item
         ids,
         vec![
             "prop.ar",
+            "pseudo.pseudo_number_of_empty_suffix_mods",
             "explicit.stat_3484657501",
             "desecrated.stat_3484657501",
             "fractured.stat_3484657501"
@@ -526,6 +595,8 @@ Fractured Item
     assert_valid_body(&body);
     assert_eq!(body["query"]["stats"][0]["filters"].as_array().unwrap().len(), 0);
     assert!(body["query"]["filters"]["equipment_filters"]["filters"]["ar"]["min"].is_number());
+    assert_eq!(p.misc.fractured, Some(true));
+    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["fractured_item"]["option"], "true");
 }
 
 #[test]
@@ -538,14 +609,56 @@ fn waystone_keeps_its_tier_and_ignores_difficulty_mods() {
     assert!(p.filters.iter().all(|f| !f.enabled), "{:?}", p.filters);
     assert_eq!(p.count_min, None);
     assert_eq!(body["query"]["stats"], json!([{"type": "and", "filters": []}]));
-    // Nothing to widen: the tier is never dropped.
-    assert!(widen(&p).is_none());
-    // A user-enabled mod is relaxed, the tier kept.
-    let mut edited = p.clone();
-    edited.filters[1].enabled = true;
-    if let Some((w, _)) = widen(&edited) {
-        assert_eq!(w.base_type.as_deref(), Some("Waystone (Tier 14)"));
-    }
+    // A rare waystone is compared with rare ones, at any item level.
+    let types = &body["query"]["filters"]["type_filters"]["filters"];
+    assert_eq!(types["rarity"]["option"], "rare");
+    assert!(types.get("ilvl").is_none());
+    // Drop chance is checked; pack size and rare monsters are offered.
+    let map: Vec<(&str, Option<f64>, bool)> =
+        p.map.iter().map(|f| (f.stat_id.as_str(), f.min, f.enabled)).collect();
+    assert_eq!(
+        map,
+        [
+            ("map_bonus", Some(67.0), true),
+            ("map_packsize", Some(30.0), false),
+            ("map_rare_monsters", Some(25.0), false)
+        ]
+    );
+    assert_eq!(p.map[0].label, "Waystone Drop Chance: +75%");
+    assert_eq!(body["query"]["filters"]["map_filters"], json!({"filters": {"map_bonus": {"min": 67}}}));
+    // Widening lowers the drop chance and keeps the tier.
+    let (w, desc) = widen(&p).unwrap();
+    assert_eq!(w.base_type.as_deref(), Some("Waystone (Tier 14)"));
+    assert_eq!(w.map[0].min, Some(60.0));
+    assert_eq!(desc, "mod values lowered to 80% of the rolls");
+}
+
+#[test]
+fn waystone_item_rarity_and_monster_rarity() {
+    let (_, p) = default_plan("rare_map_fake_all_props");
+    let map: Vec<(&str, Option<f64>, bool)> =
+        p.map.iter().map(|f| (f.stat_id.as_str(), f.value, f.enabled)).collect();
+    // "Monster Rarity" is what trade compares for map_rare_monsters, not "Rare Monsters".
+    assert_eq!(
+        map,
+        [
+            ("map_bonus", Some(90.0), true),
+            ("map_iir", Some(17.0), true),
+            ("map_packsize", Some(20.0), false),
+            ("map_rare_monsters", Some(32.0), false),
+        ]
+    );
+    let body = to_search_json(&p);
+    assert_eq!(body["query"]["filters"]["map_filters"]["filters"]["map_iir"]["min"], 15);
+    assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "true");
+
+    let mut magic = item("rare_map");
+    magic.rarity = Rarity::Magic;
+    let p = plan(&magic, ctx(), &Config::default(), LEAGUE);
+    assert_eq!(
+        to_search_json(&p)["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"],
+        "magic"
+    );
 }
 
 #[test]
@@ -578,8 +691,8 @@ fn widen_unique_gem_and_nothing_left() {
 
     let (_, g) = default_plan("own_skill_gem");
     let (w, desc) = widen(&g).unwrap();
-    assert_eq!((w.quality_min, w.gem_level_min), (None, Some(14)));
-    assert_eq!(desc, "any quality");
+    assert_eq!((w.quality_min, w.gem_sockets_min, w.gem_level_min), (None, None, Some(14)));
+    assert_eq!(desc, "any quality and sockets");
     assert!(widen(&w).is_none());
 
     let (_, c) = default_plan("own_stackable_currency");
@@ -613,4 +726,245 @@ fn default_count_rule() {
     assert_eq!(query::default_count(&[f(true), f(true), f(false)]), None);
     assert_eq!(query::default_count(&[f(true), f(true), f(true)]), Some(2));
     assert_eq!(query::default_count(&vec![f(true); 5]), Some(4));
+}
+
+#[test]
+fn collapse_follows_the_config() {
+    let it = item("rare_item");
+    let p = plan(&it, ctx(), &Config::default(), LEAGUE);
+    assert!(p.collapse);
+    let body = to_search_json(&p);
+    assert_eq!(
+        body["query"]["filters"]["trade_filters"],
+        json!({"filters": {"collapse": {"option": "true"}}})
+    );
+
+    let cfg = Config { collapse_listings: false, ..Config::default() };
+    let p = plan(&it, ctx(), &cfg, LEAGUE);
+    assert!(!p.collapse);
+    assert!(to_search_json(&p)["query"]["filters"].get("trade_filters").is_none());
+}
+
+#[test]
+fn item_level_switch() {
+    for (fixture, on) in [
+        ("armour_high_value_rare_item", false),
+        ("rare_map", false),
+        ("charm_quality", false),
+        ("unidentified_base", true),
+        ("normal_item", true),
+        ("magic_item", true),
+        ("unidentified_tier", true),
+    ] {
+        let (_, p) = default_plan(fixture);
+        assert_eq!(p.item_level_enabled, on, "{fixture}");
+        assert!(p.item_level_min.is_some(), "{fixture}");
+        let ilvl = to_search_json(&p)["query"]["filters"]["type_filters"]["filters"].get("ilvl").cloned();
+        assert_eq!(ilvl.is_some(), on, "{fixture}");
+    }
+    // Switched back on by the user, the kept value is sent.
+    let (_, mut p) = default_plan("armour_high_value_rare_item");
+    p.item_level_enabled = true;
+    assert_eq!(to_search_json(&p)["query"]["filters"]["type_filters"]["filters"]["ilvl"]["min"], 80);
+}
+
+#[test]
+fn item_states_are_required() {
+    let misc = |p: &QueryPlan, key: &str| {
+        to_search_json(p)["query"]["filters"]["misc_filters"]["filters"][key].clone()
+    };
+    let (base, p) = default_plan("own_corrupted_unique");
+    assert!(p.misc.is_empty());
+    for key in ["sanctified", "mirrored", "twice_corrupted", "fractured_item", "mutated"] {
+        assert_eq!(misc(&p, key), Value::Null, "{key}");
+    }
+
+    let with = |f: fn(&mut Item)| {
+        let mut it = base.clone();
+        f(&mut it);
+        plan(&it, ctx(), &Config::default(), LEAGUE)
+    };
+    let p = with(|it| it.sanctified = true);
+    assert_eq!(p.misc.sanctified, Some(true));
+    assert_eq!(misc(&p, "sanctified"), json!({"option": "true"}));
+    let p = with(|it| it.mirrored = true);
+    assert_eq!(p.misc.mirrored, Some(true));
+    assert_eq!(misc(&p, "mirrored"), json!({"option": "true"}));
+    let p = with(|it| it.twice_corrupted = true);
+    assert_eq!(p.misc.twice_corrupted, Some(true));
+    assert_eq!(misc(&p, "twice_corrupted"), json!({"option": "true"}));
+    let p = with(|it| it.cultivated = true);
+    assert_eq!(p.misc.mutated, Some(true));
+    assert_eq!(misc(&p, "mutated"), json!({"option": "true"}));
+    let p = with(|it| it.foil = true);
+    assert!(p.misc.foil);
+    assert_eq!(
+        to_search_json(&p)["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"],
+        "uniquefoil"
+    );
+
+    let (_, p) = default_plan("fractured_item");
+    assert_eq!(p.misc.fractured, Some(true));
+    assert_eq!(misc(&p, "fractured_item"), json!({"option": "true"}));
+}
+
+#[test]
+fn unidentified_tier_is_a_minimum() {
+    let (it, p) = default_plan("unidentified_tier");
+    assert_eq!(it.rarity, Rarity::Magic);
+    assert_eq!(p.unidentified_tier_min, Some(4));
+    let misc = &to_search_json(&p)["query"]["filters"]["misc_filters"]["filters"];
+    assert_eq!(misc["unidentified_tier"], json!({"min": 4}));
+    assert_eq!(misc["identified"], json!({"option": "false"}));
+}
+
+#[test]
+fn sceptre_spirit_is_offered() {
+    let (_, p) = default_plan("spectre_inc_spirit");
+    let spirit = filter(&p, "prop.spirit");
+    assert_eq!((spirit.value, spirit.min, spirit.enabled), (Some(152.0), Some(136.0), false));
+    assert_eq!(spirit.label, "152 Spirit");
+    let mut on = p.clone();
+    on.filters.iter_mut().find(|f| f.stat_id == "prop.spirit").unwrap().enabled = true;
+    assert_eq!(to_search_json(&on)["query"]["filters"]["equipment_filters"]["filters"]["spirit"]["min"], 136);
+}
+
+/// Minimal plain-copy rare with the given class, base and modifier lines.
+fn plain_rare(class: &str, base: &str, mods: &[&str]) -> Item {
+    let text = format!(
+        "Item Class: {class}\nRarity: Rare\nTest Name\n{base}\n--------\nItem Level: 80\n--------\n{}\n",
+        mods.join("\n")
+    );
+    let mut it = parse_item(&text).unwrap();
+    ctx().enrich(&mut it);
+    it
+}
+
+#[test]
+fn energy_shield_and_movement_speed_totals() {
+    let boots = plain_rare("Boots", "Laced Boots", &["30% increased Movement Speed", "+20 to Strength"]);
+    let p = plan(&boots, ctx(), &Config::default(), LEAGUE);
+    let ms = filter(&p, "pseudo.pseudo_increased_movement_speed");
+    // Movement speed is what boots are bought for: checked without a tier.
+    assert_eq!((ms.min, ms.enabled), (Some(27.0), true));
+    assert_eq!(ms.label, "30% increased Movement Speed");
+    assert!(!p.filters.iter().any(|f| f.stat_id == "explicit.stat_2250533757"));
+
+    let amulet = plain_rare(
+        "Amulets",
+        "Gold Amulet",
+        &["+40 to maximum Energy Shield", "12% increased maximum Energy Shield"],
+    );
+    let p = plan(&amulet, ctx(), &Config::default(), LEAGUE);
+    let es = filter(&p, "pseudo.pseudo_total_energy_shield");
+    assert_eq!((es.min, es.enabled), (Some(36.0), true));
+    assert_eq!(es.label, "+40 total maximum Energy Shield");
+    let inc = filter(&p, "pseudo.pseudo_increased_energy_shield");
+    assert_eq!((inc.min, inc.enabled), (Some(10.0), false));
+    assert_eq!(inc.label, "12% total increased maximum Energy Shield");
+    // A plain copy has no affix headers: no empty affix counts.
+    assert!(!p.filters.iter().any(|f| f.stat_id.contains("empty")));
+    for f in &p.filters {
+        assert!(stat_ids().contains(&f.stat_id), "{}", f.stat_id);
+    }
+
+    // On armour the flat energy shield line is the local stat: not folded.
+    let helmet = plain_rare("Helmets", "Twig Circlet", &["+40 to maximum Energy Shield"]);
+    let p = plan(&helmet, ctx(), &Config::default(), LEAGUE);
+    assert!(!p.filters.iter().any(|f| f.stat_id == "pseudo.pseudo_total_energy_shield"));
+}
+
+#[test]
+fn new_filter_ids_exist_in_trade_data() {
+    for id in [
+        "pseudo.pseudo_total_energy_shield",
+        "pseudo.pseudo_increased_energy_shield",
+        "pseudo.pseudo_increased_movement_speed",
+        "pseudo.pseudo_number_of_empty_prefix_mods",
+        "pseudo.pseudo_number_of_empty_suffix_mods",
+    ] {
+        assert!(stat_ids().contains(id), "{id}");
+    }
+    let spec = &filter_spec().groups;
+    for key in ["map_bonus", "map_iir", "map_packsize", "map_rare_monsters"] {
+        assert!(spec["map_filters"].contains_key(key), "{key}");
+    }
+    for key in [
+        "gem_sockets",
+        "unidentified_tier",
+        "sanctified",
+        "mirrored",
+        "twice_corrupted",
+        "fractured_item",
+        "mutated",
+    ] {
+        assert!(spec["misc_filters"].contains_key(key), "{key}");
+    }
+    assert!(spec["equipment_filters"].contains_key("spirit"));
+    assert!(spec["type_filters"]["rarity"].as_ref().unwrap().contains("uniquefoil"));
+    assert!(spec["trade_filters"]["collapse"].as_ref().unwrap().contains("true"));
+}
+
+/// Index of the first mod whose text starts with `text`.
+fn mod_index(it: &Item, text: &str) -> usize {
+    it.mods.iter().position(|m| m.text.starts_with(text)).unwrap_or_else(|| panic!("no mod {text:?}"))
+}
+
+#[test]
+fn unique_top_rolls_are_checked() {
+    let (base, p) = default_plan("own_corrupted_unique");
+    // Rolls: 13 (10-20), 17 (10-20), 21 (20-40), 21 (20-25), 11 (10-15).
+    let q = query::roll_quality(&base).unwrap();
+    assert!((q - 0.29).abs() < 1e-9, "{q}");
+    // +17 Intelligence is at 70% of its range: below the top quarter.
+    assert!(enabled(&p).is_empty(), "{:?}", enabled(&p));
+
+    let mut it = base.clone();
+    let i = mod_index(&it, "+17 to Intelligence");
+    it.mods[i].values = vec![19.0];
+    it.mods[i].stat_value = Some(19.0);
+    let p = plan(&it, ctx(), &Config::default(), LEAGUE);
+    let int = filter(&p, it.mods[i].stat_id.as_deref().unwrap());
+    // floor(19 × 0.9) = 17, inside the 10-20 range.
+    assert_eq!((int.min, int.enabled), (Some(17.0), true));
+
+    // A narrow range is not worth a filter, however good the roll: 20-25 spans 20% of its top.
+    let mut it = base.clone();
+    let i = mod_index(&it, "+21 to Evasion Rating");
+    it.mods[i].values = vec![25.0];
+    it.mods[i].stat_value = Some(25.0);
+    let p = plan(&it, ctx(), &Config::default(), LEAGUE);
+    assert!(enabled(&p).is_empty(), "{:?}", enabled(&p));
+
+    // Plain copies carry no ranges.
+    assert_eq!(query::roll_quality(&item("own_plain_unique_focus")), None);
+    assert_eq!(query::roll_quality(&item("rare_item")), None);
+}
+
+#[test]
+fn corruption_enchantment_is_checked_on_corrupted_uniques() {
+    let mut it = item("own_corrupted_unique");
+    // A corruption enhancement line, matched to a real enchant stat.
+    it.mods.push(ItemMod {
+        source: ModSource::Enchant,
+        affix: None,
+        name: None,
+        tier: None,
+        text: "10% increased maximum Energy Shield".into(),
+        values: vec![10.0],
+        ranges: vec![None],
+        stat_id: Some("enchant.stat_2482852589".into()),
+        stat_value: Some(10.0),
+    });
+    let p = plan(&it, ctx(), &Config::default(), LEAGUE);
+    let ench = filter(&p, "enchant.stat_2482852589");
+    assert_eq!((ench.min, ench.enabled), (Some(9.0), true));
+    let body = to_search_json(&p);
+    assert_valid_body(&body);
+    assert_eq!(body["query"]["stats"][0]["filters"][0]["id"], "enchant.stat_2482852589");
+
+    it.corrupted = false;
+    let p = plan(&it, ctx(), &Config::default(), LEAGUE);
+    assert!(!filter(&p, "enchant.stat_2482852589").enabled);
+    assert!(it.mods.iter().all(|m| m.affix != Some(AffixKind::Prefix)));
 }
