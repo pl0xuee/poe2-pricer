@@ -1414,8 +1414,14 @@ async fn core_main(
     exit
 }
 
+/// Two workers are enough for the core loop and its few tasks; blocking calls (clipboard, X11)
+/// run on tokio's separate blocking pool.
 fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
-    Ok(tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("poe2-pricer-core").build()?)
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .thread_name("poe2-pricer-core")
+        .build()?)
 }
 
 /// Log UI events (daemon without GUI).

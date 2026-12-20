@@ -53,3 +53,9 @@ tempfile = "3.27.0"
 # Paused clock (`#[tokio::test(start_paused = true)]`) for deterministic timing tests.
 tokio = { version = "1.54.2", features = ["full", "test-util"] }
 wiremock = "0.6.5"
+
+# Rust's own LTO. The PKGBUILDs turn off makepkg's (GCC) LTO, which aws-lc-sys can't link with.
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
