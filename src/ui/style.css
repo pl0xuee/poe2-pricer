@@ -30,6 +30,7 @@ window.poe2-pricer-overlay.background {
               0 8px 22px rgba(0, 0, 0, 0.55);
   margin: 12px;
   padding: 0 0 12px 0;
+  font-family: "Inter", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif;
   font-size: 14px;
 }
 
@@ -125,7 +126,7 @@ window.poe2-pricer-overlay.background {
 }
 
 .poe-card label.chip {
-  font-size: 11px;
+  font-size: 12px;
   color: #d9c9a3;
   padding: 1px 9px;
   border-radius: 999px;
@@ -139,7 +140,32 @@ window.poe2-pricer-overlay.background {
   border-color: rgba(229, 165, 75, 0.45);
 }
 
+.poe-card label.chip.chip-soft {
+  color: #e2cf9a;
+  background-color: rgba(228, 192, 106, 0.08);
+  border-color: rgba(228, 192, 106, 0.40);
+}
+
+/* The estimate in the other main currency, under the hero price. */
+.poe-card .hero-sub label {
+  font-size: 13px;
+  color: @poepc_muted;
+}
+
+/* ---- Trend (poe.ninja, last days) ---- */
+
+.poe-card label.trend-change { font-size: 12px; font-weight: bold; }
+.poe-card label.trend-up     { color: #8ccc7a; }
+.poe-card label.trend-down   { color: #e0705f; }
+.poe-card label.trend-flat   { color: @poepc_muted; }
+
 /* ---- Text helpers ---- */
+
+/* Digits of equal width, so amounts line up in columns. */
+.poe-card .num,
+.poe-card label.num {
+  font-feature-settings: "tnum";
+}
 
 .poe-card label.muted,
 .poe-card .muted {
@@ -153,6 +179,26 @@ window.poe2-pricer-overlay.background {
 .poe-card label.warning {
   color: @poepc_warn;
   font-weight: bold;
+}
+
+.poe-card label.warning-soft {
+  color: @poepc_warn;
+}
+
+/* Error title (bold, error or warning colour) over a muted detail line. */
+.poe-card label.message {
+  padding-top: 6px;
+}
+.poe-card label.error-detail {
+  margin-top: -2px;
+}
+
+/* Key hints under the card. */
+.poe-card label.hints {
+  font-size: 11px;
+  color: #7d766c;
+  letter-spacing: 0.3px;
+  margin-top: 2px;
 }
 
 .poe-card label.error-text {
@@ -187,6 +233,34 @@ window.poe2-pricer-overlay.background {
 .poe-card .listing label.listing-price {
   font-weight: bold;
   color: #efe3c6;
+}
+
+.poe-card .listing label.listing-price.negotiable {
+  color: @poepc_bronze_hi;
+}
+
+.poe-card .listing label.listing-currency {
+  color: #c9b48a;
+}
+
+/* Seller status dot. */
+.poe-card .seller-dot {
+  min-width: 7px;
+  min-height: 7px;
+  border-radius: 999px;
+  background-color: transparent;
+}
+.poe-card .seller-dot.seller-online  { background-color: #7cc46a; box-shadow: 0 0 4px rgba(124, 196, 106, 0.6); }
+.poe-card .seller-dot.seller-afk     { background-color: @poepc_warn; }
+.poe-card .seller-dot.seller-offline { background-color: #5d574f; }
+
+/* Notes under the listings: the ones that matter read brighter. */
+.poe-card label.note { color: @poepc_muted; }
+.poe-card label.note.note-important { color: #c9bfae; }
+
+/* The shown result while a new search runs. */
+.poe-card .result.stale {
+  opacity: 0.4;
 }
 
 /* ---- Controls ---- */
@@ -253,6 +327,19 @@ window.poe2-pricer-overlay.background {
 
 .poe-card entry:focus-within {
   border-color: @poepc_bronze_hi;
+  box-shadow: 0 0 0 1px rgba(228, 192, 106, 0.35);
+  outline: none;
+}
+
+/* Keyboard focus in the card's colours instead of the theme's blue ring. */
+.poe-card button:focus-visible,
+.poe-card checkbutton:focus-visible > check,
+.poe-card spinbutton:focus-within {
+  outline: 2px solid rgba(228, 192, 106, 0.75);
+  outline-offset: 1px;
+}
+.poe-card checkbutton:focus-visible {
+  outline: none;
 }
 
 .poe-card entry.error {
@@ -279,6 +366,30 @@ window.poe2-pricer-overlay.background {
 .poe-card .filter-row {
   padding-top: 2px;
   padding-bottom: 2px;
+}
+
+/* Where a filtered stat comes from ("total", "implicit", ...) and the mod's tier. */
+.poe-card label.pill {
+  font-size: 10px;
+  color: #b9a88a;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(200, 170, 110, 0.30);
+}
+.poe-card label.tier-tag {
+  font-size: 10px;
+  font-weight: bold;
+  color: @poepc_bronze_hi;
+}
+
+.poe-card label.list-heading {
+  margin-top: 6px;
+}
+
+/* Mods no trade stat matched: listed, but not part of the search. */
+.poe-card label.unrecognised {
+  color: #6f6a63;
+  font-style: italic;
 }
 
 .poe-card .editor-heading {
@@ -317,6 +428,7 @@ window.poe2-pricer-overlay.background {
 .poe-card label.item-tag.tag-corrupted { color: #e04d4d; font-weight: bold; }
 .poe-card label.item-tag.tag-special   { color: #b8a0ff; }
 .poe-card label.item-tag.tag-bad       { color: #d9764a; }
+.poe-card label.item-tag.tag-rolls     { color: #d8c27a; }
 
 /* ---- Loading ---- */
 

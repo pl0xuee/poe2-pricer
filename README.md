@@ -5,7 +5,9 @@ Omarchy / Arch). Hover an item in the game, press a hotkey, and a small overlay 
 the cursor with a price estimate. Esc closes it, Enter opens a details view where you can
 toggle mods and search again.
 
-![poe2-pricer overlay cards: a corrupted unique at 3.2 divine, a rare with the details view open, a magic belt and a cheap normal helmet](docs/screenshots/showcase.png)
+![poe2-pricer overlay cards: a corrupted unique at 3.2 divine, a rare with the details view open, a stack of currency with its 7-day trend and a cheap normal helmet](docs/screenshots/showcase.png)
+
+*Sample data, rendered by the showcase test (`src/ui/showcase.rs`).*
 
 - One Rust binary, GTK4 + `wlr-layer-shell` overlay. No Electron, no X11 tricks.
 - Prices from the official trade site (pathofexile.com/trade2) and poe.ninja for currency.

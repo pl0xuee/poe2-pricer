@@ -6,7 +6,7 @@
 //!
 //! Everything GTK runs on the test thread; a feeder thread plays the daemon.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,7 +17,9 @@ use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 
 use super::card::{Card, CardCallbacks, CardKind};
 use super::overlay::Overlay;
+use super::window::PasteWindow;
 use crate::config::Config;
+use crate::desktop::backend::{Capabilities, OverlayKind};
 use crate::model::*;
 use crate::protocol::{Anchor, Origin, UiEvent, UiRequest};
 
@@ -155,7 +157,9 @@ fn card_editor_flow() {
             c.set_details(true);
         }),
         on_open_url: Box::new(|_| {}),
+        on_open_search: Box::new(|_| {}),
         on_search: Box::new(move |_, p| s.borrow_mut().push(*p)),
+        on_retry: Box::new(|_, _| {}),
     });
     let win = gtk::Window::new();
     win.set_child(Some(&card.root));
@@ -199,8 +203,15 @@ fn card_editor_flow() {
     search.emit_clicked();
     assert_eq!(searches.borrow().len(), 1, "no second search while in flight");
 
-    card.show_error("Rate limited", Some(3));
+    // A rate limit locks Search for its countdown, then frees it.
+    card.show_error(ErrorKind::RateLimited, "rate limited, retry in 2s", None, Some(2));
+    assert!(!search.is_sensitive(), "locked by the rate limit");
+    assert_eq!(search.label().as_deref(), Some("Search (2 s)"));
+    search.emit_clicked();
+    assert_eq!(searches.borrow().len(), 1, "no search while locked");
+    pump(2400);
     assert!(search.is_sensitive());
+    assert_eq!(search.label().as_deref(), Some("Search"));
     search.emit_clicked();
     assert_eq!(searches.borrow().len(), 2);
     let mut r = result();
@@ -227,7 +238,9 @@ fn card_count_flow() {
             c.set_details(true);
         }),
         on_open_url: Box::new(|_| {}),
+        on_open_search: Box::new(|_| {}),
         on_search: Box::new(move |_, p| s.borrow_mut().push(*p)),
+        on_retry: Box::new(|_, _| {}),
     });
     let win = gtk::Window::new();
     win.set_child(Some(&card.root));
@@ -271,7 +284,7 @@ fn card_count_flow() {
     assert_eq!(sent.count_min, None, "all checked must match");
 
     // Enter in the item level entry too (after the in-flight search ends).
-    card.show_error("Rate limited", None);
+    card.show_error(ErrorKind::Network, "network error", None, None);
     card.test_ilvl_entry().emit_activate();
     assert_eq!(searches.borrow().len(), 2, "Enter in item level searches");
 
@@ -286,6 +299,207 @@ fn card_count_flow() {
     assert!(!second.has_css_class("outlier"));
     win.destroy();
     pump(50);
+}
+
+/// Error, rate-limit, retry, dirty filters and the stale result of a re-search.
+fn card_states_flow() {
+    let retries = Rc::new(Cell::new(0));
+    let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+    let open_searches: Rc<RefCell<Vec<QueryPlan>>> = Rc::default();
+    let searches: Rc<RefCell<Vec<QueryPlan>>> = Rc::default();
+    let (r, o, os, s) = (retries.clone(), opened.clone(), open_searches.clone(), searches.clone());
+    let card = Card::new(CardCallbacks {
+        on_details: Box::new(|c: &Card| {
+            c.set_details(true);
+        }),
+        on_open_url: Box::new(move |url| o.borrow_mut().push(url)),
+        on_open_search: Box::new(move |p| os.borrow_mut().push(*p)),
+        on_search: Box::new(move |_, p| s.borrow_mut().push(*p)),
+        on_retry: Box::new(move |_, _| r.set(r.get() + 1)),
+    });
+    let win = gtk::Window::new();
+    win.add_css_class("poe2-pricer-overlay");
+    win.set_decorated(false);
+    win.set_child(Some(&card.root));
+    win.present();
+    let (title, detail, countdown, retry) = card.test_error_widgets();
+    let (result_box, dirty, _) = card.test_state_widgets();
+
+    let it = item("raw-states");
+    card.show_loading(&it);
+    card.show_error(
+        ErrorKind::Maintenance,
+        "trade site unavailable (HTTP 503)",
+        Some("the trade site is down for maintenance"),
+        None,
+    );
+    pump(200);
+    assert_eq!(title.text(), "Trade site unavailable");
+    assert!(title.has_css_class("error-text"));
+    assert!(detail.is_visible());
+    assert_eq!(detail.text(), "The trade site is down for maintenance");
+    assert!(!countdown.is_visible());
+    assert!(retry.is_visible() && retry.is_sensitive());
+    shot("20_error");
+    retry.emit_clicked();
+    assert_eq!(retries.get(), 1);
+    assert!(card.is_pending());
+    assert!(!title.is_visible(), "the spinner replaces the error while retrying");
+    retry.emit_clicked();
+    assert_eq!(retries.get(), 1, "one retry at a time");
+
+    card.show_error(ErrorKind::RateLimited, "rate limited, retry in 9s", None, Some(9));
+    pump(300);
+    assert_eq!(title.text(), "Rate limited");
+    assert!(title.has_css_class("warning") && !title.has_css_class("error-text"));
+    assert!(!detail.is_visible(), "only the countdown under a rate limit");
+    assert!(countdown.is_visible());
+    assert_eq!(countdown.text(), "Retry in 9 s");
+    assert_eq!(retry.label().as_deref(), Some("Retry (9 s)"));
+    assert!(!retry.is_sensitive());
+    shot("21_rate_limited");
+    retry.emit_clicked();
+    assert_eq!(retries.get(), 1, "no retry while locked");
+
+    // An error the check can't fix by running again: no Retry.
+    card.show_error(ErrorKind::Api, "trade API error 2: Invalid query", None, None);
+    assert!(!retry.is_visible());
+
+    // Minor notes stay details-only, also after the icons arrive and the result re-renders.
+    let mut noted = result();
+    noted.notes.push(Note::OutliersDropped(1));
+    card.show_result(&it, &plan(), &noted);
+    assert!(!retry.is_visible());
+    let notes = card.test_notes();
+    let visible_notes = || {
+        let mut shown = Vec::new();
+        let mut child = notes.first_child();
+        while let Some(c) = child {
+            if c.is_visible() {
+                shown.push(c.css_classes().iter().any(|n| n == "note-minor"));
+            }
+            child = c.next_sibling();
+        }
+        shown
+    };
+    assert_eq!(visible_notes(), vec![false], "only the important note on the compact card");
+    card.icons_ready();
+    assert_eq!(visible_notes(), vec![false], "icons_ready keeps the minor note hidden");
+    card.set_details(true);
+    assert_eq!(visible_notes(), vec![false, true]);
+    pump(200);
+    let (search, entries, _, _, _, _) = card.test_widgets();
+    let focus = GtkWindowExt::focus(&win).expect("a focused widget");
+    assert!(focus.is_ancestor(&entries[0]), "details open with the first min entry focused");
+    assert!(!dirty.is_visible());
+
+    // Edited filters: the hint shows and "Open trade site" opens the edited search.
+    entries[0].set_text("85");
+    assert!(dirty.is_visible());
+    card.test_trade_button().emit_clicked();
+    assert!(opened.borrow().is_empty());
+    let sent = open_searches.borrow()[0].clone();
+    assert_eq!(sent.filters[0].min, Some(85.0));
+    assert!(sent.edited);
+    entries[0].set_text("82.8");
+    assert!(!dirty.is_visible(), "back to the searched filters");
+    card.test_trade_button().emit_clicked();
+    assert_eq!(opened.borrow().len(), 1);
+    assert_eq!(open_searches.borrow().len(), 1);
+
+    // Max entries, and the shown result dims while the search runs.
+    let maxes = card.test_max_entries();
+    maxes[1].set_text("90");
+    assert!(dirty.is_visible());
+    search.emit_clicked();
+    assert_eq!(searches.borrow()[0].filters[1].max, Some(90.0));
+    assert!(result_box.is_visible() && result_box.has_css_class("stale"));
+    assert!(!dirty.is_visible(), "no dirty hint while the edited search runs");
+    pump(200);
+    shot("22_stale_search");
+    let mut r = result();
+    r.plan = Some(searches.borrow()[0].clone());
+    card.show_result(&it, &plan(), &r);
+    assert!(!result_box.has_css_class("stale"));
+    assert!(!dirty.is_visible(), "the editor matches the new result");
+    assert!(card.can_open_details());
+    card.set_details(false);
+    card.show_error(ErrorKind::Network, "no connection", None, None);
+    assert!(card.has_plan() && !card.can_open_details(), "no details under an error");
+    win.destroy();
+    pump(50);
+}
+
+/// Overlay on backends without modal keys: a plain window, and a layer surface that takes
+/// the keyboard on click.
+fn overlay_capabilities_flow() {
+    let app =
+        gtk::Application::new(Some("dev.poe2-pricer.SmokeCaps"), gtk::gio::ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk::gio::Cancellable>).expect("register app");
+    let anchor = Anchor {
+        monitor: Some("HEADLESS-1".into()),
+        x: 900,
+        y: 300,
+        monitor_width: 1920,
+        monitor_height: 1080,
+    };
+    let no_keys = Capabilities { cursor: true, ..Capabilities::default() };
+    for overlay in [OverlayKind::PlainWindow, OverlayKind::LayerShell] {
+        let (rq_tx, rq_rx) = async_channel::unbounded::<UiRequest>();
+        let o = Overlay::new(&app, 0, rq_tx);
+        let win = o.window();
+        o.handle(UiEvent::Capabilities(Capabilities { overlay, ..no_keys }));
+        let it = Box::new(item("raw-caps"));
+        o.handle(UiEvent::Loading {
+            item: it.clone(),
+            anchor: Some(anchor.clone()),
+            seq: 1,
+            origin: Origin::Overlay,
+        });
+        o.handle(UiEvent::Result {
+            item: it,
+            plan: Box::new(plan()),
+            result: Box::new(result()),
+            origin: Origin::Overlay,
+        });
+        pump(400);
+        let card = o.test_card();
+        let (_, _, hints) = card.test_state_widgets();
+        assert!(win.is_visible());
+        assert!(hints.is_visible());
+        assert_eq!(hints.text(), "Click card, then Esc to close");
+        let layer = overlay == OverlayKind::LayerShell;
+        assert_eq!(win.is_layer_window(), layer);
+        if layer {
+            assert_eq!(win.keyboard_mode(), KeyboardMode::OnDemand, "keyboard on click");
+            shot("31_layer_without_modal_keys");
+        } else {
+            shot("30_plain_window");
+        }
+        assert!(o.enter_opens_details());
+        card.test_trade_button().grab_focus();
+        assert!(!o.enter_opens_details(), "Enter goes to the focused button");
+        GtkWindowExt::set_focus(&win, None::<&gtk::Widget>);
+        o.handle(UiEvent::ShowDetails);
+        pump(300);
+        assert_eq!(hints.text(), "Ctrl+Enter search · Esc close");
+        if layer {
+            assert_eq!(win.keyboard_mode(), KeyboardMode::Exclusive);
+        }
+        o.handle(UiEvent::Close);
+        pump(100);
+        assert!(!win.is_visible());
+        if layer {
+            assert_eq!(win.keyboard_mode(), KeyboardMode::OnDemand);
+        }
+        let mut reqs = Vec::new();
+        while let Ok(r) = rq_rx.try_recv() {
+            reqs.push(kind(&r));
+        }
+        assert_eq!(reqs, vec![Req::DetailsOpened]);
+        win.destroy();
+        pump(50);
+    }
 }
 
 /// Overlay driven directly (no feeder thread): trade button, keyboard modes, placement.
@@ -337,10 +551,14 @@ fn overlay_direct_flow() {
     let (top, h) = (win.margin(Edge::Top), win.height());
     assert!(h > h_loading);
     assert_eq!(top + h, 850 - 16, "result still above the cursor, no jump");
+    let card = o.test_card();
+    let (_, _, hints) = card.test_state_widgets();
+    assert_eq!(hints.text(), "Enter details · Esc close");
+    let expected = super::logic::EXPECTED_RESULT_H;
+    assert!((h - expected).abs() <= 48, "compact result is {h} px, EXPECTED_RESULT_H is {expected}");
     shot("11_result_low");
 
     // Open trade site: OpenUrl, then the card closes and releases everything.
-    let card = o.test_card();
     card.test_trade_button().emit_clicked();
     pump(100);
     assert_eq!(drain(), vec![Req::OpenUrl, Req::Closed(11)]);
@@ -639,6 +857,63 @@ fn window_flow() {
     feeder.join().expect("feeder thread");
 }
 
+/// Retry in the paste window asks again for its own item, never with the origin-less
+/// `Retry` the overlay sends.
+fn window_retry_flow() {
+    let app =
+        gtk::Application::new(Some("dev.poe2-pricer.SmokeRetry"), gtk::gio::ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk::gio::Cancellable>).expect("register app");
+    let (rq_tx, rq_rx) = async_channel::unbounded::<UiRequest>();
+    let w = PasteWindow::new(&app, rq_tx);
+    let (_, _, _, retry) = w.test_card().test_error_widgets();
+    let network = || UiEvent::Error {
+        message: "no connection".into(),
+        retry_after_s: None,
+        kind: ErrorKind::Network,
+        detail: None,
+        origin: Origin::Window,
+    };
+
+    let it = Box::new(item("raw-window"));
+    w.handle(UiEvent::Loading { item: it.clone(), anchor: None, seq: 1, origin: Origin::Window });
+    w.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+        origin: Origin::Window,
+    });
+    w.handle(network());
+    retry.emit_clicked();
+    match rq_rx.try_recv() {
+        Ok(UiRequest::Search { item, plan: p, origin }) => {
+            assert_eq!(item.raw, "raw-window");
+            assert_eq!(*p, plan());
+            assert_eq!(origin, Origin::Window);
+        }
+        other => panic!("expected a Search, got {other:?}"),
+    }
+
+    // Failed before any result: no plan yet, so the text is checked again.
+    w.handle(UiEvent::Loading {
+        item: Box::new(item("raw-other")),
+        anchor: None,
+        seq: 2,
+        origin: Origin::Window,
+    });
+    w.handle(network());
+    retry.emit_clicked();
+    match rq_rx.try_recv() {
+        Ok(UiRequest::CheckText { text, origin }) => {
+            assert_eq!(text, "raw-other");
+            assert_eq!(origin, Origin::Window);
+        }
+        other => panic!("expected a CheckText, got {other:?}"),
+    }
+    assert!(rq_rx.try_recv().is_err());
+    w.window.destroy();
+    pump(50);
+}
+
 #[test]
 #[ignore = "needs a Wayland compositor with layer-shell"]
 fn display_smoke() {
@@ -646,7 +921,10 @@ fn display_smoke() {
     super::load_css();
     card_editor_flow();
     card_count_flow();
+    card_states_flow();
+    overlay_capabilities_flow();
     overlay_direct_flow();
     overlay_flow();
     window_flow();
+    window_retry_flow();
 }
