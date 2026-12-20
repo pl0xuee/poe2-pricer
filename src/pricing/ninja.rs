@@ -24,10 +24,12 @@
 //! divergence is handled from data.
 //!
 //! Caching: one overview per (league, type), kept in memory and on disk
-//! (`{cache_dir}/ninja_{league}_{type}.json`) for 1 h. After a success the next request for
-//! that (league, type) is made when the copy expires. After a failure it is retried with a
-//! backoff: 60 s, doubling per consecutive failure, at most 10 min (never more than the TTL).
-//! While waiting, a stale copy (memory or disk) is used if there is one.
+//! (`{cache_dir}/ninja_{league}_{type}.json`) for 1 h. A caller only waits for a download when
+//! there is no copy at all; an expired copy is returned at once and refreshed in the
+//! background. Each (league, type) has its own lock, so one slow download never holds up
+//! another type, and concurrent callers share one request. After a failure the download is
+//! retried with a backoff: 60 s, doubling per consecutive failure, at most 10 min (never more
+//! than the TTL). Item prices older than [`MAX_PRICE_AGE`] are not used.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,7 +40,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::model::{Item, Rarity};
+use crate::model::{Item, Rarity, Trend};
 
 /// poe.ninja exchange types that returned data on 2026-12-14.
 pub const VERIFIED_TYPES: &[&str] = &[
@@ -75,6 +77,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Lines whose daily volume (in primary currency) is below this get a "low volume" note.
 pub const LOW_VOLUME_PRIMARY: f64 = 1.0;
+/// Item prices from a copy older than this are ignored (exchange rates are still used).
+pub const MAX_PRICE_AGE: Duration = Duration::from_secs(48 * 3600);
 
 /// poe.ninja types to try, in order, for an item from trade static group `group`.
 ///
@@ -135,6 +139,19 @@ pub struct Line {
     pub primary_value: Option<f64>,
     #[serde(rename = "volumePrimaryValue", default)]
     pub volume_primary_value: Option<f64>,
+    #[serde(default)]
+    pub sparkline: Option<Sparkline>,
+}
+
+/// Price history of a line over the last 7 days.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sparkline {
+    /// Change over the period, in percent.
+    #[serde(rename = "totalChange", default)]
+    pub total_change: Option<f64>,
+    /// Change since the first day with data, in percent, one point per day; null before it.
+    #[serde(default)]
+    pub data: Vec<Option<f64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -184,6 +201,10 @@ pub struct RateTable {
     values: HashMap<String, f64>,
     /// trade currency id → poe.ninja id, only where they differ.
     aliases: HashMap<String, String>,
+    /// When the overview was downloaded (None: unknown, e.g. built in a test).
+    fetched_at: Option<SystemTime>,
+    /// Set when the rates belong to another league than the one asked for.
+    other_league: Option<String>,
 }
 
 impl RateTable {
@@ -229,6 +250,16 @@ impl RateTable {
 
     pub fn primary(&self) -> Option<&str> {
         self.primary.as_deref()
+    }
+
+    /// Age of the rates, when known.
+    pub fn age(&self) -> Option<Duration> {
+        SystemTime::now().duration_since(self.fetched_at?).ok()
+    }
+
+    /// The league these rates were taken from, when it is not the one asked for.
+    pub fn other_league(&self) -> Option<&str> {
+        self.other_league.as_deref()
     }
 
     /// Value of one unit of trade/poe.ninja currency `id` in the primary currency.
@@ -327,8 +358,11 @@ pub struct NinjaPrice {
     /// Price of one unit in `rates.primary()`.
     pub value_in_primary: f64,
     pub volume_in_primary: Option<f64>,
+    pub sparkline: Option<Sparkline>,
     /// Rates from the same overview (enough to express the price in exalted/divine/chaos).
     pub rates: RateTable,
+    /// When the overview was downloaded.
+    pub fetched_at: SystemTime,
 }
 
 impl NinjaPrice {
@@ -341,6 +375,21 @@ impl NinjaPrice {
     pub fn low_volume(&self) -> bool {
         self.volume_in_primary.is_some_and(|v| v < LOW_VOLUME_PRIMARY)
     }
+
+    /// Age of the overview the price comes from.
+    pub fn age(&self) -> Duration {
+        SystemTime::now().duration_since(self.fetched_at).unwrap_or_default()
+    }
+
+    /// The 7-day trend, with the volume expressed in `currency` (None when there is no
+    /// sparkline).
+    pub fn trend(&self, currency: &str) -> Option<Trend> {
+        let s = self.sparkline.as_ref()?;
+        let change_pct = s.total_change.or_else(|| s.data.iter().rev().flatten().next().copied())?;
+        let primary = self.rates.primary()?;
+        let volume = self.volume_in_primary.and_then(|v| self.rates.convert(v, primary, currency));
+        Some(Trend { change_pct, points: s.data.clone(), volume })
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -348,11 +397,26 @@ impl NinjaPrice {
 
 #[derive(Default)]
 struct Slot {
-    data: Option<(Arc<Overview>, SystemTime)>,
+    data: Option<Fetched>,
     last_attempt: Option<SystemTime>,
     /// Consecutive failed downloads (0 after a success).
     failures: u32,
     disk_checked: bool,
+    /// A background refresh is running.
+    refreshing: bool,
+}
+
+/// An overview and when it was downloaded.
+#[derive(Debug, Clone)]
+pub struct Fetched {
+    pub overview: Arc<Overview>,
+    pub at: SystemTime,
+}
+
+impl Fetched {
+    pub fn age(&self) -> Duration {
+        SystemTime::now().duration_since(self.at).unwrap_or_default()
+    }
 }
 
 /// On-disk envelope; league/type are checked on read.
@@ -366,16 +430,23 @@ struct DiskEntry {
     body: serde_json::Value,
 }
 
-pub struct NinjaCache {
+/// What a background refresh needs: the HTTP side and the disk cache.
+struct Downloader {
     http: reqwest::Client,
     base: String,
     cache_dir: PathBuf,
+}
+
+type SlotRef = Arc<tokio::sync::Mutex<Slot>>;
+
+pub struct NinjaCache {
+    downloader: Arc<Downloader>,
     ttl: Duration,
     retry_backoff: Duration,
     static_data: Option<StaticData>,
-    /// Held across the HTTP request: at most one poe.ninja request in flight, and a second
-    /// caller for the same type waits and then sees the first caller's result.
-    slots: tokio::sync::Mutex<HashMap<(String, String), Slot>>,
+    /// One lock per (league, type), held across that key's download when there is no copy
+    /// yet: a second caller for the same key waits and then sees the first caller's result.
+    slots: std::sync::Mutex<HashMap<(String, String), SlotRef>>,
 }
 
 impl NinjaCache {
@@ -385,14 +456,13 @@ impl NinjaCache {
     pub fn new(cfg: &Config, cache_dir: PathBuf, static_data: Option<StaticData>) -> anyhow::Result<Self> {
         let ua: String = cfg.user_agent().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let http = reqwest::Client::builder().user_agent(ua).gzip(true).timeout(REQUEST_TIMEOUT).build()?;
+        let base = cfg.endpoints.ninja_api.trim_end_matches('/').to_string();
         Ok(Self {
-            http,
-            base: cfg.endpoints.ninja_api.trim_end_matches('/').to_string(),
-            cache_dir,
+            downloader: Arc::new(Downloader { http, base, cache_dir }),
             ttl: CACHE_TTL,
             retry_backoff: RETRY_BACKOFF,
             static_data,
-            slots: tokio::sync::Mutex::new(HashMap::new()),
+            slots: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -408,6 +478,11 @@ impl NinjaCache {
         self
     }
 
+    /// How long a downloaded overview is fresh.
+    pub fn ttl(&self) -> Duration {
+        self.ttl
+    }
+
     /// Wait before retrying after `failures` consecutive failures: base * 2^(failures-1),
     /// at most [`MAX_RETRY_BACKOFF`] and never more than the TTL.
     fn backoff(&self, failures: u32) -> Duration {
@@ -421,7 +496,7 @@ impl NinjaCache {
 
     /// Disk cache file for (league, type).
     pub fn cache_path(&self, league: &str, kind: &str) -> PathBuf {
-        self.cache_dir.join(format!("ninja_{}_{}.json", file_part(league), file_part(kind)))
+        self.downloader.cache_path(league, kind)
     }
 
     /// poe.ninja types that may contain `item`, in the order they are tried. Empty for
@@ -469,24 +544,24 @@ impl NinjaCache {
     }
 
     /// Price `item` from poe.ninja (exact name match on `base_type`, case-insensitive), or
-    /// None when poe.ninja does not list it or is unavailable.
+    /// None when poe.ninja does not list it, is unavailable, or the only copy is older than
+    /// [`MAX_PRICE_AGE`].
     pub async fn lookup(&self, league: &str, item: &Item) -> Option<NinjaPrice> {
         let name = item.base_type.trim();
-        for kind in self.candidate_types(item) {
-            if let Some(ov) = self.overview(league, kind).await
-                && let Some(p) = price_from(&ov, kind, name)
+        let usable = |f: &Fetched| f.age() <= MAX_PRICE_AGE;
+        let candidates = self.candidate_types(item);
+        for kind in &candidates {
+            if let Some(f) = self.overview(league, kind).await.filter(usable)
+                && let Some(p) = price_from(&f, kind, name)
             {
                 return Some(p);
             }
         }
         // Anything already loaded for this league (no requests).
-        if !self.candidate_types(item).is_empty() || item.rarity == Rarity::Currency {
-            let slots = self.slots.lock().await;
-            let mut keys: Vec<_> = slots.keys().filter(|(l, _)| l == league).collect();
-            keys.sort();
-            for key in keys {
-                if let Some(Slot { data: Some((ov, _)), .. }) = slots.get(key)
-                    && let Some(p) = price_from(ov, &key.1, name)
+        if !candidates.is_empty() || item.rarity == Rarity::Currency {
+            for (kind, f) in self.loaded(league).await {
+                if usable(&f)
+                    && let Some(p) = price_from(&f, &kind, name)
                 {
                     return Some(p);
                 }
@@ -495,79 +570,137 @@ impl NinjaCache {
         None
     }
 
-    /// Conversion rates for `league` from the `Currency` overview (falls back to the core rates
-    /// of any loaded overview; empty when nothing is available).
+    /// Conversion rates for `league` from the `Currency` overview. Falls back to the core rates
+    /// of any loaded overview of the league, then to the newest `Currency` copy on disk of
+    /// another league (at most [`MAX_PRICE_AGE`] old, see [`RateTable::other_league`]); empty
+    /// when nothing is available.
     pub async fn rates(&self, league: &str) -> RateTable {
-        if let Some(ov) = self.overview(league, "Currency").await {
-            let mut t = RateTable::from_overview(&ov);
+        if let Some(f) = self.overview(league, "Currency").await {
+            let mut t = RateTable::from_overview(&f.overview);
+            t.fetched_at = Some(f.at);
             if let Some(sd) = &self.static_data {
-                t.add_aliases(sd.currency(), &ov);
+                t.add_aliases(sd.currency(), &f.overview);
             }
             return t;
         }
-        let slots = self.slots.lock().await;
-        let mut keys: Vec<_> = slots.keys().filter(|(l, _)| l == league).collect();
-        keys.sort();
-        for key in keys {
-            if let Some(Slot { data: Some((ov, _)), .. }) = slots.get(key) {
-                let t = RateTable::from_overview(&Overview {
-                    core: ov.core.clone(),
-                    lines: Vec::new(),
-                    items: Vec::new(),
-                });
-                if t.values.len() > 1 {
-                    return t;
-                }
+        for (_, f) in self.loaded(league).await {
+            let mut t = RateTable::from_overview(&core_only(&f.overview));
+            if t.values.len() > 1 {
+                t.fetched_at = Some(f.at);
+                return t;
             }
+        }
+        if let Some((other, f)) = self.downloader.newest_other_league(league, "Currency").await
+            && f.age() <= MAX_PRICE_AGE
+        {
+            let mut t = RateTable::from_overview(&f.overview);
+            t.fetched_at = Some(f.at);
+            t.other_league = Some(other);
+            if let Some(sd) = &self.static_data {
+                t.add_aliases(sd.currency(), &f.overview);
+            }
+            return t;
         }
         RateTable::empty()
     }
 
-    /// The overview for (league, type): fresh memory/disk copy, else one request (after a
-    /// failure only once the retry backoff has passed), else a stale copy.
-    pub async fn overview(&self, league: &str, kind: &str) -> Option<Arc<Overview>> {
-        let mut slots = self.slots.lock().await;
-        let slot = slots.entry((league.to_string(), kind.to_string())).or_default();
-        let now = SystemTime::now();
-
-        if !slot.disk_checked {
-            slot.disk_checked = true;
-            if let Some((ov, at)) = self.read_disk(league, kind).await {
-                slot.data = Some((Arc::new(ov), at));
+    /// Overviews already in memory for `league`, by type name (no requests, no waiting on
+    /// downloads in progress).
+    async fn loaded(&self, league: &str) -> Vec<(String, Fetched)> {
+        let mut keys: Vec<((String, String), SlotRef)> = {
+            let slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            slots.iter().filter(|((l, _), _)| l == league).map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        keys.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = Vec::new();
+        for ((_, kind), slot) in keys {
+            if let Ok(st) = slot.try_lock()
+                && let Some(f) = &st.data
+            {
+                out.push((kind, f.clone()));
             }
         }
-        if let Some((ov, at)) = &slot.data
-            && is_fresh(*at, now, self.ttl)
-        {
-            return Some(ov.clone());
-        }
-        if slot.failures > 0
-            && slot.last_attempt.is_some_and(|t| is_fresh(t, now, self.backoff(slot.failures)))
-        {
-            return slot.data.as_ref().map(|(ov, _)| ov.clone());
-        }
+        out
+    }
 
-        slot.last_attempt = Some(now);
-        match self.download(league, kind).await {
+    fn slot(&self, league: &str, kind: &str) -> SlotRef {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        slots.entry((league.to_string(), kind.to_string())).or_default().clone()
+    }
+
+    /// The overview for (league, type). A fresh copy (memory or disk) is returned as is. An
+    /// expired copy is returned at once and a background refresh is started (unless one is
+    /// running or a failure backoff is pending). With no copy at all the caller waits for one
+    /// download (after a failure only once the backoff has passed).
+    pub async fn overview(&self, league: &str, kind: &str) -> Option<Fetched> {
+        let slot = self.slot(league, kind);
+        let mut st = slot.lock().await;
+        if !st.disk_checked {
+            st.disk_checked = true;
+            st.data = self.downloader.read_disk(league, kind).await;
+        }
+        let now = SystemTime::now();
+        if let Some(f) = &st.data
+            && is_fresh(f.at, now, self.ttl)
+        {
+            return Some(f.clone());
+        }
+        let backing_off =
+            st.failures > 0 && st.last_attempt.is_some_and(|t| is_fresh(t, now, self.backoff(st.failures)));
+        if backing_off || st.refreshing {
+            return st.data.clone();
+        }
+        st.last_attempt = Some(now);
+        if let Some(stale) = st.data.clone() {
+            st.refreshing = true;
+            drop(st);
+            let (downloader, league, kind) = (self.downloader.clone(), league.to_string(), kind.to_string());
+            tokio::spawn(async move {
+                let result = downloader.download(&league, &kind).await;
+                let mut st = slot.lock().await;
+                st.refreshing = false;
+                downloader.store(&mut st, &league, &kind, result, now).await;
+            });
+            return Some(stale);
+        }
+        let result = self.downloader.download(league, kind).await;
+        self.downloader.store(&mut st, league, kind, result, now).await;
+        st.data.clone()
+    }
+}
+
+impl Downloader {
+    fn cache_path(&self, league: &str, kind: &str) -> PathBuf {
+        self.cache_dir.join(format!("ninja_{}_{}.json", file_part(league), file_part(kind)))
+    }
+
+    /// Record a download result in its slot (and on disk after a success).
+    async fn store(
+        &self,
+        st: &mut Slot,
+        league: &str,
+        kind: &str,
+        result: Result<(Overview, serde_json::Value), String>,
+        at: SystemTime,
+    ) {
+        match result {
             Ok((ov, body)) => {
-                let ov = Arc::new(ov);
-                slot.failures = 0;
-                slot.data = Some((ov.clone(), now));
-                self.write_disk(league, kind, body, now).await;
-                Some(ov)
+                st.failures = 0;
+                st.data = Some(Fetched { overview: Arc::new(ov), at });
+                self.write_disk(league, kind, body, at).await;
             }
             Err(e) => {
-                slot.failures = slot.failures.saturating_add(1);
-                if slot.data.is_some() {
-                    tracing::warn!("poe.ninja {kind} refresh failed ({e}); using stale copy");
+                st.failures = st.failures.saturating_add(1);
+                if st.data.is_some() {
+                    tracing::warn!("poe.ninja {kind} refresh failed ({e}); using the old copy");
                 } else {
                     tracing::warn!("poe.ninja {kind} unavailable: {e}");
                 }
-                slot.data.as_ref().map(|(ov, _)| ov.clone())
             }
         }
     }
 
+    /// One overview download. Errors are short texts; a response body only goes to the log.
     async fn download(&self, league: &str, kind: &str) -> Result<(Overview, serde_json::Value), String> {
         let url = format!(
             "{}/exchange/current/overview?league={}&type={}",
@@ -575,10 +708,15 @@ impl NinjaCache {
             urlencoding::encode(league),
             urlencoding::encode(kind)
         );
-        let resp = self.http.get(&url).send().await.map_err(|e| error_chain(&e))?;
+        let resp = self.http.get(&url).send().await.map_err(request_error)?;
         let status = resp.status();
-        let body = resp.text().await.map_err(|e| error_chain(&e))?;
+        let body = resp.text().await.map_err(request_error)?;
+        if crate::trade::is_html(&body) {
+            tracing::debug!("poe.ninja {kind}: HTTP {status} with a web page: {}", head(&body));
+            return Err(format!("web page instead of data (HTTP {})", status.as_u16()));
+        }
         if !status.is_success() {
+            tracing::debug!("poe.ninja {kind}: HTTP {status}: {}", head(&body));
             return Err(format!("HTTP {}", status.as_u16()));
         }
         let ov = Overview::from_json(&body)?;
@@ -586,10 +724,10 @@ impl NinjaCache {
         Ok((ov, value))
     }
 
-    async fn read_disk(&self, league: &str, kind: &str) -> Option<(Overview, SystemTime)> {
+    async fn read_disk(&self, league: &str, kind: &str) -> Option<Fetched> {
         let path = self.cache_path(league, kind);
         let text = tokio::fs::read_to_string(&path).await.ok()?;
-        let entry: DiskEntry = match serde_json::from_str(&text) {
+        let entry = match serde_json::from_str::<DiskEntry>(&text) {
             Ok(e) => e,
             Err(e) => {
                 tracing::warn!("ignoring corrupt poe.ninja cache {}: {e}", path.display());
@@ -599,11 +737,33 @@ impl NinjaCache {
         if entry.league != league || entry.kind != kind {
             return None;
         }
-        let ov: Overview = serde_json::from_value(entry.body).ok()?;
-        if ov.core.primary.trim().is_empty() {
-            return None;
+        entry.into_fetched()
+    }
+
+    /// The most recently downloaded `kind` overview on disk for a league other than `league`.
+    async fn newest_other_league(&self, league: &str, kind: &str) -> Option<(String, Fetched)> {
+        let suffix = format!("_{}.json", file_part(kind));
+        let mut dir = tokio::fs::read_dir(&self.cache_dir).await.ok()?;
+        let mut best: Option<(String, Fetched)> = None;
+        while let Ok(Some(e)) = dir.next_entry().await {
+            let name = e.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !name.starts_with("ninja_") || !name.ends_with(&suffix) {
+                continue;
+            }
+            let Ok(text) = tokio::fs::read_to_string(e.path()).await else { continue };
+            let Ok(entry) = serde_json::from_str::<DiskEntry>(&text) else { continue };
+            if entry.league == league || entry.kind != kind {
+                continue;
+            }
+            let other = entry.league.clone();
+            if let Some(f) = entry.into_fetched()
+                && best.as_ref().is_none_or(|(_, b)| f.at > b.at)
+            {
+                best = Some((other, f));
+            }
         }
-        Some((ov, UNIX_EPOCH + Duration::from_secs(entry.fetched_at)))
+        best
     }
 
     async fn write_disk(&self, league: &str, kind: &str, body: serde_json::Value, at: SystemTime) {
@@ -627,19 +787,34 @@ impl NinjaCache {
     }
 }
 
-fn price_from(ov: &Overview, kind: &str, name: &str) -> Option<NinjaPrice> {
-    let (item, line) = ov.find(name)?;
+impl DiskEntry {
+    fn into_fetched(self) -> Option<Fetched> {
+        let ov: Overview = serde_json::from_value(self.body).ok()?;
+        if ov.core.primary.trim().is_empty() {
+            return None;
+        }
+        Some(Fetched { overview: Arc::new(ov), at: UNIX_EPOCH + Duration::from_secs(self.fetched_at) })
+    }
+}
+
+/// The overview's core rates without its lines.
+fn core_only(ov: &Overview) -> Overview {
+    Overview { core: ov.core.clone(), lines: Vec::new(), items: Vec::new() }
+}
+
+fn price_from(f: &Fetched, kind: &str, name: &str) -> Option<NinjaPrice> {
+    let (item, line) = f.overview.find(name)?;
+    let mut rates = RateTable::from_overview(&core_only(&f.overview));
+    rates.fetched_at = Some(f.at);
     Some(NinjaPrice {
         id: item.id.clone(),
         name: item.name.clone(),
         ninja_type: kind.to_string(),
         value_in_primary: line.primary_value?,
         volume_in_primary: line.volume_primary_value,
-        rates: RateTable::from_overview(&Overview {
-            core: ov.core.clone(),
-            lines: Vec::new(),
-            items: Vec::new(),
-        }),
+        sparkline: line.sparkline.clone(),
+        rates,
+        fetched_at: f.at,
     })
 }
 
@@ -651,6 +826,20 @@ fn is_fresh(at: SystemTime, now: SystemTime, ttl: Duration) -> bool {
 /// File-name-safe form of a league/type: ASCII alphanumerics and '-' kept, everything else '_'.
 fn file_part(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
+/// Short text for a failed request: timeouts named as such, no URL.
+fn request_error(e: reqwest::Error) -> String {
+    if e.is_timeout() { "timed out".into() } else { error_chain(&e.without_url()) }
+}
+
+/// Start of a response body for the log.
+fn head(body: &str) -> &str {
+    let mut end = body.len().min(200);
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    &body[..end]
 }
 
 fn error_chain(e: &dyn std::error::Error) -> String {

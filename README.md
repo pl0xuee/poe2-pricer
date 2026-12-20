@@ -327,7 +327,7 @@ browser tab titled "Path of Exile 2 …" does not count as the game.
 The trade API limits searches per IP address: at the time of writing 5 per 10 seconds, 15
 per minute, 30 per 5 minutes and 600 per 6 hours, shared with the trade website in your
 browser. Each check costs one search (two when nothing matches and the search is widened) and
-one fetch. poe2-pricer stays under the limits so you don't get locked out (unless the trade
+up to two fetches. poe2-pricer stays under the limits so you don't get locked out (unless the trade
 website in your browser uses them up at the same time): waits up to
 10 seconds happen automatically (the card says "Waiting for the trade site…"), longer ones
 show a countdown. Checking the same item again within 5 minutes costs nothing, and currency
