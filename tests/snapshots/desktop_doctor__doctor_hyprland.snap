@@ -1,0 +1,16 @@
+---
+source: tests/desktop_doctor.rs
+expression: report(&f)
+---
+config     ok       ~/.config/poe2-pricer/config.toml
+desktop    ok       Hyprland (Wayland session)
+hotkeys    ok       Ctrl+D and Ctrl+Alt+D through the Hyprland binds
+clipboard  ok       Wayland clipboard (data-control)
+overlay    ok       layer-shell
+card keys  ok       Esc and Enter work while the card is open
+cursor     ok       the card opens next to the item
+binds      ok       up to date
+daemon     ok       running
+game       ok       found "Path of Exile 2" (steam_app_2694490)
+trade      ok       league Foo
+poe.ninja  ok       currency prices for Foo

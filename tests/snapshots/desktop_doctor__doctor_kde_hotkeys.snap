@@ -1,0 +1,18 @@
+---
+source: tests/desktop_doctor.rs
+expression: report(&f)
+---
+config     ok       ~/.config/poe2-pricer/config.toml
+desktop    ok       KDE Plasma (Wayland session)
+x11        ok       X display found (hotkeys, keys and pointer go through it)
+hotkeys    ok       Ctrl+D and Ctrl+Alt+D, taken while the game is focused
+copy key   ok       needs consent: KDE Plasma may ask once per session to allow remote input so that poe2-pricer can send Ctrl+Alt+C; set trigger_mode = "copy" to avoid it
+clipboard  ok       X11 clipboard
+overlay    ok       layer-shell
+card keys  ok       Esc and Enter work while the card is open
+cursor     ok       the card opens next to the item
+binds      ok       up to date
+daemon     warning  not running
+game       ok       KDE Plasma can't list windows here; the game is the window with class "steam_app_2694490" or title "Path of Exile 2"
+trade      ok       league Foo
+poe.ninja  ok       currency prices for Foo
