@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Install packages
+        run: pacman -Syu --noconfirm --needed rust gcc pkgconf git gtk4 gtk4-layer-shell github-cli
+      - uses: actions/checkout@v4
+      - name: Check the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --locked --release
+      - name: Package
+        run: |
+          name=poe2-pricer-$VERSION-x86_64-linux
+          mkdir -p "dist/$name"
+          install -Dm755 target/release/poe2-pricer "dist/$name/poe2-pricer"
+          for f in README.md LICENSE CHANGELOG.md assets/fonts/Cinzel-OFL.txt \
+                   assets/poe2-pricer.svg packaging/poe2-pricer.service packaging/poe2-pricer.desktop; do
+            install -Dm644 "$f" "dist/$name/$f"
+          done
+          cd dist
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "ARCHIVE=dist/$name.tar.gz" >> "$GITHUB_ENV"
+      - name: Release notes
+        run: |
+          awk -v head="## [$VERSION]" '
+            index($0, head) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > dist/notes.md
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+              --repo "$GITHUB_REPOSITORY" --title "poe2-pricer $VERSION" --notes-file dist/notes.md
+          fi
