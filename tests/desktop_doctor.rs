@@ -1,11 +1,12 @@
 //! `poe2-pricer doctor` reports built from fixed facts.
 
+use poe2_pricer::config::Config;
 use poe2_pricer::desktop::backend::detect::{Detection, SessionType};
 use poe2_pricer::desktop::backend::{DesktopKind, WindowInfo, WindowRef};
 use poe2_pricer::desktop::doctor::{self, Daemon, Facts};
-use poe2_pricer::desktop::setup::SetupState;
+use poe2_pricer::desktop::setup::{self, SetupPaths, SetupState};
 use poe2_pricer::trade::League;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn league(id: &str) -> League {
     League { id: id.into(), realm: Some("poe2".into()), text: None }
@@ -26,7 +27,7 @@ fn facts(detection: Detection) -> Facts {
         config_path: PathBuf::from("~/.config/poe2-pricer/config.toml"),
         config_text: Some(String::new()),
         detection,
-        binds: SetupState::Current,
+        binds: Some(SetupState::Current),
         daemon: Daemon::Running("running".into()),
         windows: None,
         leagues: Ok(vec![league("Standard"), league("Foo")]),
@@ -49,7 +50,7 @@ fn doctor_hyprland() {
 #[test]
 fn doctor_kde_hotkeys() {
     let detection = Detection { x11: true, ..Detection::of(DesktopKind::Kde, SessionType::Wayland) };
-    let f = Facts { daemon: Daemon::NotRunning, ..facts(detection) };
+    let f = Facts { daemon: Daemon::NotRunning, binds: None, ..facts(detection) };
     insta::assert_snapshot!("doctor_kde_hotkeys", report(&f));
 }
 
@@ -61,7 +62,7 @@ fn doctor_sway_native_wayland_game() {
         ..Detection::of(DesktopKind::Sway, SessionType::Wayland)
     };
     let f = Facts {
-        binds: SetupState::Missing,
+        binds: Some(SetupState::Missing),
         windows: Some(vec![window("steam_app_2694490", "Path of Exile 2", false)]),
         ..facts(detection)
     };
@@ -72,7 +73,7 @@ fn doctor_sway_native_wayland_game() {
 fn doctor_gnome_without_x11() {
     let mut f = facts(Detection::of(DesktopKind::Gnome, SessionType::Wayland));
     f.config_text = Some("trigger_mode = \"hotkey\"\n".into());
-    f.binds = SetupState::Unsupported("there is no X display".into());
+    f.binds = Some(SetupState::Unsupported("there is no X display".into()));
     f.leagues = Err("timed out".into());
     f.ninja = None;
     let out = report(&f);
@@ -81,13 +82,24 @@ fn doctor_gnome_without_x11() {
 }
 
 #[test]
-fn doctor_unknown_desktop_lists_candidate_windows() {
+fn doctor_sway_lists_candidate_windows() {
+    let detection = Detection { x11: true, ..Detection::of(DesktopKind::Sway, SessionType::Wayland) };
     let f = Facts {
-        config_text: None,
         windows: Some(vec![
             window("firefox", "Path of Exile 2 trade", false),
             window("steam_app_1", "PoE2", true),
         ]),
+        ..facts(detection)
+    };
+    insta::assert_snapshot!("doctor_sway_candidate_windows", report(&f));
+}
+
+#[test]
+fn doctor_unknown_desktop() {
+    let paths = SetupPaths::new(Path::new("/home/u"), Path::new("/home/u/.config"));
+    let f = Facts {
+        config_text: None,
+        binds: setup::binds_state(&paths, &Config::default(), DesktopKind::Unknown),
         ..facts(Detection::of(DesktopKind::Unknown, SessionType::Unknown))
     };
     insta::assert_snapshot!("doctor_unknown_desktop", report(&f));

@@ -347,6 +347,20 @@ fn xfce_replaces_and_removes_only_our_shortcuts() {
 }
 
 #[test]
+fn nothing_to_install_without_desktop_binds() {
+    let (_home, p) = home();
+    let cfg = poe2_pricer::config::Config::default();
+    let xfce = Table::default().with(XFCE_LIST, "/commands/custom/<Primary><Alt>l  xflock4\n");
+    for desktop in [DesktopKind::Xfce, DesktopKind::Kde, DesktopKind::Wlroots, DesktopKind::X11] {
+        let s = session(desktop, true, &xfce);
+        assert_eq!(setup::binds_state_in(&p, &cfg, &s), None, "{desktop}");
+        assert_eq!(setup::setup_state_in(&p, &cfg, &s), SetupState::Current, "{desktop}");
+    }
+    let s = session(DesktopKind::Sway, true, &xfce);
+    assert_eq!(setup::binds_state_in(&p, &cfg, &s), Some(SetupState::Missing));
+}
+
+#[test]
 fn kde_dry_run() {
     let (_home, p) = home();
     write(&p.config_file, "");

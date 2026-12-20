@@ -22,7 +22,7 @@ mod xfce;
 pub use hyprland::{REQUIRE_LINE, choose_flavor, is_our_require_line, is_our_source_line, snippet};
 
 use crate::config::{Config, Endpoints, TriggerMode};
-use crate::desktop::backend::detect::{self, Detection, Env, desktop_title};
+use crate::desktop::backend::detect::{self, Detection, Env, desktop_label, desktop_title};
 use crate::desktop::backend::sway::Sway;
 use crate::desktop::backend::{DesktopKind, OverlayKind};
 use crate::desktop::hypr::Flavor;
@@ -343,7 +343,7 @@ pub fn default_config_toml() -> String {
 # League id, or "auto" = the current softcore trade league.
 league = {league}
 
-# Window class of the game (`poe2-pricer doctor` lists the open windows while the game runs).
+# Window class of the game. Run `poe2-pricer doctor` while the game runs to check it is found.
 game_window_class = {class}
 # Alternative match: the game is also detected when its window title is exactly this.
 game_window_title = {title}
@@ -601,15 +601,26 @@ pub fn setup_state(paths: &SetupPaths, cfg: &Config, desktop: DesktopKind) -> Se
 
 /// `setup_state` for a given session.
 pub fn setup_state_in(paths: &SetupPaths, cfg: &Config, session: &Session) -> SetupState {
+    binds_state_in(paths, cfg, session).unwrap_or(SetupState::Current)
+}
+
+/// Like `setup_state`, but None where setup installs nothing and nothing is needed: KDE, Xorg
+/// sessions, other compositors, and GNOME and XFCE without `--desktop-binds`.
+pub fn binds_state(paths: &SetupPaths, cfg: &Config, desktop: DesktopKind) -> Option<SetupState> {
+    binds_state_in(paths, cfg, &Session::for_desktop(desktop))
+}
+
+/// `binds_state` for a given session.
+pub fn binds_state_in(paths: &SetupPaths, cfg: &Config, session: &Session) -> Option<SetupState> {
     let desktop = session.detection.desktop;
     match desktop {
-        DesktopKind::Hyprland => return hyprland::setup_state(paths, cfg),
-        DesktopKind::Unknown => return SetupState::Unsupported(unknown_desktop()),
+        DesktopKind::Hyprland => return Some(hyprland::setup_state(paths, cfg)),
+        DesktopKind::Unknown => return Some(SetupState::Unsupported(unknown_desktop())),
         _ => {}
     }
     let (check, details) = match hotkeys(cfg) {
         Ok(k) => k,
-        Err(e) => return SetupState::Unsupported(e.to_string()),
+        Err(e) => return Some(SetupState::Unsupported(e.to_string())),
     };
     let exe = shell_quote(&exec_program());
     let installed = match desktop {
@@ -619,17 +630,17 @@ pub fn setup_state_in(paths: &SetupPaths, cfg: &Config, session: &Session) -> Se
         _ => None,
     };
     match installed {
-        Some(true) => SetupState::Current,
-        Some(false) => SetupState::Outdated,
-        None if desktop == DesktopKind::Sway => SetupState::Missing,
+        Some(true) => Some(SetupState::Current),
+        Some(false) => Some(SetupState::Outdated),
+        None if desktop == DesktopKind::Sway => Some(SetupState::Missing),
         None if cfg.trigger_mode(desktop) == TriggerMode::Hotkey && !session.detection.x11 => {
-            SetupState::Unsupported(
+            Some(SetupState::Unsupported(
                 "there is no X display, so poe2-pricer can't take the hotkeys; set trigger_mode = \"copy\" \
                  in config.toml"
                     .into(),
-            )
+            ))
         }
-        None => SetupState::Current,
+        None => None,
     }
 }
 
@@ -848,29 +859,53 @@ fn plan_notes(
         summary.push_str(" Esc closes it (a click outside does not).");
     }
     note(summary);
-    match cfg.trigger_mode(desktop) {
-        TriggerMode::Copy => note(format!(
-            "trigger mode is copy: press Ctrl+Alt+C over an item in the game and poe2-pricer prices it. To \
-             use {check} instead, set trigger_mode = \"hotkey\" in config.toml."
-        )),
-        TriggerMode::Hotkey if det.x11 => {
-            note(if desktop_wide {
-                format!("{check} and {details} now run poe2-pricer in every app.")
-            } else {
-                format!("poe2-pricer takes {check} and {details} itself while the game is focused.")
-            });
-            if caps.copy_needs_consent {
-                note(format!(
-                    "{} may ask once per session to allow remote input: poe2-pricer needs it to send \
-                     Ctrl+Alt+C to the game. To avoid the prompt, set trigger_mode = \"copy\" in config.toml.",
-                    desktop_title(desktop)
-                ));
-            }
+    let mode = cfg.trigger_mode(desktop);
+    let sends_copy_key = match (mode, desktop_wide) {
+        // The desktop's shortcuts run `trigger check` whatever the trigger mode.
+        (_, true) if det.x11 => {
+            note(format!("{check} and {details} now run poe2-pricer in every app."));
+            true
         }
-        TriggerMode::Hotkey => note(format!(
-            "there is no X display, so poe2-pricer can't take {check} here. Run the game under Xwayland, or \
-             set trigger_mode = \"copy\" in config.toml."
-        )),
+        (_, true) => {
+            note(format!(
+                "there is no X display, so {check} and {details} can't copy the item from the game. Run the \
+                 game under Xwayland."
+            ));
+            false
+        }
+        (TriggerMode::Copy, false) => {
+            note(format!(
+                "trigger mode is copy: press Ctrl+Alt+C over an item in the game and poe2-pricer prices it. \
+                 To use {check} instead, set trigger_mode = \"hotkey\" in config.toml."
+            ));
+            false
+        }
+        (TriggerMode::Hotkey, false) if det.x11 => {
+            note(format!("poe2-pricer takes {check} and {details} itself while the game is focused."));
+            true
+        }
+        (TriggerMode::Hotkey, false) => {
+            note(format!(
+                "there is no X display, so poe2-pricer can't take {check} here. Run the game under Xwayland, \
+                 or set trigger_mode = \"copy\" in config.toml."
+            ));
+            false
+        }
+    };
+    if sends_copy_key && caps.copy_needs_consent {
+        let instead = match (mode, desktop_wide) {
+            (_, false) => "set trigger_mode = \"copy\" in config.toml",
+            (TriggerMode::Copy, true) => "press Ctrl+Alt+C in the game instead of the shortcuts",
+            (TriggerMode::Hotkey, true) => {
+                "set trigger_mode = \"copy\" in config.toml and press Ctrl+Alt+C in the game instead of the \
+                 shortcuts"
+            }
+        };
+        note(format!(
+            "{} may ask once per session to allow remote input: poe2-pricer needs it to send Ctrl+Alt+C to \
+             the game. To avoid the prompt, {instead}.",
+            desktop_title(desktop)
+        ));
     }
     if caps.overlay == OverlayKind::PlainWindow {
         note(format!(
@@ -903,7 +938,7 @@ pub async fn run(mut opts: Options) -> anyhow::Result<()> {
         opts.autostart = false;
     }
     if desktop != DesktopKind::Unknown {
-        writeln!(out, "Desktop: {} ({} session)", desktop_title(desktop), detection.session.name())?;
+        writeln!(out, "Desktop: {} ({} session)", desktop_label(desktop), detection.session.name())?;
     }
     install(&paths, opts, desktop, &mut out).await?;
     if unit {

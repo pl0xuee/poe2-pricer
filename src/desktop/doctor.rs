@@ -6,7 +6,7 @@
 //! them into the report.
 
 use crate::config::{Config, TriggerMode};
-use crate::desktop::backend::detect::{self, Detection, desktop_title};
+use crate::desktop::backend::detect::{self, Detection, desktop_label, desktop_title};
 use crate::desktop::backend::sway::Sway;
 use crate::desktop::backend::{DesktopKind, OverlayKind, WindowInfo, WindowRef, copy_combo};
 use crate::desktop::hypr::{self, ActiveWindow};
@@ -61,7 +61,8 @@ pub struct Facts {
     /// None: the file does not exist.
     pub config_text: Option<String>,
     pub detection: Detection,
-    pub binds: SetupState,
+    /// None: setup has nothing to install on this desktop.
+    pub binds: Option<SetupState>,
     pub daemon: Daemon,
     /// The open windows; None where the desktop can't list them.
     pub windows: Option<Vec<WindowInfo>>,
@@ -91,7 +92,8 @@ pub fn check_config(path: &Path, text: Option<&str>) -> (Vec<Check>, Config) {
 }
 
 /// Report the state of the hotkey binds.
-pub fn check_binds(state: &SetupState) -> Check {
+pub fn check_binds(state: Option<&SetupState>) -> Check {
+    let Some(state) = state else { return Check::new("binds", Status::Ok, "nothing to install here") };
     match state {
         SetupState::Current => Check::new("binds", Status::Ok, "up to date"),
         SetupState::Missing => Check::new("binds", Status::Fail, "not installed: run `poe2-pricer setup`"),
@@ -118,7 +120,11 @@ pub fn check_desktop(det: &Detection, cfg: &Config) -> Vec<Check> {
             ),
         )
     } else {
-        Check::new("desktop", Status::Ok, format!("{title} ({} session{source})", det.session.name()))
+        Check::new(
+            "desktop",
+            Status::Ok,
+            format!("{} ({} session{source})", desktop_label(desktop), det.session.name()),
+        )
     });
     if desktop != DesktopKind::Hyprland {
         checks.push(if det.x11 {
@@ -312,7 +318,7 @@ pub fn checks(facts: &Facts) -> Vec<Check> {
     let (mut checks, cfg) = check_config(&facts.config_path, facts.config_text.as_deref());
     let desktop = facts.detection.desktop;
     checks.extend(check_desktop(&facts.detection, &cfg));
-    checks.push(check_binds(&facts.binds));
+    checks.push(check_binds(facts.binds.as_ref()));
     checks.push(check_daemon(&facts.daemon));
     checks.push(check_game(facts.windows.as_deref(), &cfg, desktop));
     checks.extend(check_apis(&facts.leagues, facts.ninja, &cfg));
@@ -405,7 +411,7 @@ pub async fn run(out: &mut dyn Write) -> anyhow::Result<bool> {
         detection.layer_shell = probe_layer_shell();
     }
     let paths = SetupPaths::from_env()?;
-    let binds = setup::setup_state(&paths, &cfg, detection.desktop);
+    let binds = setup::binds_state(&paths, &cfg, detection.desktop);
     let leagues = leagues(&cfg).await;
     let ninja = match &leagues {
         Ok(list) => Some(ninja(&cfg, &league_for(&cfg, list)).await),
@@ -457,11 +463,12 @@ mod tests {
 
     #[test]
     fn bind_checks() {
-        assert_eq!(check_binds(&SetupState::Current).status, Status::Ok);
-        assert_eq!(check_binds(&SetupState::Missing).status, Status::Fail);
-        assert_eq!(check_binds(&SetupState::Outdated).status, Status::Warn);
-        let c = check_binds(&SetupState::Unsupported("setup does not recognise this desktop".into()));
+        assert_eq!(check_binds(Some(&SetupState::Current)).status, Status::Ok);
+        assert_eq!(check_binds(Some(&SetupState::Missing)).status, Status::Fail);
+        assert_eq!(check_binds(Some(&SetupState::Outdated)).status, Status::Warn);
+        let c = check_binds(Some(&SetupState::Unsupported("setup does not recognise this desktop".into())));
         assert_eq!(rendered(&[c]), "binds      warning  setup does not recognise this desktop\n");
+        assert_eq!(rendered(&[check_binds(None)]), "binds      ok       nothing to install here\n");
     }
 
     fn window(class: &str, title: &str, xwayland: bool) -> WindowInfo {

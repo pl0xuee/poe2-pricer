@@ -179,7 +179,7 @@ pub fn for_desktop(desktop: DesktopKind, env: &Env) -> Detection {
     Detection { x11: x11_reachable(env), ..Detection::of(desktop, session_type(env)) }
 }
 
-/// The desktop's name for people.
+/// The desktop's name for people, for use within a sentence.
 pub fn desktop_title(desktop: DesktopKind) -> &'static str {
     match desktop {
         DesktopKind::Hyprland => "Hyprland",
@@ -190,6 +190,16 @@ pub fn desktop_title(desktop: DesktopKind) -> &'static str {
         DesktopKind::Wlroots => "this Wayland compositor",
         DesktopKind::X11 => "this X11 desktop",
         DesktopKind::Unknown => "this desktop",
+    }
+}
+
+/// The desktop as a noun on its own, as in "Desktop: KDE Plasma".
+pub fn desktop_label(desktop: DesktopKind) -> &'static str {
+    match desktop {
+        DesktopKind::Wlroots => "another Wayland compositor",
+        DesktopKind::X11 => "an Xorg desktop",
+        DesktopKind::Unknown => "an unrecognised desktop",
+        named => desktop_title(named),
     }
 }
 
@@ -398,6 +408,14 @@ mod tests {
         assert!(!x11_reachable(&env(&[])));
         assert!(!x11_reachable(&env(&[("DISPLAY", ":98765")])));
         assert!(x11_reachable(&env(&[("DISPLAY", "remote:0")])));
+    }
+
+    #[test]
+    fn desktop_names() {
+        assert_eq!(desktop_label(DesktopKind::Kde), "KDE Plasma");
+        assert_eq!(desktop_label(DesktopKind::Wlroots), "another Wayland compositor");
+        assert_eq!(desktop_label(DesktopKind::X11), "an Xorg desktop");
+        assert_eq!(desktop_title(DesktopKind::X11), "this X11 desktop");
     }
 
     fn det(desktop: DesktopKind, session: SessionType, x11: bool) -> Detection {

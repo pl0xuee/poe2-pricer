@@ -11,7 +11,7 @@ clipboard  ok       X11 clipboard
 overlay    ok       layer-shell
 card keys  ok       Esc and Enter work while the card is open
 cursor     ok       the card opens next to the item
-binds      ok       up to date
+binds      ok       nothing to install here
 daemon     warning  not running
 game       ok       KDE Plasma can't list windows here; the game is the window with class "steam_app_2694490" or title "Path of Exile 2"
 trade      ok       league Foo

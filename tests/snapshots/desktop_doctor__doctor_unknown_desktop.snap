@@ -7,8 +7,8 @@ desktop    warning  not recognised (unknown session); set backend in config.toml
 x11        warning  missing: no X display (Xwayland) at $DISPLAY
 hotkeys    FAILED   missing: without an X display poe2-pricer can't take the hotkeys; set trigger_mode = "copy" in config.toml
 clipboard  FAILED   missing: this desktop offers no clipboard access to background apps and there is no X display
-binds      ok       up to date
+binds      warning  setup does not recognise this desktop; set backend in config.toml to one of hyprland, sway, kde, gnome, xfce, wlroots, x11
 daemon     ok       running
-game       warning  no window with class "steam_app_2694490" or title "Path of Exile 2"; if one of these is the game, set game_window_class in config.toml to its class: class "firefox" title "Path of Exile 2 trade"; class "steam_app_1" title "PoE2"
+game       ok       this desktop can't list windows here; the game is the window with class "steam_app_2694490" or title "Path of Exile 2"
 trade      ok       league Foo
 poe.ninja  ok       currency prices for Foo
