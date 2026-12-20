@@ -1,0 +1,14 @@
+post_install() {
+  echo "Run 'poe2-pricer setup' as your user to add the hotkeys, then start poe2-pricer"
+  echo "from the app launcher. 'poe2-pricer doctor' checks the setup."
+}
+
+post_upgrade() {
+  echo "Run 'poe2-pricer setup' again to update the hotkey binds."
+}
+
+post_remove() {
+  echo "If you ran 'poe2-pricer setup', its binds, shortcuts and autostart are still in your"
+  echo "desktop config. To remove them, reinstall the package, run 'poe2-pricer setup --uninstall'"
+  echo "and remove the package again."
+}

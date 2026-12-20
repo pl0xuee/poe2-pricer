@@ -1,13 +1,11 @@
 # Maintainer: pl0xuee
 #
-# Builds poe2-pricer from a git checkout. By default the checkout this PKGBUILD lives in
-# (two levels up), so `cd packaging/git && makepkg -si` packages your local clone's
-# committed HEAD. Set POE2_PRICER_REPO to build from another clone or URL, e.g.
-#   POE2_PRICER_REPO=https://github.com/pl0xuee/poe2-pricer.git makepkg -si
+# Builds the latest commit from GitHub. To package a local clone's committed HEAD instead:
+#   POE2_PRICER_REPO=file:///path/to/poe2-pricer makepkg -si
 
 pkgname=poe2-pricer-git
 _name=poe2-pricer
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Native Path of Exile 2 price checker for Linux desktops"
 arch=('x86_64' 'aarch64')
@@ -17,17 +15,16 @@ depends=('gtk4' 'gtk4-layer-shell' 'gcc-libs' 'glibc')
 makedepends=('rust' 'cargo' 'git')
 # makepkg's LTO flags turn aws-lc-sys (rustls crypto) objects into GCC bitcode the Rust linker can't read.
 options=('!lto')
+install=poe2-pricer.install
 optdepends=('hyprland: binds and overlay set up by poe2-pricer setup'
-            'xorg-xwayland: hotkeys and the copy key on desktops other than Hyprland'
+            'sway: binds and key modes set up by poe2-pricer setup'
+            'xorg-xwayland: hotkeys and the copy key on Wayland desktops other than Hyprland'
+            'xfconf: keyboard shortcuts on XFCE (setup --desktop-binds)'
             'libnotify: "not running" and start-up error notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
 provides=("$_name")
 conflicts=("$_name")
-_repo="${POE2_PRICER_REPO:-${startdir%/*/*}}"
-case "$_repo" in
-  *://*) source=("$_name::git+$_repo") ;;
-  *) source=("$_name::git+file://$_repo") ;;
-esac
+source=("$_name::git+${POE2_PRICER_REPO:-$url.git}")
 sha256sums=('SKIP')
 
 pkgver() {

@@ -1,0 +1,27 @@
+pkgbase = poe2-pricer
+	pkgdesc = Native Path of Exile 2 price checker for Linux desktops
+	pkgver = 0.4.0
+	pkgrel = 1
+	url = https://github.com/pl0xuee/poe2-pricer
+	install = poe2-pricer.install
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	license = OFL-1.1
+	makedepends = rust
+	makedepends = cargo
+	depends = gtk4
+	depends = gtk4-layer-shell
+	depends = gcc-libs
+	depends = glibc
+	optdepends = hyprland: binds and overlay set up by poe2-pricer setup
+	optdepends = sway: binds and key modes set up by poe2-pricer setup
+	optdepends = xorg-xwayland: hotkeys and the copy key on Wayland desktops other than Hyprland
+	optdepends = xfconf: keyboard shortcuts on XFCE (setup --desktop-binds)
+	optdepends = libnotify: "not running" and start-up error notifications (notify-send)
+	optdepends = xdg-utils: open trade site links in the browser (xdg-open)
+	options = !lto
+	source = poe2-pricer-0.4.0.tar.gz::https://github.com/pl0xuee/poe2-pricer/archive/refs/tags/v0.4.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = poe2-pricer
