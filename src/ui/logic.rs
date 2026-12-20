@@ -674,6 +674,11 @@ impl std::fmt::Display for EditError {
     }
 }
 
+/// The item level floor the search sends, which is what the item level entry shows.
+fn shown_item_level(plan: &QueryPlan) -> Option<u32> {
+    plan.item_level_min.filter(|_| plan.item_level_enabled)
+}
+
 /// Initial edit state for a plan (what the widgets show before the user changes anything).
 pub fn edits_from_plan(plan: &QueryPlan) -> PlanEdits {
     PlanEdits {
@@ -682,7 +687,7 @@ pub fn edits_from_plan(plan: &QueryPlan) -> PlanEdits {
             .iter()
             .map(|f| FilterEdit { enabled: f.enabled, min_text: format_min(f.min) })
             .collect(),
-        item_level_text: plan.item_level_min.map(|l| l.to_string()).unwrap_or_default(),
+        item_level_text: shown_item_level(plan).map(|l| l.to_string()).unwrap_or_default(),
         corrupted: plan.corrupted,
         listing_status: ListingStatus::from_plan(&plan.listing_status),
         count_override: None,
@@ -760,7 +765,17 @@ pub fn apply_edits(base: &QueryPlan, edits: &PlanEdits) -> Result<QueryPlan, Edi
     if !bad.is_empty() {
         return Err(EditError::InvalidMin(bad));
     }
-    plan.item_level_min = parse_level(&edits.item_level_text).map_err(|_| EditError::InvalidItemLevel)?;
+    // A blank entry switches the floor off and keeps the planned value; a number switches it on.
+    let level = parse_level(&edits.item_level_text).map_err(|_| EditError::InvalidItemLevel)?;
+    if level != shown_item_level(base) {
+        match level {
+            Some(l) => {
+                plan.item_level_min = Some(l);
+                plan.item_level_enabled = true;
+            }
+            None => plan.item_level_enabled = false,
+        }
+    }
     plan.corrupted = edits.corrupted;
     plan.listing_status = edits.listing_status.as_plan_str().to_string();
     plan.count_min = effective_count(base, edits);
@@ -1298,6 +1313,24 @@ mod tests {
     }
 
     #[test]
+    fn item_level_entry_switches_the_floor() {
+        let mut base = plan();
+        base.item_level_enabled = false;
+        let mut e = edits_from_plan(&base);
+        // A floor that is not sent is not shown, and leaving it blank changes nothing.
+        assert_eq!(e.item_level_text, "");
+        assert_eq!(apply_edits(&base, &e), Ok(base.clone()));
+        e.item_level_text = "82".into();
+        let out = apply_edits(&base, &e).expect("valid edits");
+        assert_eq!((out.item_level_min, out.item_level_enabled), (Some(82), true));
+        // Clearing it again switches the floor off.
+        let mut e = edits_from_plan(&out);
+        e.item_level_text = " ".into();
+        let off = apply_edits(&out, &e).expect("valid edits");
+        assert_eq!((off.item_level_min, off.item_level_enabled), (Some(82), false));
+    }
+
+    #[test]
     fn edits_are_applied() {
         let base = plan();
         let mut e = edits_from_plan(&base);
@@ -1314,7 +1347,7 @@ mod tests {
         assert_eq!(out.filters[1].min, Some(7.2000000001));
         assert!(out.filters[2].enabled);
         assert_eq!(out.filters[2].min, Some(12.0));
-        assert_eq!(out.item_level_min, None);
+        assert!(!out.item_level_enabled);
         assert_eq!(out.corrupted, Some(false));
         assert_eq!(out.listing_status, "securable");
         // Different filter set (2 enabled): the planner rule gives "all must match".
