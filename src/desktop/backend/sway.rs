@@ -8,7 +8,7 @@
 use super::{
     Backend, BackendError, BackendResult, BoxFuture, Focus, Modal, Mode, Pointer, WindowInfo, WindowRef,
 };
-use crate::desktop::daemon::{SUBMAP, SUBMAP_DETAILS};
+use crate::desktop::backend::hyprland::{SUBMAP, SUBMAP_DETAILS};
 use crate::protocol::Anchor;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};

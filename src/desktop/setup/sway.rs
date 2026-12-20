@@ -6,7 +6,7 @@
 //! default mode, where they take the key in every window.
 
 use super::{Change, Options, SetupPaths, backup_of, read_opt, tilde};
-use crate::desktop::daemon::{SUBMAP, SUBMAP_DETAILS};
+use crate::desktop::backend::hyprland::{SUBMAP, SUBMAP_DETAILS};
 use crate::keycombo::KeyCombo;
 use std::path::{Path, PathBuf};
 
