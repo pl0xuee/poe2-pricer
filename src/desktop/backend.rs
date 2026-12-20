@@ -6,6 +6,9 @@
 //! backend implements only what its desktop can do; [`Capabilities`] tells the daemon and the
 //! UI what to expect.
 
+pub mod detect;
+pub mod sway;
+
 use crate::config::Config;
 use crate::keycombo::{KeyCombo, Mods};
 use crate::protocol::{Anchor, Command};
