@@ -18,8 +18,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "filters": [],
     "count_min": null,
     "listing_status": "online",
-    "collapse": true,
-    "gem_sockets_min": 4
+    "collapse": true
   },
   "body": {
     "query": {
@@ -31,9 +30,6 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
             },
             "gem_level": {
               "min": 14
-            },
-            "gem_sockets": {
-              "min": 4
             }
           }
         },

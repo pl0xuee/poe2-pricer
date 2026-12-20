@@ -17,8 +17,8 @@
 //!   An unidentified unique is searched by its name when only one unique uses its base type,
 //!   else by base type + rarity, as unidentified.
 //! - **Gem**: `base_type`, `gem_level_min` = level, `quality_min` when quality > 0,
-//!   `gem_sockets_min` when it has sockets, `corrupted = Some(item.corrupted)`. No stat
-//!   filters.
+//!   `corrupted = Some(item.corrupted)`. No stat filters. `gem_sockets_min` is left for the
+//!   details view: whether extra gem sockets change the price is not verified.
 //! - **Normal / Magic / Rare**: `base_type` (the real base; `ParseContext::enrich` resolves magic
 //!   names) **and** trade `category`, `item_level_min = min(item_level, 82)` (item level 82 is
 //!   enough for every mod tier, so a higher floor would only hide equivalent items), rarity
@@ -158,7 +158,6 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
         Rarity::Gem => {
             p.gem_level_min = item.gem_level;
             p.quality_min = item.quality.filter(|q| *q > 0);
-            p.gem_sockets_min = (item.sockets > 0).then_some(item.sockets);
         }
         Rarity::Normal | Rarity::Magic | Rarity::Rare if is_waystone(item) => {
             // Waystone mods make the map harder; buyers pay for the tier (base type) and the

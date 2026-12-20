@@ -400,9 +400,15 @@ fn skill_gem() {
     assert_eq!(p.gem_level_min, Some(14));
     assert_eq!(p.quality_min, Some(13));
     assert_eq!(p.sockets_min, None);
-    assert_eq!(p.gem_sockets_min, Some(4));
+    // Socket count is not compared by default; the details view can set it.
+    assert_eq!(p.gem_sockets_min, None);
     assert!(p.filters.is_empty());
     assert_eq!(p.corrupted, Some(false));
+    assert!(body["query"]["filters"]["misc_filters"]["filters"].get("gem_sockets").is_none());
+    let mut with_sockets = p.clone();
+    with_sockets.gem_sockets_min = Some(4);
+    let body = to_search_json(&with_sockets);
+    assert_valid_body(&body);
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["gem_sockets"]["min"], 4);
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"], "false");
     assert_eq!(body["query"]["filters"]["misc_filters"]["filters"]["gem_level"]["min"], 14);
@@ -703,11 +709,15 @@ fn widen_unique_gem_and_nothing_left() {
     assert_eq!(desc, "any number of sockets");
     assert!(widen(&w).is_none());
 
-    let (_, g) = default_plan("own_skill_gem");
+    let (_, mut g) = default_plan("own_skill_gem");
+    let (w, desc) = widen(&g).unwrap();
+    assert_eq!((w.quality_min, w.gem_level_min), (None, Some(14)));
+    assert_eq!(desc, "any quality");
+    assert!(widen(&w).is_none());
+    g.gem_sockets_min = Some(4);
     let (w, desc) = widen(&g).unwrap();
     assert_eq!((w.quality_min, w.gem_sockets_min, w.gem_level_min), (None, None, Some(14)));
     assert_eq!(desc, "any quality and sockets");
-    assert!(widen(&w).is_none());
 
     let (_, c) = default_plan("own_stackable_currency");
     assert!(widen(&c).is_none());
