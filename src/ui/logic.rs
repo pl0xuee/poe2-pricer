@@ -2179,7 +2179,7 @@ mod tests {
         let item =
             crate::parser::parse_item(include_str!("../../tests/fixtures/armour_high_value_rare_item.txt"))
                 .unwrap_or_else(|_| panic!("fixture parse failed"));
-        let mut base = full_plan();
+        let base = full_plan();
         let choice = base_choice(&base, &item).expect("a choice");
         assert_eq!(choice.base, "Soldier Cuirass");
         assert_eq!(choice.any_label, "Any Body Armour");
