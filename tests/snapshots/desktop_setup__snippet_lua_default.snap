@@ -8,8 +8,8 @@ local game_class, game_title = "steam_app_2694490", "Path of Exile 2"
 
 -- The hotkeys only work while the game has focus; other windows get the keys as usual.
 local binds = {
-    hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check"), { description = "Price check the item under the cursor (poe2-pricer)" }),
-    hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details"), { description = "Price check with details (poe2-pricer)" }),
+    hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"), { description = "Price check the item under the cursor (poe2-pricer)" }),
+    hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"), { description = "Price check with details (poe2-pricer)" }),
 }
 
 local function is_game(w)
@@ -41,19 +41,19 @@ end
 hl.define_submap("poe2-pricer", function()
     hl.bind("escape", hl.dsp.exec_cmd("poe2-pricer trigger close"))
     hl.bind("return", hl.dsp.exec_cmd("poe2-pricer trigger details"))
-    hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check"))
-    hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details"))
+    hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"))
+    hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
     hl.bind("mouse:272", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
     hl.bind("mouse:273", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
 end)
 -- Details view: typed keys go to the card; clicks outside it close it.
 hl.define_submap("poe2-pricer-details", function()
-    hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check"))
-    hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details"))
+    hl.bind("CTRL + D", hl.dsp.exec_cmd("poe2-pricer trigger check --forward 'CTRL, D'"))
+    hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))
     hl.bind("mouse:272", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
     hl.bind("mouse:273", hl.dsp.exec_cmd("poe2-pricer trigger click"), { non_consuming = true })
 end)
 
 -- The app window floats; the price card appears without an animation.
-hl.window_rule({ name = "poe2-pricer-app", match = { class = "dev\\.poe2-pricer\\.App" }, float = true })
-hl.layer_rule({ name = "poe2-pricer-overlay", match = { namespace = "poe2-pricer" }, no_anim = true })
+pcall(hl.window_rule, { name = "poe2-pricer-app", match = { class = "dev\\.poe2-pricer\\.App" }, float = true })
+pcall(hl.layer_rule, { name = "poe2-pricer-overlay", match = { namespace = "poe2-pricer" }, no_anim = true })

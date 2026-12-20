@@ -224,10 +224,15 @@ fn lua_install_and_uninstall() {
     assert!(!p.hyprland_conf.exists());
     insta::assert_snapshot!("snippet_lua_default", read(&p.snippet_lua));
     let snip = read(&p.snippet_lua);
-    // The hotkeys are live only while the game has focus, and no longer pass --forward.
+    // The hotkeys are live only while the game has focus; where they can't be switched off,
+    // --forward still hands the key to the focused window.
     assert!(snip.contains("b:set_enabled(on)") && snip.contains("if binds[1] and binds[1].set_enabled then"));
-    assert!(snip.contains("{ description = \"Price check the item under the cursor (poe2-pricer)\" }"));
-    assert!(!snip.contains("--forward"), "{snip}");
+    assert!(snip.contains(
+        "hl.bind(\"CTRL + D\", hl.dsp.exec_cmd(\"poe2-pricer trigger check --forward 'CTRL, D'\"), \
+         { description = \"Price check the item under the cursor (poe2-pricer)\" })"
+    ));
+    // The rules can't stop the rest of the snippet from loading.
+    assert!(snip.contains("pcall(hl.window_rule, {") && snip.contains("pcall(hl.layer_rule, {"));
     assert!(read(&p.hyprland_lua).contains("pcall(require, \"poe2-pricer\")"));
 
     let out = install(&p, false);
@@ -324,7 +329,10 @@ fn autostart_is_opt_in() {
     assert!(!snip.contains("hyprland.start"), "{snip}");
     assert!(snip.contains("hl.define_submap"), "{snip}");
     run_with(&p, Options { autostart: true, ..Options::default() });
-    assert!(read(&p.snippet_lua).contains("hl.on(\"hyprland.start\""));
+    let snip = read(&p.snippet_lua);
+    let autostart = snip.find("hl.on(\"hyprland.start\"").expect("autostart");
+    // Before the rules, the only calls that may fail on an older Hyprland.
+    assert!(autostart < snip.find("hl.window_rule").unwrap(), "{snip}");
 }
 
 #[test]
@@ -406,7 +414,7 @@ fn details_hotkey_works_inside_the_submap() {
     let snip = read(&p.snippet_lua);
     let submap = snip.split("hl.define_submap(").nth(1).unwrap().split("end)").next().unwrap();
     assert!(
-        submap.contains(r#"hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details"))"#),
+        submap.contains(r#"hl.bind("CTRL + ALT + D", hl.dsp.exec_cmd("poe2-pricer trigger details --forward 'CTRL ALT, D'"))"#),
         "{submap}"
     );
 }
