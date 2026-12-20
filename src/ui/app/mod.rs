@@ -5,6 +5,9 @@
 mod config_error;
 mod recent;
 mod settings;
+// Display smoke test of the window, built like `ui::smoke` (see there).
+#[cfg(all(test, poe2_pricer_display_tests))]
+mod smoke;
 pub(crate) mod state;
 mod status;
 
