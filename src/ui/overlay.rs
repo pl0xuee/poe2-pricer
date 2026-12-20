@@ -1,5 +1,6 @@
 //! The overlay: one reused undecorated window, a wlr-layer-shell surface on the overlay
-//! layer when the compositor supports it, otherwise a plain window.
+//! layer when the backend asks for one and the compositor supports it, otherwise a plain
+//! window. The surface is chosen at the first showing, from the backend's `Capabilities`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,6 +13,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use super::card::{Card, CardCallbacks, CardKind};
 use super::logic;
 use super::send_request;
+use crate::desktop::backend::{Capabilities, OverlayKind};
 use crate::protocol::{Anchor, Origin, UiEvent, UiRequest};
 
 /// Toasts close after this long.
@@ -23,8 +25,10 @@ const LOADING_TIMEOUT_S: u32 = 30;
 pub(crate) struct Overlay {
     window: gtk::Window,
     card: Rc<Card>,
-    /// Window is a working layer surface.
-    layer: bool,
+    /// Window is a working layer surface; None until the first showing picks the surface.
+    layer: Cell<Option<bool>>,
+    /// What the desktop backend can do. Until it says, what Hyprland does.
+    caps: RefCell<Capabilities>,
     requests: async_channel::Sender<UiRequest>,
     timeout_s: u32,
     visible: Cell<bool>,
@@ -74,28 +78,9 @@ impl Overlay {
         window.set_resizable(false);
         window.add_css_class("poe2-pricer-overlay");
 
-        let mut layer = false;
-        if gtk4_layer_shell::is_supported() {
-            window.init_layer_shell();
-            if window.is_layer_window() {
-                layer = true;
-                window.set_namespace(Some("poe2-pricer"));
-                window.set_layer(Layer::Overlay);
-                window.set_keyboard_mode(KeyboardMode::None);
-                // -1: ignore other surfaces' exclusive zones (bars), so margins are measured
-                // from the monitor edge like the cursor position, and push nothing aside.
-                window.set_exclusive_zone(-1);
-                window.set_anchor(Edge::Top, true);
-                window.set_anchor(Edge::Left, true);
-            } else {
-                tracing::warn!("layer-shell init failed; using a normal window for the overlay");
-            }
-        } else {
-            tracing::warn!("compositor does not support wlr-layer-shell; using a normal undecorated window");
-        }
-
         let overlay = Rc::new_cyclic(|weak: &std::rc::Weak<Overlay>| {
             let (w1, w2, w3) = (weak.clone(), weak.clone(), weak.clone());
+            let (w4, w5) = (weak.clone(), weak.clone());
             let card = Card::new(CardCallbacks {
                 on_details: Box::new(move |_: &Card| {
                     if let Some(o) = w1.upgrade() {
@@ -110,9 +95,21 @@ impl Overlay {
                         o.close(true);
                     }
                 }),
+                on_open_search: Box::new(move |plan| {
+                    if let Some(o) = w4.upgrade() {
+                        send_request(&o.requests, UiRequest::OpenSearch { plan });
+                        o.close(true);
+                    }
+                }),
                 on_search: Box::new(move |item, plan| {
                     if let Some(o) = w3.upgrade() {
                         send_request(&o.requests, UiRequest::Search { item, plan, origin: Origin::Overlay });
+                        o.refit();
+                    }
+                }),
+                on_retry: Box::new(move || {
+                    if let Some(o) = w5.upgrade() {
+                        send_request(&o.requests, UiRequest::Retry);
                         o.refit();
                     }
                 }),
@@ -120,7 +117,14 @@ impl Overlay {
             Overlay {
                 window: window.clone(),
                 card,
-                layer,
+                layer: Cell::new(None),
+                caps: RefCell::new(Capabilities {
+                    modal_keys: true,
+                    click_outside: true,
+                    cursor: true,
+                    overlay: OverlayKind::LayerShell,
+                    ..Capabilities::default()
+                }),
                 requests,
                 timeout_s,
                 visible: Cell::new(false),
@@ -145,16 +149,28 @@ impl Overlay {
             glib::Propagation::Stop
         });
 
-        // Escape works whenever the window has keyboard focus (details mode, or the
-        // non-layer fallback). Capture phase so entries can't swallow it.
+        // Escape works whenever the window has keyboard focus (details mode, a clicked card
+        // without modal keys, or a plain window). Capture phase so entries can't swallow it.
+        // Enter opens details from the compact card, where the backend binds no keys.
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&overlay);
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(o) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let enter = key == gdk::Key::Return || key == gdk::Key::KP_Enter;
             if key == gdk::Key::Escape {
-                if let Some(o) = weak.upgrade() {
-                    o.close(true);
-                }
+                o.close(true);
+                return glib::Propagation::Stop;
+            }
+            if enter
+                && !state.contains(gdk::ModifierType::CONTROL_MASK)
+                && !o.details.get()
+                && o.card.has_plan()
+            {
+                o.showing.borrow_mut().reopen();
+                o.enter_details();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -234,9 +250,9 @@ impl Overlay {
                     self.arm_timer(self.timeout_s);
                 }
             }
-            UiEvent::Error { message, retry_after_s, .. } => {
+            UiEvent::Error { message, retry_after_s, kind, detail, .. } => {
                 let pending = self.card.is_pending();
-                self.card.show_error(&message, retry_after_s);
+                self.card.show_error(kind, &message, detail.as_deref(), retry_after_s);
                 self.details_pending.set(false);
                 if !self.showing.borrow_mut().accept_error(Instant::now()) {
                     tracing::debug!("late error for a closed check; not shown");
@@ -286,7 +302,20 @@ impl Overlay {
             UiEvent::Close => self.close(false),
             // For the app window (see `run_overlay`), not the card.
             UiEvent::ShowWindow { .. } => {}
-            UiEvent::Status(_) | UiEvent::Capabilities(_) | UiEvent::IconsReady | UiEvent::Config(_) => {}
+            UiEvent::Capabilities(caps) => {
+                *self.caps.borrow_mut() = caps;
+                if self.is_layer() && !self.details.get() {
+                    self.window.set_keyboard_mode(self.compact_keyboard());
+                }
+                self.update_hints();
+            }
+            UiEvent::IconsReady => {
+                self.card.icons_ready();
+                if self.visible.get() {
+                    self.refit();
+                }
+            }
+            UiEvent::Status(_) | UiEvent::Config(_) => {}
         }
     }
 
@@ -312,7 +341,8 @@ impl Overlay {
         self.card.root.set_size_request(width, -1);
         let (min_w, _, _, _) = self.window.measure(gtk::Orientation::Horizontal, -1);
         let w = width.max(min_w).max(1);
-        let target = if self.layer { self.target() } else { None };
+        let layer = self.is_layer();
+        let target = if layer { self.target() } else { None };
         let mon_h = target.as_ref().map_or(0, |t| t.mon_h);
         let mut max = logic::FILTER_LIST_MAX_H;
         self.card.set_filter_max_height(max);
@@ -337,7 +367,7 @@ impl Overlay {
         // gtk4-layer-shell sizes the surface from the default size (it falls back to the
         // natural size only when it is 0), so setting it also lets the card shrink.
         self.window.set_default_size(w, h);
-        if self.layer {
+        if layer {
             self.position(target, w, h);
         }
     }
@@ -393,7 +423,62 @@ impl Overlay {
         self.window.set_margin(Edge::Right, 0);
     }
 
+    fn is_layer(&self) -> bool {
+        self.layer.get() == Some(true)
+    }
+
+    /// Keyboard mode of the compact card: none when the backend binds Esc/Enter for it,
+    /// otherwise the keyboard once the card is clicked.
+    fn compact_keyboard(&self) -> KeyboardMode {
+        if self.caps.borrow().modal_keys { KeyboardMode::None } else { KeyboardMode::OnDemand }
+    }
+
+    /// Pick the surface before the window is first shown: a layer surface only when the
+    /// backend wants one and the compositor has wlr-layer-shell.
+    fn init_surface(&self) {
+        if self.layer.get().is_some() {
+            return;
+        }
+        let kind = self.caps.borrow().overlay;
+        let mut layer = false;
+        match kind {
+            OverlayKind::LayerShell if gtk4_layer_shell::is_supported() => {
+                self.window.init_layer_shell();
+                if self.window.is_layer_window() {
+                    layer = true;
+                    self.window.set_namespace(Some("poe2-pricer"));
+                    self.window.set_layer(Layer::Overlay);
+                    self.window.set_keyboard_mode(self.compact_keyboard());
+                    // -1: ignore other surfaces' exclusive zones (bars), so margins are
+                    // measured from the monitor edge like the cursor position, and push
+                    // nothing aside.
+                    self.window.set_exclusive_zone(-1);
+                    self.window.set_anchor(Edge::Top, true);
+                    self.window.set_anchor(Edge::Left, true);
+                } else {
+                    tracing::warn!("layer-shell init failed; using a normal window for the overlay");
+                }
+            }
+            OverlayKind::LayerShell => {
+                tracing::warn!(
+                    "compositor does not support wlr-layer-shell; using a normal undecorated window"
+                );
+            }
+            OverlayKind::X11Popup | OverlayKind::PlainWindow => {
+                tracing::debug!(?kind, "overlay is a normal undecorated window");
+            }
+        }
+        self.layer.set(Some(layer));
+    }
+
+    fn update_hints(&self) {
+        let hints = logic::key_hints(&self.caps.borrow(), self.details.get(), self.card.has_plan());
+        self.card.set_hints(Some(hints));
+    }
+
     fn show(&self) {
+        self.init_surface();
+        self.update_hints();
         if !self.visible.get() {
             // Reopened (e.g. ShowDetails or an error after a close): choose the side anew.
             self.flip_y.set(None);
@@ -412,10 +497,13 @@ impl Overlay {
         let was = self.details.replace(true);
         self.details_pending.set(false);
         self.cancel_timer();
-        if self.layer {
+        if self.is_layer() {
             self.window.set_keyboard_mode(KeyboardMode::Exclusive);
         }
         self.show();
+        if !self.is_layer() {
+            self.window.present();
+        }
         if !was {
             let seq = self.showing.borrow().seq();
             send_request(&self.requests, UiRequest::DetailsOpened { seq });
@@ -427,9 +515,10 @@ impl Overlay {
         let was = self.details.replace(false);
         if was {
             self.card.set_details(false);
-            if self.layer {
-                self.window.set_keyboard_mode(KeyboardMode::None);
+            if self.is_layer() {
+                self.window.set_keyboard_mode(self.compact_keyboard());
             }
+            self.update_hints();
         }
         was
     }

@@ -21,16 +21,18 @@ impl PasteWindow {
         window.set_default_size(520, 720);
         window.add_css_class("poe-window");
 
-        let (r1, r2) = (requests.clone(), requests.clone());
+        let (r1, r2, r3, r4) = (requests.clone(), requests.clone(), requests.clone(), requests.clone());
         let card = Card::new(CardCallbacks {
             // Details button: open the editor in place.
             on_details: Box::new(|card: &Card| {
                 card.set_details(true);
             }),
             on_open_url: Box::new(move |url| send_request(&r1, UiRequest::OpenUrl { url })),
+            on_open_search: Box::new(move |plan| send_request(&r3, UiRequest::OpenSearch { plan })),
             on_search: Box::new(move |item, plan| {
                 send_request(&r2, UiRequest::Search { item, plan, origin: Origin::Window })
             }),
+            on_retry: Box::new(move || send_request(&r4, UiRequest::Retry)),
         });
 
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -122,7 +124,9 @@ impl PasteWindow {
         match event {
             UiEvent::Loading { item, .. } => self.card.show_loading(&item),
             UiEvent::Result { item, plan, result, .. } => self.card.show_result(&item, &plan, &result),
-            UiEvent::Error { message, retry_after_s, .. } => self.card.show_error(&message, retry_after_s),
+            UiEvent::Error { message, retry_after_s, kind, detail, .. } => {
+                self.card.show_error(kind, &message, detail.as_deref(), retry_after_s)
+            }
             UiEvent::Toast { message, .. } => self.card.show_toast(&message),
             UiEvent::ShowDetails => {
                 self.card.set_details(true);
@@ -130,7 +134,8 @@ impl PasteWindow {
             // The window is closed by the user, not by the daemon.
             UiEvent::Close | UiEvent::Click => {}
             UiEvent::ShowWindow { .. } => self.window.present(),
-            UiEvent::Status(_) | UiEvent::Capabilities(_) | UiEvent::IconsReady | UiEvent::Config(_) => {}
+            UiEvent::IconsReady => self.card.icons_ready(),
+            UiEvent::Status(_) | UiEvent::Capabilities(_) | UiEvent::Config(_) => {}
         }
     }
 }
