@@ -9,6 +9,7 @@ use poe2_pricer::config::Config;
 use poe2_pricer::model::{ConfidenceLevel, ErrorKind, Note, PriceResult, PriceSource};
 use poe2_pricer::pricing::query::to_search_json;
 use poe2_pricer::pricing::{Engine, PriceError};
+use poe2_pricer::trade::ratelimit::RequestKind;
 use poe2_pricer::trade::{TradeClient, TradeError};
 use serde_json::json;
 use wiremock::matchers::{body_json, method, path, path_regex, query_param};
@@ -562,6 +563,64 @@ async fn twenty_or_more_matches_fetch_a_second_batch() {
     mount_fetches(&server, 1, read("tests/data/trade_fetch_response.json")).await;
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(r.listings.len(), 6);
+}
+
+#[tokio::test]
+async fn second_batch_is_skipped_when_the_fetch_limit_is_half_used() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    let plan = e.plan(&item);
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(fetch_path(0)))
+        .respond_with(json_resp(200, read("tests/data/trade_fetch_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(fetch_path(10)))
+        .respond_with(json_resp(200, "{}".into()))
+        .expect(0)
+        .mount(&server)
+        .await;
+    // The built-in fetch rules allow 9 per 4 s: with the check's first fetch, 6 are used.
+    for _ in 0..5 {
+        drop(e.trade_client().limiters().acquire(RequestKind::Fetch).await.unwrap());
+    }
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.listings.len(), 3);
+}
+
+#[tokio::test]
+async fn a_hanging_poe_ninja_leaves_time_for_trade() {
+    let server = server().await;
+    Mock::given(method("GET"))
+        .and(path("/poe2/api/economy/exchange/current/overview"))
+        .and(query_param("type", "SoulCores"))
+        .respond_with(json_resp(200, "{}".into()).set_delay(Duration::from_secs(10)))
+        .mount(&server)
+        .await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let e = e.with_price_timeout(Duration::from_secs(2));
+    let item = e
+        .parse("Item Class: Socketable\nRarity: Currency\nSoul Core of Tacati\n--------\nStack Size: 1/10\n")
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 1).await;
+    let r = e.price(&item, &e.plan(&item)).await.unwrap();
+    assert_eq!(r.source, PriceSource::Trade);
+    assert!(r.notes.contains(&Note::NoNinjaPrice), "{:?}", texts(&r.notes));
 }
 
 /// A fetch response of synthetic exalted listings, each from its own seller.

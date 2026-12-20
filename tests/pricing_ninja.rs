@@ -344,6 +344,38 @@ async fn prices_older_than_two_days_are_ignored() {
 }
 
 #[tokio::test]
+async fn a_copy_older_than_two_days_waits_for_the_download() {
+    let server = MockServer::start().await;
+    overview_mock("Currency", 200, currency_body()).expect(1).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    write_disk_copy(&cache, LEAGUE, MAX_PRICE_AGE + Duration::from_secs(3600));
+    let p = cache.lookup(LEAGUE, &item("own_stackable_currency")).await.unwrap();
+    assert!(p.age() < Duration::from_secs(60), "{:?}", p.age());
+}
+
+#[tokio::test]
+async fn a_download_the_caller_gave_up_on_still_counts() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_millis(300)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let exalted = item("own_stackable_currency");
+    assert!(tokio::time::timeout(Duration::from_millis(50), cache.lookup(LEAGUE, &exalted)).await.is_err());
+    // The failure is recorded once the download ends: backing off, no second request.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let start = Instant::now();
+    assert_eq!(cache.lookup(LEAGUE, &exalted).await, None);
+    assert!(start.elapsed() < Duration::from_millis(200), "{:?}", start.elapsed());
+}
+
+#[tokio::test]
 async fn rates_of_another_league_are_used_and_labelled() {
     let server = MockServer::start().await;
     overview_mock("Currency", 503, String::new()).mount(&server).await;

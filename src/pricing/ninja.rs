@@ -25,11 +25,13 @@
 //!
 //! Caching: one overview per (league, type), kept in memory and on disk
 //! (`{cache_dir}/ninja_{league}_{type}.json`) for 1 h. A caller only waits for a download when
-//! there is no copy at all; an expired copy is returned at once and refreshed in the
-//! background. Each (league, type) has its own lock, so one slow download never holds up
-//! another type, and concurrent callers share one request. After a failure the download is
-//! retried with a backoff: 60 s, doubling per consecutive failure, at most 10 min (never more
-//! than the TTL). Item prices older than [`MAX_PRICE_AGE`] are not used.
+//! there is no usable copy (none, or one older than [`MAX_PRICE_AGE`]); an expired copy is
+//! returned at once and refreshed in the background. Each (league, type) has its own lock, so
+//! one slow download never holds up another type, and concurrent callers share one request.
+//! Downloads run in their own task, so a caller that gives up does not lose the result. After
+//! a failure the download is retried with a backoff: 60 s, doubling per consecutive failure,
+//! at most 10 min (never more than the TTL). Item prices older than [`MAX_PRICE_AGE`] are not
+//! used.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -629,12 +631,13 @@ impl NinjaCache {
     }
 
     /// The overview for (league, type). A fresh copy (memory or disk) is returned as is. An
-    /// expired copy is returned at once and a background refresh is started (unless one is
-    /// running or a failure backoff is pending). With no copy at all the caller waits for one
-    /// download (after a failure only once the backoff has passed).
+    /// expired copy up to [`MAX_PRICE_AGE`] old is returned at once and a background refresh is
+    /// started (unless one is running or a failure backoff is pending). Without such a copy the
+    /// caller waits for one download (after a failure only once the backoff has passed) and
+    /// gets the older copy, if any, when it fails.
     pub async fn overview(&self, league: &str, kind: &str) -> Option<Fetched> {
         let slot = self.slot(league, kind);
-        let mut st = slot.lock().await;
+        let mut st = slot.clone().lock_owned().await;
         if !st.disk_checked {
             st.disk_checked = true;
             st.data = self.downloader.read_disk(league, kind).await;
@@ -651,10 +654,10 @@ impl NinjaCache {
             return st.data.clone();
         }
         st.last_attempt = Some(now);
-        if let Some(stale) = st.data.clone() {
+        let (downloader, league, kind) = (self.downloader.clone(), league.to_string(), kind.to_string());
+        if let Some(stale) = st.data.clone().filter(|f| f.age() <= MAX_PRICE_AGE) {
             st.refreshing = true;
             drop(st);
-            let (downloader, league, kind) = (self.downloader.clone(), league.to_string(), kind.to_string());
             tokio::spawn(async move {
                 let result = downloader.download(&league, &kind).await;
                 let mut st = slot.lock().await;
@@ -663,9 +666,16 @@ impl NinjaCache {
             });
             return Some(stale);
         }
-        let result = self.downloader.download(league, kind).await;
-        self.downloader.store(&mut st, league, kind, result, now).await;
-        st.data.clone()
+        // The task keeps the slot locked, so other callers wait for it.
+        let download = tokio::spawn(async move {
+            let result = downloader.download(&league, &kind).await;
+            downloader.store(&mut st, &league, &kind, result, now).await;
+            st.data.clone()
+        });
+        download.await.unwrap_or_else(|e| {
+            tracing::warn!("poe.ninja download task failed: {e}");
+            None
+        })
     }
 }
 

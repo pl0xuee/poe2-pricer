@@ -419,6 +419,17 @@ impl Limiter {
         if wait.is_zero() { Decision::Ready } else { Decision::Wait(wait) }
     }
 
+    /// True when not blocked and no window has used more than half of its allowed hits.
+    pub fn at_most_half_used(&mut self, now: Instant) -> bool {
+        if self.blocked_until.is_some_and(|until| until > now) {
+            return false;
+        }
+        self.windows.iter_mut().all(|w| {
+            w.prune(now);
+            w.hits.len() * 2 <= w.allowed()
+        })
+    }
+
     /// Record a request sent at `now` in every window.
     pub fn record(&mut self, now: Instant) {
         for w in &mut self.windows {
@@ -589,6 +600,19 @@ impl RateLimiters {
         let lim = lock(&self.registry).limiters.get(policy).cloned()?;
         let guard = lim.lock().await;
         Some(guard.clone())
+    }
+
+    /// True when the policy of `kind` has used at most half of every window, so an optional
+    /// request does not crowd out the ones that follow.
+    pub async fn has_headroom(&self, kind: RequestKind) -> bool {
+        let lim = {
+            let reg = lock(&self.registry);
+            reg.by_kind.get(&kind).and_then(|p| reg.limiters.get(p).cloned())
+        };
+        match lim {
+            Some(lim) => lim.lock().await.at_most_half_used(self.clock.now()),
+            None => true,
+        }
     }
 
     /// Wait for permission to send a request of `kind`: sleeps for short waits (≤ 10 s),
@@ -1066,6 +1090,23 @@ mod tests {
             other => panic!("expected RateLimited, got {:?}", other.map(|p| p.policy().map(str::to_owned))),
         }
         assert!(clock.slept().iter().all(|d| *d <= MAX_SLEEP));
+    }
+
+    #[tokio::test]
+    async fn headroom_ends_at_half_of_a_window() {
+        let (clock, rl) = registry();
+        assert!(rl.has_headroom(RequestKind::Fetch).await);
+        // Fetch initial 10:4 → 9 allowed per 4 s: 4 hits leave headroom, 5 do not.
+        for _ in 0..4 {
+            drop(rl.acquire(RequestKind::Fetch).await.unwrap());
+        }
+        assert!(rl.has_headroom(RequestKind::Fetch).await);
+        drop(rl.acquire(RequestKind::Fetch).await.unwrap());
+        assert!(!rl.has_headroom(RequestKind::Fetch).await);
+        // Searches have their own windows.
+        assert!(rl.has_headroom(RequestKind::Search).await);
+        clock.advance(Duration::from_secs(4));
+        assert!(rl.has_headroom(RequestKind::Fetch).await);
     }
 
     #[tokio::test]

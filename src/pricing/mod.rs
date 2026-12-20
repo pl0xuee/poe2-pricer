@@ -8,7 +8,8 @@
 //!   currency; no listings. The trade link runs `plan` on the trade site.
 //! - Everything else: trade2 search with `plan`; when it finds nothing, one automatic widening
 //!   step ([`query::widen`]) and a second search; then one fetch of the first 10 ids, and a
-//!   second one of ids 10–19 when the search matched at least 20.
+//!   second one of ids 10–19 when the search matched at least 20 and the fetch rate limit is
+//!   at most half used.
 //! - Listing prices are converted with poe.ninja `Currency` rates, which are loaded alongside
 //!   the search. `display_currency = "auto"` shows exalted, switching to divine once the
 //!   estimate is worth at least one divine; "exalted" switches only at
@@ -31,7 +32,7 @@
 //!   task every hour (from a fresh league list, not the trade client's 24 h data cache), and
 //!   soon after a search error that mentions the league; poe.ninja serves its last copy while
 //!   it refreshes. A plan made for the previous league is moved to the new one. A whole check
-//!   is limited to [`PRICE_TIMEOUT`].
+//!   is limited to [`PRICE_TIMEOUT`], and poe.ninja gets at most half of it.
 //! - The trade data tables behind the parser are downloaded again (at most once per
 //!   [`CTX_REFRESH_MIN`]) when the league changes or an item has a mod no trade stat matched.
 //! - A plan edited in the details view (`QueryPlan::edited`) always searches trade, even for
@@ -60,6 +61,7 @@ use crate::model::{
 };
 use crate::parser::{ParseContext, ParseError};
 use crate::trade::client::MAX_FETCH_IDS;
+use crate::trade::ratelimit::RequestKind;
 use crate::trade::{DataKind, FetchResult, League, SearchResponse, TradeClient, TradeError};
 
 use ninja::{NinjaCache, NinjaPrice, RateTable, StaticData};
@@ -101,7 +103,8 @@ pub const PRICE_TIMEOUT: Duration = Duration::from_secs(20);
 pub const CTX_REFRESH_MIN: Duration = Duration::from_secs(3600);
 /// Cheapest listings considered for the estimate.
 pub const ESTIMATE_LISTINGS: usize = 20;
-/// A second fetch (ids 10–19) is made when the search matched at least this many listings.
+/// A second fetch (ids 10–19) is made when the search matched at least this many listings and
+/// the fetch rate limit has headroom.
 pub const SECOND_FETCH_TOTAL: u32 = 20;
 /// Listings below this fraction of the median of all considered prices are outliers.
 pub const OUTLIER_FRACTION: f64 = 0.5;
@@ -443,7 +446,7 @@ impl Engine {
         // A plan edited in the details view is an explicit trade search: poe.ninja would ignore
         // the edits and return the same price again.
         if !plan.edited
-            && let Some(np) = self.inner.ninja.lookup(&plan.league, item).await
+            && let Some(np) = self.ninja_lookup(item, &plan.league, deadline).await
         {
             return Ok(self.ninja_result(&cfg, item, plan, &np, notes));
         }
@@ -454,6 +457,19 @@ impl Engine {
             return Err(PriceError::Unsupported("no base type, name or category to search for".into()));
         }
         self.trade_price(&cfg, plan, notes, deadline).await
+    }
+
+    /// poe.ninja price for `item`, giving up after half the time left so a poe.ninja that does
+    /// not answer still leaves time for a trade search.
+    async fn ninja_lookup(&self, item: &Item, league: &str, deadline: Instant) -> Option<NinjaPrice> {
+        let budget = time_left(deadline) / 2;
+        match tokio::time::timeout(budget, self.inner.ninja.lookup(league, item)).await {
+            Ok(price) => price,
+            Err(_) => {
+                tracing::warn!("poe.ninja did not answer within {budget:?}; using trade listings");
+                None
+            }
+        }
     }
 
     fn ninja_result(
@@ -649,13 +665,16 @@ impl Engine {
         } else {
             client.fetch_within(&first, &search.id, time_left(deadline)).await
         };
+        // The second fetch is optional: it never waits and is skipped once a fetch window is
+        // half used, so it does not cost later checks their first fetch.
         if let Ok(listings) = &mut fetched
             && search.total >= SECOND_FETCH_TOTAL
+            && client.limiters().has_headroom(RequestKind::Fetch).await
         {
             let second: Vec<String> =
                 search.result.iter().skip(MAX_FETCH_IDS).take(MAX_FETCH_IDS).cloned().collect();
             if !second.is_empty() {
-                match client.fetch_within(&second, &search.id, time_left(deadline)).await {
+                match client.fetch_within(&second, &search.id, Duration::ZERO).await {
                     Ok(more) => listings.extend(more),
                     Err(e) => tracing::warn!("second fetch failed: {e}"),
                 }
