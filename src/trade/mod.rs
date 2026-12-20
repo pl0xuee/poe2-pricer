@@ -1,4 +1,4 @@
-//! GGG trade2 API client (owner: trade agent).
+//! GGG trade2 API client.
 //!
 //! Verified against the live API on 2026-12-14 (see tests/data/):
 //! ```text

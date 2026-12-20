@@ -1,4 +1,4 @@
-//! HTTP client with per-policy rate limiting and on-disk data cache (owner: trade agent).
+//! HTTP client with per-policy rate limiting and on-disk data cache.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

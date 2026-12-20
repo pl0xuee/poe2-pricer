@@ -4,11 +4,11 @@
 //! handles socket `Command`s, `UiRequest`s from the UI and pricing results. It never panics on
 //! bad input: parse/plan run under `catch_unwind`, pricing runs in its own task.
 //!
-//! Check flow (PLAN.md "Check flow"): active window must be the game (class match or title
-//! contains), otherwise the hotkey is forwarded with `sendshortcut`. Then: save clipboard
-//! (optional) → write a placeholder → `sendshortcut CTRL ALT, C` to the game → wait for item
-//! text → restore → parse → `UiEvent::Loading` (+ submap "poe2-pricer" when a UI shows the card) →
-//! price → `Result`/`Error`.
+//! Check flow (docs/ARCHITECTURE.md "Check flow"): active window must be the game (class match
+//! or title contains), otherwise the hotkey is forwarded with `sendshortcut`. Then: save
+//! clipboard (optional) → write a placeholder → `sendshortcut CTRL ALT, C` to the game → wait
+//! for item text → restore → parse → `UiEvent::Loading` (+ submap "poe2-pricer" when a UI shows
+//! the card) → price → `Result`/`Error`.
 
 use crate::config::Config;
 use crate::desktop::hypr::{self, ActiveWindow, CursorPos, Hypr, Monitor};

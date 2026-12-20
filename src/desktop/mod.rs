@@ -1,4 +1,4 @@
-//! Desktop integration (owner: desktop agent): Hyprland IPC, clipboard, unix socket,
+//! Desktop integration: Hyprland IPC, clipboard, unix socket,
 //! daemon loop, `setup` installer, CLI report formatting.
 
 pub mod clip;

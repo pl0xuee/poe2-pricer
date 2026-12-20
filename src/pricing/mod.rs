@@ -1,6 +1,4 @@
-//! Pricing (owner: pricing agent).
-//!
-//! `Engine` is the single entry point used by the CLI, daemon and UI:
+//! Pricing: `Engine` is the single entry point used by the CLI, daemon and UI:
 //! parse → plan → price. It owns the trade client, parse context and poe.ninja cache.
 //!
 //! # Price flow
@@ -275,8 +273,8 @@ impl Engine {
         Ok(item)
     }
 
-    /// Default trade query plan for an item (rules in PLAN.md "Pricing": pseudo totals,
-    /// valuable mods only, count group N−1, roll × tolerance).
+    /// Default trade query plan for an item (rules in docs/ARCHITECTURE.md "Pricing": pseudo
+    /// totals, valuable mods only, count group N−1, roll × tolerance).
     pub fn plan(&self, item: &Item) -> QueryPlan {
         let league = self.league();
         query::plan(item, &self.ctx, &self.cfg, &league)

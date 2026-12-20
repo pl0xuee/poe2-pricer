@@ -1,4 +1,4 @@
-//! Item text parser (owner: parser agent).
+//! Item text parser.
 //!
 //! `parse_item` turns clipboard text (Ctrl+C or Ctrl+Alt+C advanced copy, LF or CRLF) into an
 //! `Item` using text alone. `ParseContext::enrich` then uses trade data tables to resolve magic

@@ -1,4 +1,4 @@
-//! poe.ninja PoE2 exchange overview cache and currency conversion rates (owner: pricing agent).
+//! poe.ninja PoE2 exchange overview cache and currency conversion rates.
 //!
 //! Endpoint (verified live 2026-12-14, see tests/data/ninja_exchange_currency.json and
 //! src/pricing/testdata/ninja_exchange_uncutgems.json):

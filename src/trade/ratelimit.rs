@@ -1,4 +1,4 @@
-//! Header-driven rate limiter, one per `X-Rate-Limit-Policy` (owner: trade agent).
+//! Header-driven rate limiter, one per `X-Rate-Limit-Policy`.
 //!
 //! Before the first response for a policy, use conservative built-in rules (see trade/mod.rs).
 //! Never send a request that would exceed any window; if the required wait is short (≤ 10 s)

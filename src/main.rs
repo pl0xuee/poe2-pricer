@@ -1,4 +1,4 @@
-//! CLI entry point (owner: desktop agent).
+//! CLI entry point.
 //!
 //! Subcommands: parse, check, app, daemon, trigger, gui, setup.
 //! Exit codes: 0 ok, 1 error, 2 no item (input is not a Path of Exile 2 item).

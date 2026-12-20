@@ -1,4 +1,4 @@
-//! Section-based parser for copied item text (owner: parser agent).
+//! Section-based parser for copied item text.
 //!
 //! Input is the text POE2 puts on the clipboard for Ctrl+C ("plain") or Ctrl+Alt+C
 //! ("advanced") copies. The text is a list of sections separated by `--------` lines:

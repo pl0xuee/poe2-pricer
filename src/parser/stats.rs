@@ -1,4 +1,4 @@
-//! Mod text → trade stat id matching, and base type index (owner: parser agent).
+//! Mod text → trade stat id matching, and base type index.
 //!
 //! Matching works on *templates*: every number in a line becomes `#`, signs in front of
 //! numbers are dropped, whitespace is collapsed. Trade stat texts ("# to maximum Life",

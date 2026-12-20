@@ -1,4 +1,4 @@
-//! GTK4 UI (owner: ui agent). Compiled only with the `gui` feature.
+//! GTK4 UI. Compiled only with the `gui` feature.
 //!
 //! Contract used by the daemon:
 //!   pub fn run_overlay(cfg: Config, events: async_channel::Receiver<UiEvent>,

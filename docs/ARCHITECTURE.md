@@ -1,4 +1,7 @@
-# poe2-pricer — native POE2 price checker for Omarchy (Arch + Hyprland)
+# poe2-pricer architecture
+
+The design poe2-pricer was built from (v0.1, Omarchy: Arch + Hyprland). Details have moved on
+since; the code and its module docs are the reference.
 
 ## Goal
 
@@ -26,7 +29,7 @@ Wayland and Hyprland have proper mechanisms for every piece:
 | Position at cursor | Hyprland IPC `cursorpos` + `monitors` |
 
 Requirement: the game in **Windowed Fullscreen / borderless**. Whether the overlay shows over
-true fullscreen is verified in the M0 spike.
+true fullscreen had to be verified on a real setup first.
 
 Terms of service: one client-side copy keystroke per hotkey press and public trade data — the
 same model GGG has tolerated for Awakened PoE Trade for years. No memory reading, no process
@@ -125,7 +128,7 @@ POE2 copy text is sections separated by `--------`. Parse into:
   display, strip it before matching
 - flags: corrupted, unidentified, mirrored, unmodifiable
 
-Tier meaning (is Tier 1 the best?) is checked on real items in M1 before any scoring uses it.
+Tier meaning (is Tier 1 the best?) is checked on real items before any scoring uses it.
 
 **Stat matching:** download trade2 `data/stats`, `data/items`, `data/static` once a day, cache to
 disk. Normalize each mod line (numbers → `#`, `+#`/`#%`, "increased"/"reduced" sign flips,
@@ -146,12 +149,12 @@ important test suite; every bug report becomes a fixture.
 | Gems | trade2 search by name + level + quality |
 
 **poe.ninja:** endpoint documented on poe.ninja/docs/api as
-`/poe2/api/economy/exchange/current/overview?league=…&type=…`; confirm in M2. It exists to serve
+`/poe2/api/economy/exchange/current/overview?league=…&type=…`. It exists to serve
 poe.ninja, not third parties: one request per type per hour, descriptive User-Agent, and treat it
 as optional (if it fails, currency goes to the trade2 exchange endpoint).
 
 **trade2 search** (`POST /api/trade2/search/poe2/{league}`, then `GET /api/trade2/fetch/{ids}?query={id}`;
-paths and `realm` param verified against Exiled Exchange 2's source in M2 and kept in config so a
+paths and `realm` param verified against Exiled Exchange 2's source and kept in config so a
 change is a one-line fix):
 
 - **Rare default query** (strict queries return zero listings):
@@ -224,37 +227,12 @@ ninja_api = "https://poe.ninja/poe2/api/economy"
   line in `hyprland.conf`), the `exec-once` line, and a default config; prints every change.
   `poe2-pricer setup --uninstall` reverses it.
 
-## Milestones
-
-**M0 — Spike (half a day; decides overlay vs fallback).** Shell + a tiny GTK layer-shell window,
-with POE2 running on your machine:
-1. the bind fires while the game is focused
-2. `sendshortcut CTRL ALT, C` copies the hovered item while Ctrl is still physically held;
-   `wl-paste` sees it; raw text saved as the first fixtures
-3. the layer-shell window shows over the game (borderless, then true fullscreen) at the cursor
-4. the game keeps focus and frame rate; submap Esc closes the window without opening the game menu
-5. note the game's window class/title and whether Proton uses XWayland
-Fail on 3 or 4 → ship the fallback window first, overlay behind a flag.
-
-**M1 — Parser + `poe2-pricer parse`:** JSON output, ≥ 30 fixtures, ≥ 95 % of mods matched to stat IDs.
-
-**M2 — Pricing + `poe2-pricer check < item.txt`:** first end-to-end deliverable. poe.ninja cache,
-trade2 client, rate limiter, `wiremock` tests for 429 and header parsing, endpoints verified.
-
-**M3 — Daemon + compact overlay:** socket protocol, Hyprland IPC, clipboard, submap, overlay,
-fallback window (`poe2-pricer gui`).
-
-**M4 — Details view + packaging:** mod toggles and Search, `setup`, PKGBUILD, README.
-
-**Later:** Omarchy theming, league switcher in the overlay, price-history sparkline, check log,
-localized clients, stash-tab pricing (needs OAuth).
-
 ## Risks
 
 | Risk | Mitigation |
 |---|---|
-| Overlay hidden over fullscreen | M0; borderless; fallback window |
-| Clipboard not synced from Proton/XWayland | M0; manual paste fallback |
+| Overlay hidden over fullscreen | borderless; fallback window |
+| Clipboard not synced from Proton/XWayland | manual paste fallback |
 | trade2 endpoints change or get Cloudflare/login | endpoints in config, tolerant deserialization, "open on trade site" always available |
 | Rate-limit lockouts | per-policy limiter, Search button, cache, visible waits |
 | Mod → stat ID mismatches | daily stat refresh, fixture corpus, greyed-out unmatched mods |

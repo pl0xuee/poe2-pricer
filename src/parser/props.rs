@@ -1,6 +1,5 @@
-//! Values computed from the item properties section (owner: parser agent): weapon damage
-//! per second and armour/evasion/energy shield totals, both as shown and normalised to
-//! 20% quality.
+//! Values computed from the item properties section: weapon damage per second and
+//! armour/evasion/energy shield totals, both as shown and normalised to 20% quality.
 //!
 //! The properties already hold the totals the game computed (base × local modifiers ×
 //! quality), so DPS is just `average damage × attacks per second`. Quality is a separate
