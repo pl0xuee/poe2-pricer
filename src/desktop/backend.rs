@@ -17,6 +17,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+pub mod x11;
+
 /// Boxed future returned by the backend traits (they are used as trait objects).
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -107,6 +109,15 @@ pub trait Keys: Send + Sync {
     }
 }
 
+/// What the clipboard holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipContent {
+    Empty,
+    Text(String),
+    /// Something that is not text (an image, files).
+    Other,
+}
+
 /// The text clipboard.
 pub trait Clipboard: Send + Sync {
     /// Current text; `Ok(None)` when the clipboard is empty or holds no text.
@@ -126,6 +137,16 @@ pub trait Clipboard: Send + Sync {
     fn wait_for_item<'a>(&'a self, header: &'a str) -> BoxFuture<'a, BackendResult<Option<String>>> {
         let _ = header;
         unsupported()
+    }
+    /// What the clipboard holds. The default can't see non-text content and reports it as
+    /// empty.
+    fn content(&self) -> BoxFuture<'_, BackendResult<ClipContent>> {
+        Box::pin(async move {
+            Ok(match self.read().await? {
+                Some(text) => ClipContent::Text(text),
+                None => ClipContent::Empty,
+            })
+        })
     }
     /// Every new clipboard text from now on; None when the clipboard can't be watched.
     fn watch(&self) -> Option<mpsc::Receiver<String>> {
@@ -356,6 +377,7 @@ mod tests {
         assert_eq!(b.pointer.anchor().await, None);
         assert_eq!(b.keys.send(&copy_combo(), &WindowRef::None).await, Err(BackendError::Unsupported));
         assert_eq!(b.clipboard.read().await, Err(BackendError::Unsupported));
+        assert_eq!(b.clipboard.content().await, Err(BackendError::Unsupported));
         assert_eq!(b.clipboard.wait_for_item("Item Class:").await, Err(BackendError::Unsupported));
         assert!(b.clipboard.watch().is_none());
         assert_eq!(b.modal.set(Mode::Card).await, Err(BackendError::Unsupported));
