@@ -223,11 +223,15 @@ pub fn is_important_note(note: &Note) -> bool {
         | Note::FetchFailed { .. }
         | Note::NoRates { .. }
         | Note::PartialRates(_)
+        | Note::RatesFromLeague { .. }
         | Note::Stale { .. }
         | Note::Other(_) => true,
         Note::Widened { .. }
         | Note::OutliersDropped(_)
         | Note::FewListings(_)
+        | Note::PartialMatch { .. }
+        | Note::FewSellers(_)
+        | Note::WideSpread
         | Note::LowVolume
         | Note::StackTotal { .. }
         | Note::NinjaSource { .. }

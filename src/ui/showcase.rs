@@ -101,6 +101,7 @@ fn explicit(text: &str, stat_id: &str, tier: u32) -> ItemMod {
         affix: None,
         name: None,
         tier: Some(tier),
+        header: None,
         text: text.into(),
         values: vec![],
         ranges: vec![],

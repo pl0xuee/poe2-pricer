@@ -109,7 +109,7 @@ impl Overlay {
                 }),
                 on_retry: Box::new(move |_, _| {
                     if let Some(o) = w5.upgrade() {
-                        send_request(&o.requests, UiRequest::Retry);
+                        send_request(&o.requests, UiRequest::Retry { origin: Origin::Overlay });
                         o.refit();
                     }
                 }),
