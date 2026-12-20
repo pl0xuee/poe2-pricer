@@ -31,6 +31,8 @@ pub(crate) enum CardKind {
     Toast,
 }
 
+type RetryFn = dyn Fn(&Item, Option<&QueryPlan>);
+
 /// Actions the card cannot perform itself; the owner (overlay or window) decides.
 pub(crate) struct CardCallbacks {
     /// "Details" button clicked.
@@ -41,8 +43,8 @@ pub(crate) struct CardCallbacks {
     pub on_open_search: Box<dyn Fn(Box<QueryPlan>)>,
     /// "Search" clicked with a valid edited plan.
     pub on_search: Box<dyn Fn(Box<Item>, Box<QueryPlan>)>,
-    /// "Retry" clicked on an error.
-    pub on_retry: Box<dyn Fn()>,
+    /// "Retry" clicked on an error, with the shown item and the plan of its last result.
+    pub on_retry: Box<RetryFn>,
 }
 
 thread_local! {
@@ -669,6 +671,7 @@ impl Card {
         let result = self.state.borrow().result.clone();
         if let Some(result) = result {
             self.render_result(&result);
+            self.sync();
         }
     }
 
@@ -729,6 +732,12 @@ impl Card {
         (self.result_box.clone(), self.dirty_hint.clone(), self.hints.clone())
     }
 
+    /// Notes box for the display smoke test.
+    #[cfg(all(test, poe2_pricer_display_tests))]
+    pub(super) fn test_notes(&self) -> gtk::Box {
+        self.notes.clone()
+    }
+
     /// Max entries of the filter rows, for the display smoke test.
     #[cfg(all(test, poe2_pricer_display_tests))]
     pub(super) fn test_max_entries(&self) -> Vec<gtk::Entry> {
@@ -753,9 +762,17 @@ impl Card {
         )
     }
 
-    /// True when the editor can be shown (a result with a plan is loaded).
-    pub fn has_plan(&self) -> bool {
+    /// A plan is loaded, for the display smoke test.
+    #[cfg(all(test, poe2_pricer_display_tests))]
+    pub(super) fn has_plan(&self) -> bool {
         self.state.borrow().plan.is_some()
+    }
+
+    /// True when the card shows a result whose details can be opened. An error keeps the
+    /// plan of the result before it, but the details only open from the result itself.
+    pub fn can_open_details(&self) -> bool {
+        let st = self.state.borrow();
+        st.kind == CardKind::Result && st.plan.is_some()
     }
 
     /// Same item as the one on the card (compared by its copied text).
@@ -871,7 +888,7 @@ impl Card {
             st.searching = false;
             st.retryable = logic::is_retryable(kind);
         }
-        let (title, second) = logic::error_lines(kind, message, detail);
+        let (title, second) = logic::error_lines(kind, message, detail, retry_after_s);
         self.message.set_text(&title);
         let rate_limited = kind == ErrorKind::RateLimited;
         self.message.remove_css_class(if rate_limited { "error-text" } else { "warning" });
@@ -1119,7 +1136,7 @@ impl Card {
                 self.trend.append(&sparkline(t));
             }
             self.trend.append(&word(&text, &["trend-change", logic::trend_class(t), "num"]));
-            if let Some(volume) = logic::volume_text(t) {
+            if let Some(volume) = result.estimate.as_ref().and_then(|e| logic::volume_text(t, &e.currency)) {
                 self.trend.append(&word(&volume, &["muted", "small"]));
             }
         }
@@ -1462,16 +1479,20 @@ impl Card {
     }
 
     fn on_retry_clicked(&self) {
-        {
+        let (item, plan) = {
             let mut st = self.state.borrow_mut();
             if st.searching || st.lock_s > 0 {
                 return;
             }
+            let Some(item) = st.item.clone() else {
+                return;
+            };
             st.searching = true;
-        }
+            (item, st.plan.clone())
+        };
         self.update_buttons();
         self.on_edit();
         self.sync();
-        (self.callbacks.on_retry)();
+        (self.callbacks.on_retry)(&item, plan.as_ref());
     }
 }

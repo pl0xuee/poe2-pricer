@@ -17,6 +17,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 
 use super::card::{Card, CardCallbacks, CardKind};
 use super::overlay::Overlay;
+use super::window::PasteWindow;
 use crate::config::Config;
 use crate::desktop::backend::{Capabilities, OverlayKind};
 use crate::model::*;
@@ -158,7 +159,7 @@ fn card_editor_flow() {
         on_open_url: Box::new(|_| {}),
         on_open_search: Box::new(|_| {}),
         on_search: Box::new(move |_, p| s.borrow_mut().push(*p)),
-        on_retry: Box::new(|| {}),
+        on_retry: Box::new(|_, _| {}),
     });
     let win = gtk::Window::new();
     win.set_child(Some(&card.root));
@@ -239,7 +240,7 @@ fn card_count_flow() {
         on_open_url: Box::new(|_| {}),
         on_open_search: Box::new(|_| {}),
         on_search: Box::new(move |_, p| s.borrow_mut().push(*p)),
-        on_retry: Box::new(|| {}),
+        on_retry: Box::new(|_, _| {}),
     });
     let win = gtk::Window::new();
     win.set_child(Some(&card.root));
@@ -314,7 +315,7 @@ fn card_states_flow() {
         on_open_url: Box::new(move |url| o.borrow_mut().push(url)),
         on_open_search: Box::new(move |p| os.borrow_mut().push(*p)),
         on_search: Box::new(move |_, p| s.borrow_mut().push(*p)),
-        on_retry: Box::new(move || r.set(r.get() + 1)),
+        on_retry: Box::new(move |_, _| r.set(r.get() + 1)),
     });
     let win = gtk::Window::new();
     win.add_css_class("poe2-pricer-overlay");
@@ -364,9 +365,28 @@ fn card_states_flow() {
     card.show_error(ErrorKind::Api, "trade API error 2: Invalid query", None, None);
     assert!(!retry.is_visible());
 
-    card.show_result(&it, &plan(), &result());
+    // Minor notes stay details-only, also after the icons arrive and the result re-renders.
+    let mut noted = result();
+    noted.notes.push(Note::OutliersDropped(1));
+    card.show_result(&it, &plan(), &noted);
     assert!(!retry.is_visible());
+    let notes = card.test_notes();
+    let visible_notes = || {
+        let mut shown = Vec::new();
+        let mut child = notes.first_child();
+        while let Some(c) = child {
+            if c.is_visible() {
+                shown.push(c.css_classes().iter().any(|n| n == "note-minor"));
+            }
+            child = c.next_sibling();
+        }
+        shown
+    };
+    assert_eq!(visible_notes(), vec![false], "only the important note on the compact card");
+    card.icons_ready();
+    assert_eq!(visible_notes(), vec![false], "icons_ready keeps the minor note hidden");
     card.set_details(true);
+    assert_eq!(visible_notes(), vec![false, true]);
     pump(200);
     let (search, entries, _, _, _, _) = card.test_widgets();
     let focus = GtkWindowExt::focus(&win).expect("a focused widget");
@@ -402,6 +422,10 @@ fn card_states_flow() {
     card.show_result(&it, &plan(), &r);
     assert!(!result_box.has_css_class("stale"));
     assert!(!dirty.is_visible(), "the editor matches the new result");
+    assert!(card.can_open_details());
+    card.set_details(false);
+    card.show_error(ErrorKind::Network, "no connection", None, None);
+    assert!(card.has_plan() && !card.can_open_details(), "no details under an error");
     win.destroy();
     pump(50);
 }
@@ -452,6 +476,10 @@ fn overlay_capabilities_flow() {
         } else {
             shot("30_plain_window");
         }
+        assert!(o.enter_opens_details());
+        card.test_trade_button().grab_focus();
+        assert!(!o.enter_opens_details(), "Enter goes to the focused button");
+        GtkWindowExt::set_focus(&win, None::<&gtk::Widget>);
         o.handle(UiEvent::ShowDetails);
         pump(300);
         assert_eq!(hints.text(), "Ctrl+Enter search · Esc close");
@@ -829,6 +857,63 @@ fn window_flow() {
     feeder.join().expect("feeder thread");
 }
 
+/// Retry in the paste window asks again for its own item, never with the origin-less
+/// `Retry` the overlay sends.
+fn window_retry_flow() {
+    let app =
+        gtk::Application::new(Some("dev.poe2-pricer.SmokeRetry"), gtk::gio::ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk::gio::Cancellable>).expect("register app");
+    let (rq_tx, rq_rx) = async_channel::unbounded::<UiRequest>();
+    let w = PasteWindow::new(&app, rq_tx);
+    let (_, _, _, retry) = w.test_card().test_error_widgets();
+    let network = || UiEvent::Error {
+        message: "no connection".into(),
+        retry_after_s: None,
+        kind: ErrorKind::Network,
+        detail: None,
+        origin: Origin::Window,
+    };
+
+    let it = Box::new(item("raw-window"));
+    w.handle(UiEvent::Loading { item: it.clone(), anchor: None, seq: 1, origin: Origin::Window });
+    w.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+        origin: Origin::Window,
+    });
+    w.handle(network());
+    retry.emit_clicked();
+    match rq_rx.try_recv() {
+        Ok(UiRequest::Search { item, plan: p, origin }) => {
+            assert_eq!(item.raw, "raw-window");
+            assert_eq!(*p, plan());
+            assert_eq!(origin, Origin::Window);
+        }
+        other => panic!("expected a Search, got {other:?}"),
+    }
+
+    // Failed before any result: no plan yet, so the text is checked again.
+    w.handle(UiEvent::Loading {
+        item: Box::new(item("raw-other")),
+        anchor: None,
+        seq: 2,
+        origin: Origin::Window,
+    });
+    w.handle(network());
+    retry.emit_clicked();
+    match rq_rx.try_recv() {
+        Ok(UiRequest::CheckText { text, origin }) => {
+            assert_eq!(text, "raw-other");
+            assert_eq!(origin, Origin::Window);
+        }
+        other => panic!("expected a CheckText, got {other:?}"),
+    }
+    assert!(rq_rx.try_recv().is_err());
+    w.window.destroy();
+    pump(50);
+}
+
 #[test]
 #[ignore = "needs a Wayland compositor with layer-shell"]
 fn display_smoke() {
@@ -841,4 +926,5 @@ fn display_smoke() {
     overlay_direct_flow();
     overlay_flow();
     window_flow();
+    window_retry_flow();
 }

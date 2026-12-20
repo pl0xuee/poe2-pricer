@@ -107,7 +107,7 @@ impl Overlay {
                         o.refit();
                     }
                 }),
-                on_retry: Box::new(move || {
+                on_retry: Box::new(move |_, _| {
                     if let Some(o) = w5.upgrade() {
                         send_request(&o.requests, UiRequest::Retry);
                         o.refit();
@@ -151,7 +151,8 @@ impl Overlay {
 
         // Escape works whenever the window has keyboard focus (details mode, a clicked card
         // without modal keys, or a plain window). Capture phase so entries can't swallow it.
-        // Enter opens details from the compact card, where the backend binds no keys.
+        // Enter opens details from the compact card, where the backend binds no keys, unless
+        // a focused button should get it.
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&overlay);
@@ -164,11 +165,7 @@ impl Overlay {
                 o.close(true);
                 return glib::Propagation::Stop;
             }
-            if enter
-                && !state.contains(gdk::ModifierType::CONTROL_MASK)
-                && !o.details.get()
-                && o.card.has_plan()
-            {
+            if enter && !state.contains(gdk::ModifierType::CONTROL_MASK) && o.enter_opens_details() {
                 o.showing.borrow_mut().reopen();
                 o.enter_details();
                 return glib::Propagation::Stop;
@@ -282,7 +279,7 @@ impl Overlay {
                 self.arm_timer(TOAST_TIMEOUT_S);
             }
             UiEvent::ShowDetails => {
-                if self.card.has_plan() {
+                if self.details.get() || self.card.can_open_details() {
                     self.showing.borrow_mut().reopen();
                     self.enter_details();
                 } else if self.card.kind() == CardKind::Loading {
@@ -472,7 +469,7 @@ impl Overlay {
     }
 
     fn update_hints(&self) {
-        let hints = logic::key_hints(&self.caps.borrow(), self.details.get(), self.card.has_plan());
+        let hints = logic::key_hints(&self.caps.borrow(), self.details.get(), self.card.can_open_details());
         self.card.set_hints(Some(hints));
     }
 
@@ -488,6 +485,13 @@ impl Overlay {
             self.hovered.set(false);
             self.window.present();
         }
+    }
+
+    /// Enter on the compact card opens the details, unless a focused button should get it.
+    pub(super) fn enter_opens_details(&self) -> bool {
+        let on_button = GtkWindowExt::focus(&self.window)
+            .is_some_and(|w| w.ancestor(gtk::Button::static_type()).is_some());
+        !self.details.get() && !on_button && self.card.can_open_details()
     }
 
     fn enter_details(self: &Rc<Self>) {

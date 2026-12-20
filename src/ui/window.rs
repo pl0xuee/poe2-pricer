@@ -32,7 +32,18 @@ impl PasteWindow {
             on_search: Box::new(move |item, plan| {
                 send_request(&r2, UiRequest::Search { item, plan, origin: Origin::Window })
             }),
-            on_retry: Box::new(move || send_request(&r4, UiRequest::Retry)),
+            // `Retry` carries no origin, so ask again for this window's own item.
+            on_retry: Box::new(move |item, plan| {
+                let request = match plan {
+                    Some(plan) => UiRequest::Search {
+                        item: Box::new(item.clone()),
+                        plan: Box::new(plan.clone()),
+                        origin: Origin::Window,
+                    },
+                    None => UiRequest::CheckText { text: item.raw.clone(), origin: Origin::Window },
+                };
+                send_request(&r4, request);
+            }),
         });
 
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -118,6 +129,12 @@ impl PasteWindow {
         text.add_controller(keys);
 
         Rc::new(PasteWindow { window, card })
+    }
+
+    /// The card, for the display smoke test.
+    #[cfg(all(test, poe2_pricer_display_tests))]
+    pub(super) fn test_card(&self) -> Rc<Card> {
+        self.card.clone()
     }
 
     pub fn handle(&self, event: UiEvent) {

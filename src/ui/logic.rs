@@ -164,8 +164,12 @@ pub fn format_normalized(listed: &Price, normalized: Option<&Price>) -> Option<S
     Some(format!("≈{}", format_price(n)))
 }
 
-/// "The text" for a lowercase note or error message shown on its own line.
+/// "The text" for a lowercase note or error message shown on its own line. The site name
+/// "poe.ninja" keeps its lowercase spelling.
 pub fn capitalize(text: &str) -> String {
+    if text.starts_with("poe.ninja") {
+        return text.to_string();
+    }
     let mut chars = text.chars();
     match chars.next() {
         Some(c) => c.to_uppercase().chain(chars).collect(),
@@ -276,10 +280,11 @@ pub fn trend_class(trend: &Trend) -> &'static str {
     }
 }
 
-/// "Volume 275" for a trend with a known volume.
-pub fn volume_text(trend: &Trend) -> Option<String> {
+/// "41385 ex traded" for a trend with a known volume. The volume is the traded value in
+/// `currency`, the currency of the estimate.
+pub fn volume_text(trend: &Trend, currency: &str) -> Option<String> {
     let v = trend.volume.filter(|v| v.is_finite() && *v >= 0.0)?;
-    Some(format!("Volume {}", format_amount(v)))
+    Some(format!("{} traded", format_price(&Price { amount: v, currency: currency.to_string() })))
 }
 
 /// Trend points scaled into a `w` × `h` box (y grows downwards), skipping missing points.
@@ -316,11 +321,16 @@ pub fn seller_status(listing: &Listing) -> Option<(&'static str, &'static str)> 
 // Errors and hints
 // ---------------------------------------------------------------------------------------------
 
-/// Title and muted second line of an error card. A rate limit shows only its title (the
-/// countdown says the rest); without a detail the message becomes the second line, unless
-/// the error has no category of its own.
-pub fn error_lines(kind: ErrorKind, message: &str, detail: Option<&str>) -> (String, Option<String>) {
-    if kind == ErrorKind::RateLimited {
+/// Title and muted second line of an error card. A rate limit with a known wait shows only
+/// its title (the countdown says the rest); without a detail the message becomes the second
+/// line, unless the error has no category of its own.
+pub fn error_lines(
+    kind: ErrorKind,
+    message: &str,
+    detail: Option<&str>,
+    retry_after_s: Option<u64>,
+) -> (String, Option<String>) {
+    if kind == ErrorKind::RateLimited && retry_after_s.is_some_and(|s| s > 0) {
         return (kind.to_string(), None);
     }
     let title = kind.to_string();
@@ -1501,7 +1511,7 @@ mod tests {
         r.source = PriceSource::Ninja;
         r.notes = vec![Note::NinjaSource { overview: "Currency".into() }];
         assert_eq!(meta_text(&r), "poe.ninja");
-        assert_eq!(meta_tooltip(&r).as_deref(), Some("Poe.ninja exchange (Currency)"));
+        assert_eq!(meta_tooltip(&r).as_deref(), Some("poe.ninja exchange (Currency)"));
         assert_eq!(meta_tooltip(&result(Some(3))), None);
     }
 
@@ -1543,6 +1553,7 @@ mod tests {
         assert_eq!(stack_total(&result(None)), None);
         assert_eq!(capitalize(""), "");
         assert_eq!(capitalize("élan"), "Élan");
+        assert_eq!(capitalize("poe.ninja has no price"), "poe.ninja has no price");
     }
 
     #[test]
@@ -1559,8 +1570,9 @@ mod tests {
         assert_eq!(trend_class(&t(259.1, None)), "trend-up");
         assert_eq!(trend_class(&t(-4.4, None)), "trend-down");
         assert_eq!(trend_class(&t(0.3, None)), "trend-flat");
-        assert_eq!(volume_text(&t(1.0, Some(274.8))).as_deref(), Some("Volume 275"));
-        assert_eq!(volume_text(&t(1.0, None)), None);
+        assert_eq!(volume_text(&t(1.0, Some(41384.9)), "exalted").as_deref(), Some("41385 ex traded"));
+        assert_eq!(volume_text(&t(1.0, Some(2.75)), "divine").as_deref(), Some("2.75 div traded"));
+        assert_eq!(volume_text(&t(1.0, None), "exalted"), None);
 
         let pts = sparkline_points(&t(0.0, None).points, 60.0, 20.0);
         assert_eq!(pts.len(), 4);
@@ -1592,10 +1604,18 @@ mod tests {
 
     #[test]
     fn error_titles_and_details() {
-        let lines = |k, m: &str, d: Option<&str>| error_lines(k, m, d);
+        let lines = |k, m: &str, d: Option<&str>| error_lines(k, m, d, None);
         assert_eq!(
-            lines(ErrorKind::RateLimited, "rate limited, retry in 12s", None),
+            error_lines(ErrorKind::RateLimited, "rate limited, retry in 12s", None, Some(12)),
             ("Rate limited".into(), None)
+        );
+        assert_eq!(
+            lines(ErrorKind::RateLimited, "rate limited by the trade site", None),
+            ("Rate limited".into(), Some("Rate limited by the trade site".into()))
+        );
+        assert_eq!(
+            error_lines(ErrorKind::RateLimited, "rate limited", Some("try again in a minute"), Some(0)),
+            ("Rate limited".into(), Some("Try again in a minute".into()))
         );
         assert_eq!(
             lines(ErrorKind::Api, "trade API error 2: Invalid query", None),

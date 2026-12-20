@@ -134,7 +134,7 @@ fn card(it: &Item, p: &QueryPlan, r: &PriceResult, details: bool) -> Rc<Card> {
         on_open_url: Box::new(|_| {}),
         on_open_search: Box::new(|_| {}),
         on_search: Box::new(|_, _| {}),
-        on_retry: Box::new(|| {}),
+        on_retry: Box::new(|_, _| {}),
     });
     c.show_result(it, p, r);
     if details {
@@ -232,7 +232,8 @@ fn cards() -> Vec<Rc<Card>> {
         trend: Some(Trend {
             change_pct: 259.1,
             points: vec![None, None, None, Some(0.0), Some(56.18), Some(202.2), Some(259.1)],
-            volume: Some(274.8),
+            // The fixture's 274.8 div at 150.6 ex each.
+            volume: Some(274.8 * 150.6),
         }),
         data_age_s: None,
     };
