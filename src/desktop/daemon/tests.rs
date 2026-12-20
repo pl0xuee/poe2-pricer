@@ -795,6 +795,79 @@ async fn check_text_command_and_window_request() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn window_checks_leave_the_overlay_alone() {
+    // App window on Hyprland: no submap (it would swallow Esc and every other bind while
+    // nothing is shown), no card state.
+    let d = FakeDesktop::with(Some(game()), None, None);
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into(), origin: Origin::Window }).await;
+    core.pump().await;
+    let ev = drain(&rx);
+    assert!(
+        matches!(
+            ev.as_slice(),
+            [UiEvent::Loading { origin: Origin::Window, .. }, UiEvent::Result { origin: Origin::Window, .. }]
+        ),
+        "{ev:?}"
+    );
+    assert!(core.shown.is_none());
+
+    let item = Box::new(item_for(ITEM_TEXT_2));
+    let plan = Box::new(plan_for(&item));
+    core.handle_request(UiRequest::Search { item, plan, origin: Origin::Window }).await;
+    core.pump().await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Result { origin: Origin::Window, .. }]));
+    assert!(core.shown.is_none());
+    assert!(!d.calls().iter().any(|c| c.starts_with("submap")), "{:?}", d.calls());
+
+    // Ctrl+Alt+D in the game then prices the hovered item instead of opening an empty card.
+    d.0.lock().unwrap().on_copy = Some(ITEM_TEXT.into());
+    command(&mut core, details()).await;
+    assert!(matches!(
+        drain(&rx).as_slice(),
+        [UiEvent::Loading { origin: Origin::Overlay, .. }, UiEvent::ShowDetails]
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn window_check_keeps_the_open_card_closable() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    command(&mut core, check()).await;
+    let seq = match drain(&rx).as_slice() {
+        [UiEvent::Loading { seq, .. }] => *seq,
+        other => panic!("{other:?}"),
+    };
+    core.handle_request(UiRequest::CheckText { text: ITEM_TEXT_2.into(), origin: Origin::Window }).await;
+    assert!(core.shown.is_some());
+    core.handle_request(UiRequest::Closed { seq }).await;
+    assert!(core.shown.is_none());
+    assert_eq!(d.calls().last().unwrap(), "submap reset");
+}
+
+#[tokio::test(start_paused = true)]
+async fn window_check_failures_go_to_the_window() {
+    let d = FakeDesktop::with(Some(game()), None, None);
+    let (tx, rx) = async_channel::unbounded();
+    let mut core: TestCore = Core::new(Config::default(), Some(d.clone()), tx);
+    core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into(), origin: Origin::Window }).await;
+    match drain(&rx).as_slice() {
+        [UiEvent::Error { message, kind: ErrorKind::NotReady, origin: Origin::Window, .. }] => {
+            assert!(message.contains("still loading"))
+        }
+        other => panic!("{other:?}"),
+    }
+
+    core.on_engine(EngineStatus::Ready(FakePricer { delay: Duration::ZERO, mode: Mode::Ok }));
+    core.handle_request(UiRequest::CheckText { text: "hello".into(), origin: Origin::Window }).await;
+    assert!(matches!(
+        drain(&rx).as_slice(),
+        [UiEvent::Error { kind: ErrorKind::Unsupported, origin: Origin::Window, .. }]
+    ));
+    assert!(d.calls().is_empty(), "{:?}", d.calls());
+}
+
+#[tokio::test(start_paused = true)]
 async fn search_request_reprices() {
     let (mut core, rx) = setup(Config::default(), None, PriceMode::Ok, 0);
     let item = Box::new(item_for(ITEM_TEXT_2));

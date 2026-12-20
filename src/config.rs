@@ -4,8 +4,9 @@
 
 use crate::desktop::backend::DesktopKind;
 use crate::pricing::query::STATUS_OPTIONS;
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Values of `display_currency`.
 pub const DISPLAY_CURRENCIES: &[&str] = &["auto", "exalted", "divine", "chaos"];
@@ -187,6 +188,40 @@ impl Config {
         }
     }
 
+    /// Write the keys whose values differ between `base` and this config to the file at
+    /// `path` and return the config the file then holds. Other keys, including ones edited
+    /// in the file since `base` was loaded, and the user's comments and layout stay. A
+    /// missing file starts from the commented default config. The file is replaced
+    /// atomically, and only when the result is a valid config.
+    pub fn save_changes(&self, base: &Config, path: &Path) -> anyhow::Result<Config> {
+        self.validate().map_err(anyhow::Error::msg)?;
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        let file = text.clone().unwrap_or_else(crate::desktop::setup::default_config_toml);
+        let cannot = |e: String| anyhow::anyhow!("cannot update {}: {e}", path.display());
+        let edited = self.edit_toml(base, &file).map_err(cannot)?;
+        let (saved, _) = Config::from_toml(&edited).map_err(cannot)?;
+        if text.as_deref() != Some(edited.as_str()) {
+            crate::desktop::setup::write_file(path, &edited)?;
+        }
+        Ok(saved)
+    }
+
+    /// `text` (a config file) with every key whose value differs between `base` and this
+    /// config set to this config's value. Comments, order and formatting of the rest are
+    /// kept.
+    pub fn edit_toml(&self, base: &Config, text: &str) -> Result<String, String> {
+        let mut doc: toml_edit::DocumentMut =
+            text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+        let old = toml::Table::try_from(base).map_err(|e| e.to_string())?;
+        let new = toml::Table::try_from(self).map_err(|e| e.to_string())?;
+        set_changed(doc.as_table_mut(), &old, &new)?;
+        Ok(doc.to_string())
+    }
+
     /// User-Agent header for API requests.
     pub fn user_agent(&self) -> String {
         let v = env!("CARGO_PKG_VERSION");
@@ -210,6 +245,49 @@ fn unknown_keys(table: &toml::Table, known: &toml::Table, prefix: &str, warnings
             _ => {}
         }
     }
+}
+
+/// Set each key of `new` whose value differs from `old` in `table`. A replaced value keeps
+/// its surrounding whitespace and trailing comment.
+fn set_changed(
+    table: &mut dyn toml_edit::TableLike,
+    old: &toml::Table,
+    new: &toml::Table,
+) -> Result<(), String> {
+    for (key, value) in new {
+        if old.get(key) == Some(value) {
+            continue;
+        }
+        if let toml::Value::Table(sub) = value {
+            let empty = toml::Table::new();
+            let old_sub = match old.get(key) {
+                Some(toml::Value::Table(t)) => t,
+                _ => &empty,
+            };
+            if table.get(key).is_none() {
+                table.insert(key, toml_edit::table());
+            }
+            let sub_table = table
+                .get_mut(key)
+                .and_then(|i| i.as_table_like_mut())
+                .ok_or_else(|| format!("{key} is not a table"))?;
+            set_changed(sub_table, old_sub, sub)?;
+            continue;
+        }
+        let new_value: toml_edit::Value =
+            value.to_string().parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+        match table.get_mut(key).and_then(|i| i.as_value_mut()) {
+            Some(slot) => {
+                let decor = slot.decor().clone();
+                *slot = new_value;
+                *slot.decor_mut() = decor;
+            }
+            None => {
+                table.insert(key, toml_edit::Item::Value(new_value));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -272,5 +350,74 @@ mod tests {
         assert_eq!(c.trigger_mode(DesktopKind::Gnome), TriggerMode::Copy);
         let hotkey = Config { trigger_mode: "hotkey".into(), ..Config::default() };
         assert_eq!(hotkey.trigger_mode(DesktopKind::Gnome), TriggerMode::Hotkey);
+    }
+
+    #[test]
+    fn edit_keeps_comments_and_untouched_keys() {
+        let text = "# my settings\nleague = \"Standard\" # trade league\n\n# prices\ndisplay_currency = \"Divine\"\nroll_tolerance = 0.85\n\n[endpoints]\n# where\nrealm = \"poe2\"\n";
+        let (base, _) = Config::from_toml(text).unwrap();
+        let mut cfg = base.clone();
+        assert_eq!(cfg.edit_toml(&base, text).unwrap(), text, "no change, same text");
+
+        cfg.league = "Hardcore".into();
+        cfg.overlay_timeout_s = 12;
+        cfg.endpoints.realm = "pc".into();
+        let edited = cfg.edit_toml(&base, text).unwrap();
+        assert_eq!(
+            edited,
+            "# my settings\nleague = \"Hardcore\" # trade league\n\n# prices\ndisplay_currency = \"Divine\"\nroll_tolerance = 0.85\noverlay_timeout_s = 12\n\n[endpoints]\n# where\nrealm = \"pc\"\n"
+        );
+        assert_eq!(Config::from_toml(&edited).unwrap().0, cfg);
+    }
+
+    #[test]
+    fn edit_default_file_round_trips() {
+        let text = crate::desktop::setup::default_config_toml();
+        let cfg = Config { restore_clipboard: true, roll_tolerance: 0.8, ..Config::default() };
+        let edited = cfg.edit_toml(&Config::default(), &text).unwrap();
+        assert_eq!(Config::from_toml(&edited).unwrap(), (cfg, Vec::new()));
+        let changed: Vec<&str> = edited.lines().filter(|l| !text.lines().any(|t| t == *l)).collect();
+        assert_eq!(changed, vec!["roll_tolerance = 0.8", "restore_clipboard = true"]);
+        assert_eq!(
+            edited.lines().filter(|l| l.starts_with('#')).count(),
+            text.lines().filter(|l| l.starts_with('#')).count()
+        );
+    }
+
+    #[test]
+    fn save_writes_only_valid_configs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("poe2-pricer").join("config.toml");
+        let base = Config::default();
+        let cfg = Config { league: "Standard".into(), ..Config::default() };
+        assert_eq!(cfg.save_changes(&base, &path).unwrap(), cfg);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# poe2-pricer configuration."), "{text}");
+        assert_eq!(Config::load_from(&path).unwrap(), cfg);
+
+        let bad = Config { listing_status: "instant".into(), ..cfg.clone() };
+        assert!(bad.save_changes(&cfg, &path).unwrap_err().to_string().contains("listing_status"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+        std::fs::write(&path, "league = [").unwrap();
+        assert!(cfg.save_changes(&base, &path).is_err(), "a broken file is not overwritten");
+    }
+
+    #[test]
+    fn save_keeps_keys_edited_in_the_file_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "league = \"Standard\"\n").unwrap();
+        let base = Config::load_from(&path).unwrap();
+        std::fs::write(&path, "league = \"Standard\"\nbackend = \"sway\"\nlisting_status = \"any\"\n")
+            .unwrap();
+
+        let form = Config { roll_tolerance: 0.7, ..base.clone() };
+        let saved = form.save_changes(&base, &path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "league = \"Standard\"\nbackend = \"sway\"\nlisting_status = \"any\"\nroll_tolerance = 0.7\n"
+        );
+        assert_eq!(saved, Config { backend: "sway".into(), listing_status: "any".into(), ..form });
     }
 }

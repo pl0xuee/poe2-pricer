@@ -9,10 +9,13 @@
 //!     Fallback paste window, same protocol (sends UiRequest::CheckText).
 //!   pub fn run_app(...same...) -> anyhow::Result<()>
 //!     The overlay plus the `poe2-pricer app` window; returns when that window is closed.
+//!   pub fn run_config_error(path: &Path, error: &str) -> anyhow::Result<Option<Config>>
+//!     Window for an invalid config.toml; returns the config once it loads.
 //!
 //! Layout: `logic` is display-independent (formatting, placement, plan editing) and unit
-//! tested; `card` is the result widget shared by `overlay` (layer-shell card) and `window`
-//! (paste window). `x11_popup` turns the overlay window into an X11 popup on Xorg sessions.
+//! tested; `card` is the result widget shared by `overlay` (layer-shell card), `window`
+//! (paste window) and `app` (the app window's recent checks). `x11_popup` turns the overlay
+//! window into an X11 popup on Xorg sessions.
 
 // `poe2_pricer_display_tests` gates the display smoke test (smoke.rs).
 #![allow(unexpected_cfgs)]
@@ -45,6 +48,7 @@ const WINDOW_APP_ID: &str = "dev.poe2-pricer.Window";
 /// Also `StartupWMClass` of the desktop entry (`setup::desktop_entry`).
 const APP_APP_ID: &str = "dev.poe2-pricer.App";
 const STYLE: &str = include_str!("style.css");
+const APP_STYLE: &str = include_str!("app.css");
 
 /// Send a request to the core without blocking the GTK main loop. If a bounded channel is
 /// full the send is finished asynchronously; a closed channel is only logged.
@@ -73,13 +77,15 @@ fn load_css() {
     };
     // The card is always dark; make entries/buttons/checks match it.
     gtk::Settings::for_display(&display).set_gtk_application_prefer_dark_theme(true);
-    let provider = gtk::CssProvider::new();
-    provider.load_from_data(STYLE);
-    gtk::style_context_add_provider_for_display(
-        &display,
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
+    for style in [STYLE, APP_STYLE] {
+        let provider = gtk::CssProvider::new();
+        provider.load_from_data(style);
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
 }
 
 /// Initialize GTK ourselves so a missing display is an error instead of GTK exiting the
@@ -141,51 +147,77 @@ fn run_overlay_app(
     init_gtk()?;
     let id = if with_window { APP_APP_ID } else { OVERLAY_APP_ID };
     let app = gtk::Application::new(Some(id), gio::ApplicationFlags::NON_UNIQUE);
-    let setup = RefCell::new(Some((events, requests)));
-    let app_window: Rc<RefCell<Option<gtk::ApplicationWindow>>> = Rc::new(RefCell::new(None));
-    let timeout_s = cfg.overlay_timeout_s;
+    let setup = RefCell::new(Some((cfg, events, requests)));
+    let app_window: Rc<RefCell<Option<Rc<app::AppWindow>>>> = Rc::new(RefCell::new(None));
     let shown = app_window.clone();
     app.connect_startup(move |app| {
-        let Some((events, requests)) = setup.borrow_mut().take() else {
+        let Some((cfg, events, requests)) = setup.borrow_mut().take() else {
             return;
         };
         load_css();
-        let overlay = overlay::Overlay::new(app, timeout_s, requests);
+        let overlay = overlay::Overlay::new(app, cfg.overlay_timeout_s, requests.clone());
         let window = overlay.window();
-        let shown = shown.clone();
+        let main = with_window.then(|| app::AppWindow::new(app, cfg, requests, app::AppEnv::from_env()));
+        *shown.borrow_mut() = main.clone();
         spawn_event_loop(
             app,
             events,
-            move |ev| match ev {
-                UiEvent::ShowWindow { token } => {
-                    if let Some(w) = shown.borrow().as_ref() {
-                        // With the launcher's token the compositor allows the focus change.
-                        if let Some(t) = token.as_deref() {
-                            w.set_startup_id(t);
-                        }
-                        w.present();
-                    }
-                }
-                ev => overlay.handle(ev),
+            move |ev| match &main {
+                Some(main) => route(main, &overlay, ev),
+                None => overlay.handle(ev),
             },
             move || window.destroy(),
         );
     });
     // Without the app window nothing happens on activation: the overlay is shown by events.
     // A handler is still needed so GApplication doesn't warn.
-    app.connect_activate(move |app| {
-        if !with_window {
-            return;
+    app.connect_activate(move |_| {
+        if let Some(w) = app_window.borrow().as_ref() {
+            w.present(None);
         }
-        let mut slot = app_window.borrow_mut();
-        let w = slot.get_or_insert_with(|| app::AppWindow::new(app, &cfg).window);
-        w.present();
     });
     // Stay alive with no window shown until the event channel closes (or, for the app, until
     // its window is closed).
     let _hold = app.hold();
     let code = app.run_with_args(&[] as &[&str]);
     exit_result(code, if with_window { "app" } else { "overlay" })
+}
+
+/// Hand an event to the app window, the overlay, or both: checks started in the window are
+/// answered there; finished overlay checks are also added to the window's recent list.
+fn route(main: &app::AppWindow, overlay: &Rc<overlay::Overlay>, ev: UiEvent) {
+    if app::for_window(&ev) {
+        main.handle_window_event(ev);
+        return;
+    }
+    match ev {
+        UiEvent::ShowWindow { token } => main.present(token.as_deref()),
+        UiEvent::Status(snapshot) => main.set_status(*snapshot),
+        UiEvent::Config(ui) => {
+            main.set_ui_config(&ui);
+            overlay.handle(UiEvent::Config(ui));
+        }
+        UiEvent::IconsReady => {
+            main.icons_ready();
+            overlay.handle(UiEvent::IconsReady);
+        }
+        UiEvent::Result { item, plan, result, origin } => {
+            main.record(app::state::Entry {
+                item: item.clone(),
+                plan: plan.clone(),
+                result: result.clone(),
+                checked_unix: logic::now_unix(),
+            });
+            overlay.handle(UiEvent::Result { item, plan, result, origin });
+        }
+        ev => overlay.handle(ev),
+    }
+}
+
+/// `poe2-pricer app` with an invalid config.toml: show the error until the file loads (the
+/// config is returned) or the window is closed (None). Fails when GTK cannot start.
+pub fn run_config_error(path: &std::path::Path, error: &str) -> anyhow::Result<Option<Config>> {
+    app::run_config_error(path, error)
 }
 
 pub fn run_window(

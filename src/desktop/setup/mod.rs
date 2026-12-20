@@ -460,7 +460,7 @@ fn launcher_file(
 
 /// Write via a temp file + rename in the target's directory. Symlinks are resolved first so
 /// dotfile-manager links stay intact; existing permissions are kept.
-fn write_file(path: &Path, contents: &str) -> anyhow::Result<()> {
+pub(crate) fn write_file(path: &Path, contents: &str) -> anyhow::Result<()> {
     let target = if path.exists() { path.canonicalize()? } else { path.to_path_buf() };
     let dir = target.parent().context("path has no parent directory")?;
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
