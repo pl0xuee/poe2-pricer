@@ -4,19 +4,16 @@
 //! "Empty" conditions (no seats, empty clipboard, no text MIME type) are reported as `None`,
 //! not as errors.
 //!
-//! Also copy-watch (`trigger_mode = "copy"`): [`CopyWatch`] starts a check whenever item text
-//! lands on any [`Clipboard`], and [`CopyFilter`] decides which texts count.
-//! [`WlClipboard::watch`] follows the data-control selection events, so it sees every copy,
-//! the same text again included.
+//! Also copy-watch (`trigger_mode = "copy"`): the daemon prices item text that lands on the
+//! clipboard, and [`CopyFilter`] decides which texts count. [`WlClipboard::watch`] follows the
+//! data-control selection events, so it sees every copy, the same text again included.
 
-use crate::desktop::backend::{BackendError, BackendResult, BoxFuture, ClipContent, Clipboard, HotkeySource};
+use crate::desktop::backend::{BackendError, BackendResult, BoxFuture, ClipContent, Clipboard};
 use crate::desktop::daemon::CLIPBOARD_SENTINEL;
-use crate::protocol::Command;
 use std::collections::HashSet;
 use std::future::Future;
 use std::io::Read;
 use std::os::fd::OwnedFd;
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
@@ -387,42 +384,10 @@ impl CopyFilter {
     }
 }
 
-/// Copy-watch: starts a check (`Command::CheckText`) whenever item text lands on the
-/// clipboard, e.g. after the game's own Ctrl+Alt+C. It never sends a key.
-pub struct CopyWatch {
-    clipboard: Arc<dyn Clipboard>,
-    item_header: String,
-}
-
-impl CopyWatch {
-    pub fn new(clipboard: Arc<dyn Clipboard>, item_header: &str) -> CopyWatch {
-        CopyWatch { clipboard, item_header: item_header.to_string() }
-    }
-}
-
-impl HotkeySource for CopyWatch {
-    /// Needs a tokio runtime. Unsupported when the clipboard can't be watched.
-    fn start(&self, tx: mpsc::UnboundedSender<Command>) -> BackendResult<()> {
-        let runtime =
-            tokio::runtime::Handle::try_current().map_err(|e| BackendError::Failed(e.to_string()))?;
-        let mut texts = self.clipboard.watch().ok_or(BackendError::Unsupported)?;
-        let mut filter = CopyFilter::new(&self.item_header);
-        runtime.spawn(async move {
-            while let Some(text) = texts.recv().await {
-                if let Some(text) = filter.accept(&text, Instant::now())
-                    && tx.send(Command::CheckText { text }).is_err()
-                {
-                    break;
-                }
-            }
-        });
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -592,28 +557,5 @@ mod tests {
         clear().await.unwrap();
         write_text("after".into()).await.unwrap();
         assert_eq!(next(&mut texts).await.as_deref(), Some("after"));
-    }
-
-    #[tokio::test]
-    async fn copy_watch_sends_check_text() {
-        struct Fake(std::sync::Mutex<Option<mpsc::Receiver<String>>>);
-        impl Clipboard for Fake {
-            fn watch(&self) -> Option<mpsc::Receiver<String>> {
-                self.0.lock().unwrap().take()
-            }
-        }
-        let (texts, rx) = mpsc::channel(8);
-        let watch = CopyWatch::new(Arc::new(Fake(std::sync::Mutex::new(Some(rx)))), "Item Class:");
-        let (tx, mut cmds) = mpsc::unbounded_channel();
-        watch.start(tx.clone()).unwrap();
-        for text in ["hello", ITEM, ITEM] {
-            texts.send(text.to_string()).await.unwrap();
-        }
-        drop(texts);
-        assert_eq!(cmds.recv().await, Some(Command::CheckText { text: ITEM.into() }));
-        drop(tx);
-        assert_eq!(cmds.recv().await, None);
-        // A clipboard that can't be watched.
-        assert_eq!(watch.start(mpsc::unbounded_channel().0), Err(BackendError::Unsupported));
     }
 }

@@ -5,6 +5,7 @@ use crate::desktop::backend::hyprland::{CAPABILITIES, submap_for};
 use crate::desktop::backend::{
     BackendResult, BoxFuture, Clipboard, Focus, HotkeySource, Keys, Modal, Opener, Pointer, WindowRef,
 };
+use crate::desktop::clip::COPY_DEBOUNCE;
 use crate::desktop::hypr::{self, CursorPos, Monitor};
 use crate::model::{Confidence, MiscFlags, Note, Price, PriceSource, Rarity};
 use std::sync::Mutex;
@@ -1468,6 +1469,27 @@ async fn the_copy_watch_does_not_price_the_hotkey_checks_own_copies() {
     // Copied again later, it is the user's copy.
     tokio::time::sleep(OWN_COPIES_WINDOW).await;
     core.copied(ITEM_TEXT_2.into()).await;
+    core.pump().await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }, UiEvent::Result { .. }]));
+    assert_eq!(searches.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_item_copied_twice_is_priced_once() {
+    let d = FakeDesktop::with(Some(game()), None, None);
+    let pricer = FakePricer::new(Duration::ZERO, PriceMode::Ok);
+    let searches = pricer.searches.clone();
+    let (mut core, rx) = setup_with(Some(&d), pricer);
+    core.copied(ITEM_TEXT.into()).await;
+    core.pump().await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }, UiEvent::Result { .. }]));
+    // A clipboard manager taking the selection over reports the same text again.
+    core.copied(ITEM_TEXT.into()).await;
+    assert!(drain(&rx).is_empty());
+    assert_eq!(searches.lock().unwrap().len(), 1);
+
+    tokio::time::sleep(COPY_DEBOUNCE).await;
+    core.copied(ITEM_TEXT.into()).await;
     core.pump().await;
     assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }, UiEvent::Result { .. }]));
     assert_eq!(searches.lock().unwrap().len(), 2);

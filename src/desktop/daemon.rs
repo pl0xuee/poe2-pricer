@@ -19,6 +19,7 @@ use crate::desktop::backend::x11::{X11Bridge, XORG_CAPABILITIES};
 use crate::desktop::backend::{
     self, Backend, BackendError, Capabilities, ClipContent, DesktopKind, Mode, WindowInfo,
 };
+use crate::desktop::clip::CopyFilter;
 use crate::desktop::setup::{self, SetupState};
 use crate::desktop::{clip, ipc, report};
 use crate::keycombo::KeyCombo;
@@ -376,6 +377,7 @@ pub(crate) struct Core<P: Pricer> {
     /// Clipboard texts, in the "copy" trigger mode.
     copies_rx: Option<mpsc::Receiver<String>>,
     own_copies: Option<OwnCopies>,
+    copy_filter: CopyFilter,
 }
 
 /// A check that showed a toast instead of a card.
@@ -412,6 +414,7 @@ pub(crate) enum UiMode {
 impl<P: Pricer> Core<P> {
     pub(crate) fn new(cfg: Config, backend: Option<Backend>, ui: async_channel::Sender<UiEvent>) -> Self {
         let (done_tx, done_rx) = mpsc::unbounded_channel();
+        let copy_filter = CopyFilter::new(&cfg.item_header);
         Self {
             cfg,
             backend,
@@ -436,6 +439,7 @@ impl<P: Pricer> Core<P> {
             hotkey_rx: None,
             copies_rx: None,
             own_copies: None,
+            copy_filter,
         }
     }
 
@@ -463,6 +467,7 @@ impl<P: Pricer> Core<P> {
         self.hotkey_rx = None;
         self.copies_rx = None;
         self.own_copies = None;
+        self.copy_filter = CopyFilter::new(&self.cfg.item_header);
         let Some(b) = &self.backend else { return };
         match self.cfg.trigger_mode(b.desktop) {
             TriggerMode::Hotkey => {
@@ -880,7 +885,8 @@ impl<P: Pricer> Core<P> {
     }
 
     /// Item text seen on the clipboard (the "copy" trigger mode): priced when it is item
-    /// text and no other window than the game has focus.
+    /// text, no other window than the game has focus, and it is not the item just priced
+    /// copied again (a double key press, or a clipboard manager taking the selection over).
     async fn copied(&mut self, text: String) {
         if clip::match_item_header(&text, &self.cfg.item_header).is_none() {
             return;
@@ -898,6 +904,10 @@ impl<P: Pricer> Core<P> {
             Ok(Some(_)) => self.game_seen_unix = Some(unix_now()),
             Ok(None) | Err(_) => {}
         }
+        let Some(text) = self.copy_filter.accept(&text, Instant::now()) else {
+            tracing::debug!("ignoring the same item copied again");
+            return;
+        };
         let a = b.pointer.anchor().await;
         let _ = self.start_check(&text, a, Origin::Overlay).await;
         self.send_status();

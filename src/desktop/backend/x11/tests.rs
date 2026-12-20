@@ -1,6 +1,5 @@
 use super::*;
 use crate::desktop::backend::copy_combo;
-use crate::desktop::clip::CopyWatch;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command as Process, Stdio};
 use x11rb::protocol::xproto::InputFocus;
@@ -506,15 +505,17 @@ async fn our_clipboard_lists_its_targets() {
 async fn copy_watch_over_x11() {
     let x = Xvfb::start();
     let (game, watcher) = (x.bridge(), x.bridge());
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    CopyWatch::new(Arc::new(watcher), "Item Class:").start(tx).unwrap();
+    let mut texts = watcher.watch().unwrap();
+    async fn next(texts: &mut mpsc::Receiver<String>) -> Option<String> {
+        tokio::time::timeout(Duration::from_millis(500), texts.recv()).await.ok().flatten()
+    }
 
     let item = "Item Class: Rings\nRarity: Rare\nTest Ring\n";
-    game.write(format!("{}123", crate::desktop::daemon::CLIPBOARD_SENTINEL)).await.unwrap();
     game.write("not an item".into()).await.unwrap();
+    assert_eq!(next(&mut texts).await.as_deref(), Some("not an item"));
     game.write(item.into()).await.unwrap();
-    assert_eq!(next(&mut rx).await, Some(Command::CheckText { text: item.into() }));
-    // The same copy again right away is ignored.
-    game.write(item.into()).await.unwrap();
-    assert_eq!(next(&mut rx).await, None);
+    assert_eq!(next(&mut texts).await.as_deref(), Some(item));
+    // The watcher's own writes are not reported.
+    watcher.write("ours".into()).await.unwrap();
+    assert_eq!(next(&mut texts).await, None);
 }
