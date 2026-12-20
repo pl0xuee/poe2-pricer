@@ -1,11 +1,11 @@
 //! CLI entry point.
 //!
-//! Subcommands: parse, check, app, daemon, trigger, gui, setup.
+//! Subcommands: parse, check, app, daemon, trigger, gui, setup, doctor.
 //! Exit codes: 0 ok, 1 error, 2 no item (input is not a Path of Exile 2 item).
 
 use clap::{Parser, Subcommand, ValueEnum};
 use poe2_pricer::config::Config;
-use poe2_pricer::desktop::{daemon, hypr, ipc, report, setup};
+use poe2_pricer::desktop::{daemon, doctor, hypr, ipc, report, setup};
 use poe2_pricer::parser::ParseError;
 use poe2_pricer::pricing::Engine;
 use poe2_pricer::protocol::Command;
@@ -74,6 +74,8 @@ enum Cmd {
         #[arg(long, hide = true)]
         no_autostart: bool,
     },
+    /// Check the config, the hotkey binds and the daemon.
+    Doctor,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +155,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let opts = setup::Options { uninstall, dry_run, autostart, flavor: None };
             current_thread()?.block_on(setup::run(opts))?;
             Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Doctor => {
+            let ok = current_thread()?.block_on(doctor::run(&mut std::io::stdout()))?;
+            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(EXIT_ERROR) })
         }
     }
 }
