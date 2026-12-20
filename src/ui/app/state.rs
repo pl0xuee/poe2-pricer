@@ -481,6 +481,11 @@ pub struct SettingsForm {
     pub item_header: String,
 }
 
+/// Largest values the settings page offers. A larger value in config.toml is shown as the
+/// maximum and kept until the user changes the field.
+pub const MAX_DIVINE_THRESHOLD: f64 = 100_000.0;
+pub const MAX_OVERLAY_TIMEOUT_S: u32 = 600;
+
 /// `roll_tolerance` as a whole percentage.
 pub fn tolerance_pct(t: f64) -> f64 {
     (t * 100.0).round()
@@ -492,11 +497,11 @@ impl SettingsForm {
         SettingsForm {
             league: Some(cfg.league.clone()),
             display_currency: lower(&cfg.display_currency),
-            divine_threshold_exalted: cfg.divine_threshold_exalted,
+            divine_threshold_exalted: cfg.divine_threshold_exalted.round().clamp(0.0, MAX_DIVINE_THRESHOLD),
             listing_status: lower(&cfg.listing_status),
             collapse_listings: cfg.collapse_listings,
-            tolerance_pct: tolerance_pct(cfg.roll_tolerance),
-            overlay_timeout_s: cfg.overlay_timeout_s,
+            tolerance_pct: tolerance_pct(cfg.roll_tolerance).clamp(0.0, 100.0),
+            overlay_timeout_s: cfg.overlay_timeout_s.min(MAX_OVERLAY_TIMEOUT_S),
             restore_clipboard: cfg.restore_clipboard,
             contact: cfg.contact.clone(),
             trigger_mode: lower(&cfg.trigger_mode),
@@ -509,10 +514,12 @@ impl SettingsForm {
     }
 
     /// `base` with the form's values. Values equal to `base`'s (ignoring case and hotkey
-    /// spelling) keep `base`'s text, so saving rewrites only what the user changed.
+    /// spelling) or to how the page shows them (rounded, within the fields' ranges) keep
+    /// `base`'s value, so saving rewrites only what the user changed.
     pub fn apply(&self, base: &Config) -> Result<Config, Vec<FieldError>> {
         let mut errors = Vec::new();
         let mut cfg = base.clone();
+        let shown = SettingsForm::from_config(base);
         let keep_case = |old: &str, new: &str| {
             if old.trim().eq_ignore_ascii_case(new) { old.to_string() } else { new.to_string() }
         };
@@ -523,12 +530,16 @@ impl SettingsForm {
         cfg.display_currency = keep_case(&base.display_currency, &self.display_currency);
         cfg.listing_status = keep_case(&base.listing_status, &self.listing_status);
         cfg.trigger_mode = keep_case(&base.trigger_mode, &self.trigger_mode);
-        cfg.divine_threshold_exalted = self.divine_threshold_exalted;
+        if self.divine_threshold_exalted != shown.divine_threshold_exalted {
+            cfg.divine_threshold_exalted = self.divine_threshold_exalted;
+        }
         cfg.collapse_listings = self.collapse_listings;
-        if tolerance_pct(base.roll_tolerance) != self.tolerance_pct {
+        if self.tolerance_pct != shown.tolerance_pct {
             cfg.roll_tolerance = self.tolerance_pct / 100.0;
         }
-        cfg.overlay_timeout_s = self.overlay_timeout_s;
+        if self.overlay_timeout_s != shown.overlay_timeout_s {
+            cfg.overlay_timeout_s = self.overlay_timeout_s;
+        }
         cfg.restore_clipboard = self.restore_clipboard;
         cfg.contact = self.contact.trim().to_string();
         cfg.game_window_class = self.game_window_class.trim().to_string();
@@ -918,6 +929,29 @@ mod tests {
         assert_eq!(form.tolerance_pct, 85.0);
         assert_eq!(form.apply(&cfg), Ok(cfg.clone()));
         assert!(!needs_restart(&cfg, &cfg) && !hotkeys_changed(&cfg, &cfg));
+    }
+
+    #[test]
+    fn values_beyond_the_fields_are_kept_until_changed() {
+        let cfg = Config {
+            overlay_timeout_s: 900,
+            divine_threshold_exalted: 250_000.5,
+            roll_tolerance: 1.2,
+            ..Config::default()
+        };
+        let mut form = SettingsForm::from_config(&cfg);
+        assert_eq!(form.overlay_timeout_s, MAX_OVERLAY_TIMEOUT_S);
+        assert_eq!(form.divine_threshold_exalted, MAX_DIVINE_THRESHOLD);
+        assert_eq!(form.tolerance_pct, 100.0);
+        assert_eq!(form.apply(&cfg), Ok(cfg.clone()));
+
+        form.contact = "me@example.org".into();
+        let new = form.apply(&cfg).unwrap();
+        assert_eq!((new.overlay_timeout_s, new.roll_tolerance), (900, 1.2));
+        assert_eq!(new.divine_threshold_exalted, 250_000.5);
+
+        form.overlay_timeout_s = 30;
+        assert_eq!(form.apply(&cfg).unwrap().overlay_timeout_s, 30);
     }
 
     #[test]

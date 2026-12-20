@@ -2,6 +2,9 @@
 //! checks and the config error window, on a temporary home directory. Run like `ui::smoke`:
 //! `RUSTFLAGS="--cfg poe2_pricer_display_tests" WAYLAND_DISPLAY=… cargo test ui::app::smoke -- --ignored`,
 //! with `POE2_PRICER_SMOKE_SHOTS=<dir>` for `grim` screenshots of each state.
+//!
+//! Hotkey setup really runs (into the temporary directory) and reloads a running Hyprland,
+//! so use a nested or headless compositor; the test refuses to run inside Hyprland.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -127,11 +130,7 @@ fn app_window_flow(app: &gtk::Application, home: &Path) {
     std::fs::write(&paths.config_file, setup::default_config_toml()).unwrap();
     let cache_dir = home.join("cache");
     std::fs::create_dir_all(&cache_dir).unwrap();
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/trade_leagues.json"),
-        cache_dir.join("trade_data_leagues.json"),
-    )
-    .unwrap();
+    let leagues_file = cache_dir.join("trade_data_leagues.json");
     let env = AppEnv { config_path: paths.config_file.clone(), setup_paths: Some(paths.clone()), cache_dir };
 
     let (rq_tx, rq_rx) = async_channel::unbounded::<UiRequest>();
@@ -162,11 +161,16 @@ fn app_window_flow(app: &gtk::Application, home: &Path) {
     pump(200);
     assert_eq!(w.snapshot.borrow().as_ref().map(|s| s.hotkeys.clone()), Some(SetupState::Current));
 
-    // All good.
+    // All good. The league list arrived with the price data.
+    assert_eq!(w.settings.league_model.n_items(), 2, "only auto and Other… before the download");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/trade_leagues.json"), &leagues_file)
+        .unwrap();
     let seen = u64::try_from(now_unix() - 150).ok();
-    w.set_status(snapshot(SetupState::Current, EngineState::Ready, Some("Conquerors of Wraeclast"), seen));
+    // The core's hotkey state is from before the setup; the window checks the binds itself.
+    w.set_status(snapshot(SetupState::Missing, EngineState::Ready, Some("Conquerors of Wraeclast"), seen));
     pump(500);
     assert!(!w.banner.reveals_child(), "no banner when everything works");
+    assert!(w.settings.league_model.n_items() > 2, "leagues listed once the price data is ready");
     shot("app_05_all_good");
 
     // Settings: a bad hotkey blocks Save; a real change is saved and applied.
@@ -249,6 +253,17 @@ fn config_error_flow(app: &gtk::Application, dir: &Path) {
     pump(300);
     shot("app_12_config_reset");
     assert!(dir.join("config.toml.bak").exists(), "the old file is kept");
+    assert!(!w.error.is_visible());
+
+    // A new mistake after the reset is shown with its position again.
+    let reset = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("overlay_timeout_s = \"soon\"\n{reset}")).unwrap();
+    w.retry.emit_clicked();
+    pump(100);
+    assert!(w.loaded.borrow().is_none());
+    assert!(w.error.is_visible() && w.error.text().contains("line "), "{}", w.error.text());
+    assert_eq!(w.retry.label().as_deref(), Some("Try again"));
+    std::fs::write(&path, reset).unwrap();
     w.retry.emit_clicked();
     pump(100);
     assert!(w.loaded.borrow().is_some(), "loads after the reset");
@@ -257,6 +272,11 @@ fn config_error_flow(app: &gtk::Application, dir: &Path) {
 #[test]
 #[ignore = "needs a Wayland compositor"]
 fn app_window_smoke() {
+    assert!(
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none(),
+        "hotkey setup would reload this Hyprland; run in a nested or headless compositor, or \
+         with `env -u HYPRLAND_INSTANCE_SIGNATURE`"
+    );
     gtk::init().expect("display available");
     crate::ui::load_css();
     let app = gtk::Application::new(Some("dev.poe2-pricer.AppSmoke"), gtk::gio::ApplicationFlags::NON_UNIQUE);

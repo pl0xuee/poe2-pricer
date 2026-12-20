@@ -53,6 +53,7 @@ pub(super) struct StatusPage {
     notes: gtk::Box,
     manual: gtk::Box,
     manual_text: gtk::Label,
+    copy: gtk::Button,
     setup_error: gtk::Label,
     cancel: gtk::Button,
     pub(super) confirm: gtk::Button,
@@ -208,6 +209,7 @@ impl StatusPage {
             notes,
             manual,
             manual_text,
+            copy,
             setup_error,
             cancel,
             confirm,
@@ -240,7 +242,7 @@ impl StatusPage {
             }
         });
         let text = page.manual_text.clone();
-        copy.connect_clicked(move |b| {
+        page.copy.connect_clicked(move |b| {
             b.clipboard().set_text(&text.text());
             b.set_label("Copied");
         });
@@ -420,6 +422,7 @@ impl StatusPage {
         }
         let manual = state::manual_lines(&notices);
         self.manual_text.set_text(&manual.join("\n"));
+        self.copy.set_label("Copy lines");
         self.manual.set_visible(!manual.is_empty());
         lines.len()
     }
@@ -436,7 +439,7 @@ impl StatusPage {
             self.setup_intro.set_text("Everything is already in place. Nothing needs to change.");
             self.set_step(SetupStep::Done);
         } else {
-            self.setup_intro.set_text("Setup will make these changes. Files it changes are backed up first.");
+            self.setup_intro.set_text("Setup will make these changes.");
         }
     }
 

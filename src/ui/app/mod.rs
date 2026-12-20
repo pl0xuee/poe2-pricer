@@ -28,7 +28,7 @@ use super::logic::now_unix;
 use super::send_request;
 use crate::config::{Config, TriggerMode};
 use crate::desktop::setup::{self, SetupPaths};
-use crate::protocol::{Origin, StatusSnapshot, UiConfig, UiEvent, UiRequest};
+use crate::protocol::{EngineState, Origin, StatusSnapshot, UiConfig, UiEvent, UiRequest};
 
 /// Files the window reads and writes; the display tests point them at a temporary directory.
 pub(crate) struct AppEnv {
@@ -307,8 +307,18 @@ impl AppWindow {
         self.window.present();
     }
 
-    pub fn set_status(&self, snapshot: StatusSnapshot) {
+    pub fn set_status(&self, mut snapshot: StatusSnapshot) {
         self.settings.set_auto_league(snapshot.league.as_deref());
+        let was_ready = self.snapshot.borrow().as_ref().is_some_and(|s| s.engine == EngineState::Ready);
+        if snapshot.engine == EngineState::Ready && !was_ready {
+            // On a first run the league list is downloaded with the price data.
+            self.settings.set_leagues(self.env.leagues(&self.cfg.borrow().endpoints.realm));
+        }
+        // Setup run from this window changes the binds after the core took its snapshot, so
+        // they are checked here again.
+        if let Some(paths) = &self.env.setup_paths {
+            snapshot.hotkeys = setup::setup_state(paths, &self.cfg.borrow(), snapshot.desktop);
+        }
         *self.snapshot.borrow_mut() = Some(snapshot);
         self.refresh();
     }
@@ -385,10 +395,13 @@ impl AppWindow {
         if new == old {
             return;
         }
-        if let Err(e) = new.save_to(&self.env.config_path) {
-            self.settings.show_failed(&format!("Could not save: {e:#}"));
-            return;
-        }
+        let new = match new.save_changes(&old, &self.env.config_path) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.settings.show_failed(&format!("Could not save: {e:#}"));
+                return;
+            }
+        };
         send_request(&self.requests, UiRequest::ApplyConfig(Box::new(new.clone())));
         let restart =
             state::needs_restart(&old, &new).then_some("Restart poe2-pricer to switch the trigger mode.");

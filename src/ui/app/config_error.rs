@@ -16,12 +16,16 @@ pub(crate) struct ConfigErrorWindow {
     path: PathBuf,
     title: gtk::Label,
     lead: gtk::Label,
-    error: gtk::Label,
+    pub(super) error: gtk::Label,
     message: gtk::Label,
     pub(super) retry: gtk::Button,
     /// The config once it loads.
     pub(super) loaded: RefCell<Option<Config>>,
 }
+
+const ERROR_TITLE: &str = "The settings file has an error";
+const ERROR_LEAD: &str = "poe2-pricer starts once config.toml can be read. Fix the line below and press \
+                          Try again, or reset the file to the defaults.";
 
 /// The parser's message without the "invalid config <path>: " prefix of `Config::load`.
 fn error_text(path: &Path, error: &str) -> String {
@@ -46,13 +50,9 @@ impl ConfigErrorWindow {
 
         let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
         page.add_css_class("app-page");
-        let title = label("The settings file has an error", &["page-title", "level-fail"]);
+        let title = label(ERROR_TITLE, &["page-title", "level-fail"]);
         page.append(&title);
-        let lead = label(
-            "poe2-pricer starts once config.toml can be read. Fix the line below and press Try again, \
-             or reset the file to the defaults.",
-            &["app-lead"],
-        );
+        let lead = label(ERROR_LEAD, &["app-lead"]);
         page.append(&lead);
         let file = label(&path.display().to_string(), &["muted", "small"]);
         file.set_selectable(true);
@@ -137,7 +137,13 @@ impl ConfigErrorWindow {
                 self.window.close();
             }
             Err(e) => {
+                // The file can have a new error after a reset: show it as at the start.
+                self.title.set_text(ERROR_TITLE);
+                self.title.add_css_class("level-fail");
+                self.lead.set_text(ERROR_LEAD);
                 self.error.set_text(&error_text(&self.path, &format!("{e:#}")));
+                self.error.set_visible(true);
+                self.retry.set_label("Try again");
                 self.say("The file still has an error.");
             }
         }

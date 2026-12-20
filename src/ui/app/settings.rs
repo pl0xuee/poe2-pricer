@@ -13,9 +13,9 @@ use crate::config::Config;
 pub(super) struct SettingsPage {
     pub root: gtk::Box,
     league: gtk::DropDown,
-    league_model: gtk::StringList,
+    pub(super) league_model: gtk::StringList,
     league_other: gtk::Entry,
-    leagues: Vec<String>,
+    leagues: RefCell<Vec<String>>,
     display_currency: gtk::DropDown,
     divine_threshold: gtk::SpinButton,
     listing_status: gtk::DropDown,
@@ -127,7 +127,7 @@ impl SettingsPage {
         let league_error = row(&prices, "League", "Trade league to search in.", &league_box);
         let display_currency = choices(&state::DISPLAY_CURRENCIES);
         row(&prices, "Show prices in", "", &display_currency);
-        let divine_threshold = spin(0.0, 100_000.0, 10.0);
+        let divine_threshold = spin(0.0, state::MAX_DIVINE_THRESHOLD, 10.0);
         row(
             &prices,
             "Switch to divine from",
@@ -147,7 +147,7 @@ impl SettingsPage {
         );
 
         let card = group(&page, "Price card");
-        let overlay_timeout = spin(0.0, 600.0, 1.0);
+        let overlay_timeout = spin(0.0, f64::from(state::MAX_OVERLAY_TIMEOUT_S), 1.0);
         row(&card, "Close after (seconds)", "0 keeps the card open until you close it.", &overlay_timeout);
         let restore_clipboard = switch();
         row(
@@ -223,7 +223,7 @@ impl SettingsPage {
             league,
             league_model,
             league_other,
-            leagues,
+            leagues: RefCell::new(leagues),
             display_currency,
             divine_threshold,
             listing_status,
@@ -343,7 +343,7 @@ impl SettingsPage {
 
     fn fill(&self, form: &SettingsForm) {
         let (index, other) =
-            state::league_selection(form.league.as_deref().unwrap_or_default(), &self.leagues);
+            state::league_selection(form.league.as_deref().unwrap_or_default(), &self.leagues.borrow());
         self.league.set_selected(index as u32);
         self.league_other.set_text(&other);
         self.display_currency
@@ -373,7 +373,7 @@ impl SettingsPage {
         SettingsForm {
             league: state::league_value(
                 self.league.selected() as usize,
-                &self.leagues,
+                &self.leagues.borrow(),
                 &self.league_other.text(),
             ),
             display_currency: pick(&state::DISPLAY_CURRENCIES, &self.display_currency),
@@ -395,7 +395,7 @@ impl SettingsPage {
 
     /// Check the form after every edit: field errors, and Save only for valid changes.
     fn changed(&self) {
-        let other = self.league.selected() as usize == self.leagues.len() + 1;
+        let other = self.league.selected() as usize == self.leagues.borrow().len() + 1;
         self.league_other.set_visible(other);
         self.divine_threshold.set_sensitive(self.read().display_currency == "exalted");
         let base = self.base.borrow().clone();
@@ -448,6 +448,26 @@ impl SettingsPage {
     pub fn show_failed(&self, message: &str) {
         self.message.set_text(message);
         self.message.add_css_class("level-fail");
+    }
+
+    /// The trade league list changed (it is downloaded with the price data): offer the new
+    /// list and keep the league the form has.
+    pub fn set_leagues(&self, leagues: Vec<String>) {
+        if *self.leagues.borrow() == leagues {
+            return;
+        }
+        let current = self.read().league;
+        *self.leagues.borrow_mut() = leagues;
+        let labels = state::league_labels(None, &self.leagues.borrow());
+        let tail: Vec<&str> = labels[1..].iter().map(String::as_str).collect();
+        self.league_model.splice(1, self.league_model.n_items() - 1, &tail);
+        let (index, other) = match current {
+            Some(l) => state::league_selection(&l, &self.leagues.borrow()),
+            None => (self.leagues.borrow().len() + 1, String::new()),
+        };
+        self.league.set_selected(index as u32);
+        self.league_other.set_text(&other);
+        self.changed();
     }
 
     /// The league "auto" resolves to, for the first drop-down entry.
