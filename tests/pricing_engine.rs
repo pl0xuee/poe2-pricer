@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use poe2_pricer::config::Config;
-use poe2_pricer::model::PriceSource;
+use poe2_pricer::model::{Note, PriceSource};
 use poe2_pricer::pricing::query::to_search_json;
 use poe2_pricer::pricing::{Engine, PriceError};
 use poe2_pricer::trade::TradeError;
@@ -14,6 +14,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const LEAGUE: &str = "Conquerors of Wraeclast";
 const LEAGUE_PATH: &str = "Conquerors%20of%20Wraeclast";
+
+/// Note texts as the user sees them.
+fn texts(notes: &[Note]) -> Vec<String> {
+    notes.iter().map(ToString::to_string).collect()
+}
 
 fn read(rel: &str) -> String {
     std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
@@ -125,7 +130,11 @@ async fn league_falls_back_to_standard_with_a_note() {
     assert_eq!(e.league(), "Standard");
     let item = e.parse(&fixture_text("own_unidentified_unique")).unwrap();
     let r = e.price(&item, &e.plan(&item)).await.unwrap();
-    assert!(r.notes[0].starts_with("no current trade league found; using Standard"), "{:?}", r.notes);
+    assert!(
+        texts(&r.notes)[0].starts_with("no current trade league found; using Standard"),
+        "{:?}",
+        texts(&r.notes)
+    );
 }
 
 #[tokio::test]
@@ -153,7 +162,7 @@ async fn currency_is_priced_from_poe_ninja_without_trade_requests() {
     assert!(r.listings.is_empty());
     assert_eq!(r.plan, None);
     assert_eq!(
-        r.notes,
+        texts(&r.notes),
         vec!["stack of 3: ≈ 3 exalted".to_string(), "poe.ninja exchange (Currency)".to_string()]
     );
     let url = r.trade_url.unwrap();
@@ -198,8 +207,12 @@ async fn rare_is_searched_fetched_and_estimated_then_cached() {
         Some(format!("{}/trade2/search/poe2/{LEAGUE_PATH}/{}", server.uri(), search_id()).as_str())
     );
     // Three listings: too few to call the cheap regal one an outlier.
-    assert!(!r.notes.iter().any(|n| n.contains("suspiciously cheap")), "{:?}", r.notes);
-    assert!(r.notes.iter().any(|n| n == "estimate from only 3 listing(s): low confidence"), "{:?}", r.notes);
+    assert!(!texts(&r.notes).iter().any(|n| n.contains("suspiciously cheap")), "{:?}", texts(&r.notes));
+    assert!(
+        texts(&r.notes).iter().any(|n| n == "estimate from only 3 listing(s): low confidence"),
+        "{:?}",
+        texts(&r.notes)
+    );
 
     // Same search again within 60 s: served from memory (search/fetch expect(1)).
     let r2 = e.price(&item, &plan).await.unwrap();
@@ -234,9 +247,9 @@ async fn zero_results_widen_once() {
     assert_eq!(r.plan.as_ref(), Some(&wider));
     assert_eq!(r.total_listed, Some(686));
     assert!(
-        r.notes.contains(&format!("widened search (no results with all filters): {desc}")),
+        texts(&r.notes).contains(&format!("widened search (no results with all filters): {desc}")),
         "{:?}",
-        r.notes
+        texts(&r.notes)
     );
     assert!(r.estimate.is_some());
 }
@@ -279,9 +292,9 @@ async fn api_error_gives_ok_with_a_query_link() {
     assert_eq!(r.source, PriceSource::Trade);
     assert_eq!(r.estimate, None);
     assert!(
-        r.notes.iter().any(|n| n.starts_with("trade search failed:") && n.contains("Invalid query")),
+        texts(&r.notes).iter().any(|n| n.starts_with("trade search failed:") && n.contains("Invalid query")),
         "{:?}",
-        r.notes
+        texts(&r.notes)
     );
     let url = r.trade_url.unwrap();
     let expected = e.trade_client().site_url_for_query(LEAGUE, &to_search_json(&plan));
@@ -310,7 +323,7 @@ async fn fetch_failure_keeps_the_search_result() {
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(r.total_listed, Some(686));
     assert!(r.listings.is_empty());
-    assert!(r.notes.iter().any(|n| n.starts_with("listings not loaded:")), "{:?}", r.notes);
+    assert!(texts(&r.notes).iter().any(|n| n.starts_with("listings not loaded:")), "{:?}", texts(&r.notes));
     // The search response is cached; the second call only redoes the fetch.
     let _ = e.price(&item, &plan).await.unwrap();
 }
@@ -400,16 +413,16 @@ async fn currency_without_ninja_price_uses_trade() {
     mount_fetch(&server, 1).await;
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(r.source, PriceSource::Trade);
-    assert_eq!(r.notes[0], "no poe.ninja price; using trade listings");
+    assert_eq!(texts(&r.notes)[0], "no poe.ninja price; using trade listings");
     // No rates (poe.ninja down): the exalted listings still count (same currency as the display
     // currency), the regal one cannot be converted and is left out of the estimate.
     assert_eq!(r.listings.len(), 3);
     assert_eq!(r.estimate.as_ref().map(|p| (p.amount, p.currency.as_str())), Some((1.0, "exalted")));
     assert!(r.listings[2].normalized.is_none() && r.listings[2].price.currency == "regal");
     assert!(
-        r.notes.iter().any(|n| n.starts_with("1 listing(s) in a currency without a known rate")),
+        texts(&r.notes).iter().any(|n| n.starts_with("1 listing(s) in a currency without a known rate")),
         "{:?}",
-        r.notes
+        texts(&r.notes)
     );
 }
 
@@ -430,7 +443,7 @@ async fn ordinary_support_gem_gets_no_poe_ninja_note() {
     mount_fetch(&server, 1).await;
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(r.source, PriceSource::Trade);
-    assert!(!r.notes.iter().any(|n| n.contains("poe.ninja")), "{:?}", r.notes);
+    assert!(!texts(&r.notes).iter().any(|n| n.contains("poe.ninja")), "{:?}", texts(&r.notes));
 }
 
 #[tokio::test]
@@ -454,7 +467,7 @@ async fn edited_plan_for_a_ninja_item_searches_trade() {
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(r.source, PriceSource::Trade);
     assert_eq!(r.plan.as_ref(), Some(&plan));
-    assert!(!r.notes.iter().any(|n| n.contains("poe.ninja")), "{:?}", r.notes);
+    assert!(!texts(&r.notes).iter().any(|n| n.contains("poe.ninja")), "{:?}", texts(&r.notes));
 }
 
 #[tokio::test]

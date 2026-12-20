@@ -7,7 +7,7 @@ use gtk::{gdk, glib};
 
 use super::card::{Card, CardCallbacks};
 use super::send_request;
-use crate::protocol::{UiEvent, UiRequest};
+use crate::protocol::{Origin, UiEvent, UiRequest};
 
 pub(crate) struct PasteWindow {
     pub window: gtk::ApplicationWindow,
@@ -28,7 +28,9 @@ impl PasteWindow {
                 card.set_details(true);
             }),
             on_open_url: Box::new(move |url| send_request(&r1, UiRequest::OpenUrl { url })),
-            on_search: Box::new(move |item, plan| send_request(&r2, UiRequest::Search { item, plan })),
+            on_search: Box::new(move |item, plan| {
+                send_request(&r2, UiRequest::Search { item, plan, origin: Origin::Window })
+            }),
         });
 
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -89,7 +91,7 @@ impl PasteWindow {
                     card.show_toast("Paste item text first");
                     return;
                 }
-                send_request(&requests, UiRequest::CheckText { text: s });
+                send_request(&requests, UiRequest::CheckText { text: s, origin: Origin::Window });
             }
         };
         let do_check = Rc::new(do_check);
@@ -119,8 +121,8 @@ impl PasteWindow {
     pub fn handle(&self, event: UiEvent) {
         match event {
             UiEvent::Loading { item, .. } => self.card.show_loading(&item),
-            UiEvent::Result { item, plan, result } => self.card.show_result(&item, &plan, &result),
-            UiEvent::Error { message, retry_after_s } => self.card.show_error(&message, retry_after_s),
+            UiEvent::Result { item, plan, result, .. } => self.card.show_result(&item, &plan, &result),
+            UiEvent::Error { message, retry_after_s, .. } => self.card.show_error(&message, retry_after_s),
             UiEvent::Toast { message, .. } => self.card.show_toast(&message),
             UiEvent::ShowDetails => {
                 self.card.set_details(true);
@@ -128,6 +130,7 @@ impl PasteWindow {
             // The window is closed by the user, not by the daemon.
             UiEvent::Close | UiEvent::Click => {}
             UiEvent::ShowWindow { .. } => self.window.present(),
+            UiEvent::Status(_) | UiEvent::Capabilities(_) | UiEvent::IconsReady | UiEvent::Config(_) => {}
         }
     }
 }

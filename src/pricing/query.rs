@@ -67,7 +67,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::model::{Item, ItemMod, ModSource, PROPERTY_PREFIX, QueryPlan, Rarity, StatFilter};
+use crate::model::{Item, ItemMod, MiscFlags, ModSource, PROPERTY_PREFIX, QueryPlan, Rarity, StatFilter};
 use crate::parser::stats::{is_armour_class, is_weapon_class};
 use crate::parser::{ParseContext, derived_stats};
 
@@ -103,6 +103,14 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
         filters: Vec::new(),
         count_min: None,
         listing_status: status_option(&cfg.listing_status).to_string(),
+        collapse: false,
+        item_level_enabled: true,
+        alt_category: None,
+        gem_sockets_min: None,
+        unidentified_tier_min: None,
+        misc: MiscFlags::default(),
+        map: Vec::new(),
+        edited: false,
     };
     match item.rarity {
         Rarity::Unique => {

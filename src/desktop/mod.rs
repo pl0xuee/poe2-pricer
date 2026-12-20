@@ -1,6 +1,7 @@
-//! Desktop integration: Hyprland IPC, clipboard, unix socket,
+//! Desktop integration: backend traits, Hyprland IPC, clipboard, unix socket,
 //! daemon loop, `setup` installer, CLI report formatting.
 
+pub mod backend;
 pub mod clip;
 pub mod daemon;
 pub mod hypr;

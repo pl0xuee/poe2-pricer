@@ -814,7 +814,7 @@ impl Card {
 
         clear_box(&self.notes);
         for note in &result.notes {
-            self.notes.append(&label(note, &["muted", "small"]));
+            self.notes.append(&label(&note.to_string(), &["muted", "small"]));
         }
         self.notes.set_visible(!result.notes.is_empty());
     }

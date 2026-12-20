@@ -838,6 +838,7 @@ pub fn item_tags(item: &Item) -> Vec<(String, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Confidence, MiscFlags};
 
     fn p(amount: f64, currency: &str) -> Price {
         Price { amount, currency: currency.to_string() }
@@ -913,6 +914,11 @@ mod tests {
             trade_url: None,
             notes: vec![],
             plan: None,
+            confidence: Confidence::default(),
+            equivalent: None,
+            value_in_exalted: None,
+            trend: None,
+            data_age_s: None,
         }
     }
 
@@ -1168,6 +1174,8 @@ mod tests {
             normalized: Some(p(amount, cur)),
             indexed: None,
             account: String::new(),
+            seller_online: None,
+            negotiable: false,
         };
         assert!(is_outlier(&l(6.0, "exalted"), Some(&low)));
         assert!(!is_outlier(&l(28.3, "exalted"), Some(&low)));
@@ -1257,6 +1265,14 @@ mod tests {
             ],
             count_min: Some(2),
             listing_status: "online".into(),
+            collapse: false,
+            item_level_enabled: true,
+            alt_category: None,
+            gem_sockets_min: None,
+            unidentified_tier_min: None,
+            misc: MiscFlags::default(),
+            map: Vec::new(),
+            edited: false,
         }
     }
 

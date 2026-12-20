@@ -31,6 +31,11 @@ fn item(rarity: Rarity, name: Option<&str>, base: &str, class: &str) -> Item {
         mirrored: false,
         unmodifiable: false,
         sanctified: false,
+        twice_corrupted: false,
+        foil: false,
+        fractured: false,
+        cultivated: false,
+        unidentified_tier: None,
         raw: String::new(),
     }
 }
@@ -55,6 +60,14 @@ fn plan(base: Option<&str>, filters: Vec<StatFilter>) -> QueryPlan {
         count_min: None,
         filters,
         listing_status: "online".into(),
+        collapse: false,
+        item_level_enabled: true,
+        alt_category: None,
+        gem_sockets_min: None,
+        unidentified_tier_min: None,
+        misc: MiscFlags::default(),
+        map: Vec::new(),
+        edited: false,
     }
 }
 
@@ -76,6 +89,8 @@ fn listing(amount: f64, currency: &str, normalized: Option<Price>, minutes: u64)
         normalized,
         indexed: Some(ago(minutes)),
         account: String::new(),
+        seller_online: None,
+        negotiable: false,
     }
 }
 
@@ -90,6 +105,11 @@ fn trade(estimate: Price, low: Price, high: Price, total: u32, listings: Vec<Lis
         trade_url: Some("https://www.pathofexile.com/trade2/search/poe2/Standard/x".into()),
         notes: vec![],
         plan: None,
+        confidence: Confidence::default(),
+        equivalent: None,
+        value_in_exalted: None,
+        trend: None,
+        data_age_s: None,
     }
 }
 

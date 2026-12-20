@@ -12,6 +12,7 @@
 //! One connection per request: connect, write the request, read the reply to EOF (Hyprland
 //! closes the connection after answering).
 
+use crate::keycombo::KeyCombo;
 use crate::protocol::Anchor;
 use serde::{Deserialize, Deserializer};
 use std::path::{Path, PathBuf};
@@ -188,10 +189,14 @@ pub fn parse_monitors(reply: &str) -> Result<Vec<Monitor>, String> {
     serde_json::from_str(reply.trim()).map_err(|e| e.to_string())
 }
 
-/// Split a Hyprland key description "MODS, KEY" (e.g. "CTRL ALT, D" or ", F5") into
-/// (mods, key). None when there is no comma or no key.
+/// Split a hotkey into Hyprland (mods, key). The "MODS, KEY" form (e.g. "CTRL ALT, D" or
+/// ", F5") is taken as written; "Ctrl+Alt+D" becomes ("CTRL ALT", "D"). None when the hotkey
+/// is in neither form.
 pub fn split_hotkey(hotkey: &str) -> Option<(String, String)> {
-    let (mods, key) = hotkey.split_once(',')?;
+    let Some((mods, key)) = hotkey.split_once(',') else {
+        let combo: KeyCombo = hotkey.parse().ok()?;
+        return split_hotkey(&combo.hyprlang());
+    };
     let key = key.trim();
     if key.is_empty() || key.contains(',') {
         return None;
@@ -649,6 +654,9 @@ mod tests {
         assert_eq!(split_hotkey(", F5"), Some(("".into(), "F5".into())));
         assert_eq!(split_hotkey("CTRL D"), None);
         assert_eq!(split_hotkey("CTRL,"), None);
+        assert_eq!(split_hotkey("Ctrl+Alt+d"), Some(("CTRL ALT".into(), "D".into())));
+        assert_eq!(split_hotkey("F5"), Some(("".into(), "F5".into())));
+        assert_eq!(split_hotkey("Ctrl+"), None);
         assert_eq!(
             sendshortcut_request("CTRL ALT", "C", "0x5a1b2c3d4e50"),
             "dispatch sendshortcut CTRL ALT, C, address:0x5a1b2c3d4e50"

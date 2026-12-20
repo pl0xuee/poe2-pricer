@@ -204,6 +204,11 @@ fn parse_header(header: &[&str], raw: &str) -> Result<Item, ParseError> {
         mirrored: false,
         unmodifiable: false,
         sanctified: false,
+        twice_corrupted: false,
+        foil: false,
+        fractured: false,
+        cultivated: false,
+        unidentified_tier: None,
         raw: raw.to_string(),
     })
 }

@@ -12,7 +12,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use super::card::{Card, CardCallbacks, CardKind};
 use super::logic;
 use super::send_request;
-use crate::protocol::{Anchor, UiEvent, UiRequest};
+use crate::protocol::{Anchor, Origin, UiEvent, UiRequest};
 
 /// Toasts close after this long.
 const TOAST_TIMEOUT_S: u32 = 2;
@@ -112,7 +112,7 @@ impl Overlay {
                 }),
                 on_search: Box::new(move |item, plan| {
                     if let Some(o) = w3.upgrade() {
-                        send_request(&o.requests, UiRequest::Search { item, plan });
+                        send_request(&o.requests, UiRequest::Search { item, plan, origin: Origin::Overlay });
                         o.refit();
                     }
                 }),
@@ -195,7 +195,7 @@ impl Overlay {
 
     pub fn handle(self: &Rc<Self>, event: UiEvent) {
         match event {
-            UiEvent::Loading { item, anchor, seq } => {
+            UiEvent::Loading { item, anchor, seq, .. } => {
                 if let Some(a) = anchor {
                     *self.anchor.borrow_mut() = Some(a);
                 }
@@ -218,7 +218,7 @@ impl Overlay {
                 let secs = if self.timeout_s == 0 { 0 } else { self.timeout_s.max(LOADING_TIMEOUT_S) };
                 self.arm_timer(secs);
             }
-            UiEvent::Result { item, plan, result } => {
+            UiEvent::Result { item, plan, result, .. } => {
                 if self.card.kind() == CardKind::Loading && !self.card.is_same_item(&item) {
                     tracing::debug!("ignoring result for an item that is no longer shown");
                     return;
@@ -234,7 +234,7 @@ impl Overlay {
                     self.arm_timer(self.timeout_s);
                 }
             }
-            UiEvent::Error { message, retry_after_s } => {
+            UiEvent::Error { message, retry_after_s, .. } => {
                 let pending = self.card.is_pending();
                 self.card.show_error(&message, retry_after_s);
                 self.details_pending.set(false);
@@ -286,6 +286,7 @@ impl Overlay {
             UiEvent::Close => self.close(false),
             // For the app window (see `run_overlay`), not the card.
             UiEvent::ShowWindow { .. } => {}
+            UiEvent::Status(_) | UiEvent::Capabilities(_) | UiEvent::IconsReady | UiEvent::Config(_) => {}
         }
     }
 

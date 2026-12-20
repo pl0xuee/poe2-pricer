@@ -1,7 +1,7 @@
 //! Core loop tests with a fake desktop (Hyprland + clipboard) and a fake pricer.
 
 use super::*;
-use crate::model::{Price, PriceSource, Rarity};
+use crate::model::{Confidence, MiscFlags, Note, Price, PriceSource, Rarity};
 use std::sync::Mutex;
 
 const GAME_ADDR: &str = "0x5a1b2c3d4e50";
@@ -185,6 +185,11 @@ fn item_for(text: &str) -> Item {
         mirrored: false,
         unmodifiable: false,
         sanctified: false,
+        twice_corrupted: false,
+        foil: false,
+        fractured: false,
+        cultivated: false,
+        unidentified_tier: None,
         raw: text.into(),
     }
 }
@@ -205,6 +210,14 @@ fn plan_for(_item: &Item) -> QueryPlan {
         filters: vec![],
         count_min: None,
         listing_status: "online".into(),
+        collapse: false,
+        item_level_enabled: true,
+        alt_category: None,
+        gem_sockets_min: None,
+        unidentified_tier_min: None,
+        misc: MiscFlags::default(),
+        map: Vec::new(),
+        edited: false,
     }
 }
 
@@ -217,8 +230,13 @@ fn result_for(label: &str) -> PriceResult {
         total_listed: Some(3),
         listings: vec![],
         trade_url: None,
-        notes: vec![label.to_string()],
+        notes: vec![Note::Other(label.to_string())],
         plan: None,
+        confidence: Confidence::default(),
+        equivalent: None,
+        value_in_exalted: None,
+        trend: None,
+        data_age_s: None,
     }
 }
 
@@ -328,7 +346,7 @@ async fn check_in_game_copies_and_prices() {
     match ev.as_slice() {
         [UiEvent::Result { item, result, .. }] => {
             assert_eq!(item.label(), "Hate Loop Ruby Ring");
-            assert_eq!(result.notes, vec!["Hate Loop Ruby Ring".to_string()]);
+            assert_eq!(result.notes, vec![Note::Other("Hate Loop Ruby Ring".to_string())]);
         }
         other => panic!("{other:?}"),
     }
@@ -522,8 +540,9 @@ async fn rate_limit_becomes_error_with_countdown() {
     command(&mut core, check()).await;
     core.pump().await;
     match drain(&rx).as_slice() {
-        [UiEvent::Loading { .. }, UiEvent::Error { retry_after_s, message }] => {
+        [UiEvent::Loading { .. }, UiEvent::Error { retry_after_s, message, kind, origin, .. }] => {
             assert_eq!(*retry_after_s, Some(42));
+            assert_eq!((*kind, *origin), (ErrorKind::RateLimited, Origin::Overlay));
             assert!(message.contains("rate limited"), "{message}");
         }
         other => panic!("{other:?}"),
@@ -584,11 +603,17 @@ async fn check_text_command_and_window_request() {
 
     // Fallback window (no desktop): no anchor, no Hyprland calls.
     let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
-    core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into() }).await;
+    core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into(), origin: Origin::Window }).await;
     core.pump().await;
     let ev = drain(&rx);
     assert!(
-        matches!(ev.as_slice(), [UiEvent::Loading { anchor: None, .. }, UiEvent::Result { .. }]),
+        matches!(
+            ev.as_slice(),
+            [
+                UiEvent::Loading { anchor: None, origin: Origin::Window, .. },
+                UiEvent::Result { origin: Origin::Window, .. }
+            ]
+        ),
         "{ev:?}"
     );
 }
@@ -598,7 +623,7 @@ async fn search_request_reprices() {
     let (mut core, rx) = setup(Config::default(), None, Mode::Ok, 0);
     let item = Box::new(item_for(ITEM_TEXT_2));
     let plan = Box::new(plan_for(&item));
-    core.handle_request(UiRequest::Search { item, plan }).await;
+    core.handle_request(UiRequest::Search { item, plan, origin: Origin::Overlay }).await;
     core.pump().await;
     match drain(&rx).as_slice() {
         [UiEvent::Result { item, .. }] => assert_eq!(item.label(), "Victory Beads Jade Amulet"),

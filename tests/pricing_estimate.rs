@@ -3,10 +3,16 @@
 use std::path::PathBuf;
 
 use poe2_pricer::config::Config;
+use poe2_pricer::model::Note;
 use poe2_pricer::pricing::ninja::{Overview, RateTable};
 use poe2_pricer::pricing::{Estimate, build_listings, estimate};
 use poe2_pricer::trade::FetchResult;
 use serde_json::json;
+
+/// Note texts as the user sees them.
+fn texts(notes: &[Note]) -> Vec<String> {
+    notes.iter().map(ToString::to_string).collect()
+}
 
 fn read(rel: &str) -> String {
     std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
@@ -103,6 +109,7 @@ fn captured_listings_convert_and_keep_the_cheap_regal() {
     let cfg = Config::default();
     let mut notes = Vec::new();
     let p = build_listings(&captured_fetch(), &rates(), &cfg, &mut notes);
+    let notes = texts(&notes);
     // 1 regal = 0.002994 divine = 0.002994 * 150.6 exalted ≈ 0.45 ex. With only 3 listings
     // nothing is treated as an outlier.
     assert_eq!(p.listings.len(), 3);
@@ -127,6 +134,7 @@ fn low_confidence_note_counts_the_listings_used() {
         [1.0, 30.0, 31.0, 32.0, 33.0].iter().map(|a| listing(*a, "exalted")).collect();
     let mut notes = Vec::new();
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    let notes = texts(&notes);
     assert_eq!(p.listings.len(), 5);
     assert!(close(p.estimate.unwrap().amount, 31.5));
     assert_eq!(
@@ -143,6 +151,7 @@ fn listings_are_sorted_by_converted_price() {
     let fetched = vec![listing(30.0, "chaos"), listing(1.0, "divine"), listing(100.0, "exalted")];
     let mut notes = Vec::new();
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    let notes = texts(&notes);
     let cur: Vec<&str> = p.listings.iter().map(|l| l.price.currency.as_str()).collect();
     // 30 chaos = 30 / 26.26 * 150.6 ≈ 172 ex; 1 divine = 150.6 ex.
     assert_eq!(cur, vec!["exalted", "divine", "chaos"]);
@@ -166,6 +175,7 @@ fn display_currency_and_divine_threshold() {
     let mut cfg = Config { divine_threshold_exalted: 200.0, ..Config::default() };
     let mut notes = Vec::new();
     let p = build_listings(&fetched, &rates(), &cfg, &mut notes);
+    let notes = texts(&notes);
     let e = p.estimate.unwrap();
     assert_eq!(e.currency, "divine");
     assert!(close(e.amount, 320.0 / 150.6));
@@ -183,6 +193,7 @@ fn unknown_currencies_and_missing_rates() {
     let mut notes = Vec::new();
     let fetched = vec![listing(5.0, "exalted"), listing(2.0, "mystery-orb"), listing(6.0, "exalted")];
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    let notes = texts(&notes);
     assert_eq!(p.listings.len(), 3);
     assert_eq!(p.listings[2].price.currency, "mystery-orb");
     assert!(p.listings[2].normalized.is_none());
@@ -194,6 +205,7 @@ fn unknown_currencies_and_missing_rates() {
     let mut notes = Vec::new();
     let fetched = vec![listing(3.0, "divine"), listing(4.0, "divine"), listing(5.0, "divine")];
     let p = build_listings(&fetched, &RateTable::empty(), &Config::default(), &mut notes);
+    let notes = texts(&notes);
     let e = p.estimate.unwrap();
     assert_eq!((e.amount, e.currency.as_str()), (4.0, "divine"));
     assert!(notes.iter().any(|n| n.contains("no exchange rates available")), "{notes:?}");
@@ -213,6 +225,7 @@ fn unpriced_listings_are_skipped() {
     let fetched = vec![unpriced, listing(0.0, "exalted"), listing(2.0, "exalted")];
     let mut notes = Vec::new();
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    let notes = texts(&notes);
     assert_eq!(p.listings.len(), 1);
     assert!(notes.iter().any(|n| n == "2 listing(s) without a usable price ignored"), "{notes:?}");
     let p = build_listings(&[], &rates(), &Config::default(), &mut Vec::new());
@@ -227,6 +240,7 @@ fn stacked_listings_are_priced_per_unit() {
     let fetched = vec![stack, listing(0.5, "exalted"), listing(0.6, "exalted")];
     let mut notes = Vec::new();
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    let notes = texts(&notes);
     assert!(p.listings.iter().all(|l| l.price.amount <= 0.6), "{:?}", p.listings);
     assert!(notes.iter().any(|n| n == "stacked listings shown per unit"), "{notes:?}");
 }

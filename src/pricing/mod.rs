@@ -42,7 +42,9 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 
 use crate::config::Config;
-use crate::model::{Item, Listing, Price, PriceResult, PriceSource, QueryPlan};
+use crate::model::{
+    Confidence, ConfidenceLevel, Item, Listing, Note, Price, PriceResult, PriceSource, QueryPlan,
+};
 use crate::parser::{ParseContext, ParseError};
 use crate::trade::client::MAX_FETCH_IDS;
 use crate::trade::{DataKind, FetchResult, League, SearchResponse, TradeClient, TradeError};
@@ -100,7 +102,7 @@ struct SearchOutcome {
 /// League in use plus the notes that come with it (e.g. fallback to Standard).
 struct LeagueState {
     id: String,
-    notes: Vec<String>,
+    notes: Vec<Note>,
     /// Last resolution attempt; None forces one on the next price check.
     checked: Option<Instant>,
     /// Leagues used before (plans made for them follow the current one).
@@ -162,9 +164,10 @@ impl Engine {
                     // the first price check instead of an hour later.
                     league_failed = true;
                     tracing::warn!("cannot load trade leagues: {e}");
-                    let note = format!(
-                        "could not load the league list ({e}); using {FALLBACK_LEAGUE} (set league in the config)"
-                    );
+                    let note = Note::LeagueFallback {
+                        league: FALLBACK_LEAGUE.to_string(),
+                        error: Some(e.to_string()),
+                    };
                     (FALLBACK_LEAGUE.to_string(), vec![note])
                 }
             }
@@ -306,7 +309,7 @@ impl Engine {
             return Ok(self.ninja_result(item, plan, &np, notes));
         }
         if !edited && self.ninja.expects_price(item) {
-            notes.push("no poe.ninja price; using trade listings".into());
+            notes.push(Note::NoNinjaPrice);
         }
         if plan.base_type.is_none() && plan.name.is_none() && plan.category.is_none() {
             return Err(PriceError::Unsupported("no base type, name or category to search for".into()));
@@ -326,7 +329,7 @@ impl Engine {
         item: &Item,
         plan: &QueryPlan,
         np: &NinjaPrice,
-        mut notes: Vec<String>,
+        mut notes: Vec<Note>,
     ) -> PriceResult {
         let base = display_currency(&self.cfg);
         let primary = np.rates.primary().unwrap_or("divine").to_string();
@@ -345,12 +348,13 @@ impl Engine {
         if let Some((n, _)) = item.stack_size
             && n > 1
         {
-            notes.push(format!("stack of {n}: ≈ {} {currency}", fmt_amount(amount * f64::from(n))));
+            let price = Price { amount: amount * f64::from(n), currency: currency.clone() };
+            notes.push(Note::StackTotal { n, price });
         }
         if np.low_volume() {
-            notes.push("low trade volume on poe.ninja: price may be unreliable".into());
+            notes.push(Note::LowVolume);
         }
-        notes.push(format!("poe.ninja exchange ({})", np.ninja_type));
+        notes.push(Note::NinjaSource { overview: np.ninja_type.to_string() });
         PriceResult {
             source: PriceSource::Ninja,
             estimate: Some(Price { amount, currency }),
@@ -359,12 +363,17 @@ impl Engine {
             total_listed: None,
             listings: Vec::new(),
             trade_url: Some(self.client.site_url_for_query(&plan.league, &query::to_search_json(plan))),
+            confidence: confidence(&notes),
             notes,
             plan: None,
+            equivalent: None,
+            value_in_exalted: None,
+            trend: None,
+            data_age_s: None,
         }
     }
 
-    async fn trade_price(&self, plan: &QueryPlan, mut notes: Vec<String>) -> Result<PriceResult, PriceError> {
+    async fn trade_price(&self, plan: &QueryPlan, mut notes: Vec<Note>) -> Result<PriceResult, PriceError> {
         let mut used = plan.clone();
         let body = query::to_search_json(&used);
         let mut outcome = match self.search(&used.league, &body).await {
@@ -379,7 +388,7 @@ impl Engine {
                         st.checked = None;
                     }
                 }
-                notes.push(format!("trade search failed: {e}"));
+                notes.push(Note::SearchFailed { kind: e.kind(), detail: e.to_string() });
                 return Ok(PriceResult {
                     source: PriceSource::Trade,
                     estimate: None,
@@ -388,8 +397,13 @@ impl Engine {
                     total_listed: None,
                     listings: Vec::new(),
                     trade_url: Some(self.client.site_url_for_query(&used.league, &body)),
+                    confidence: confidence(&notes),
                     notes,
                     plan: Some(used),
+                    equivalent: None,
+                    value_in_exalted: None,
+                    trend: None,
+                    data_age_s: None,
                 });
             }
         };
@@ -401,12 +415,12 @@ impl Engine {
             let wider_body = query::to_search_json(&wider);
             match self.search(&wider.league, &wider_body).await {
                 Ok(o) => {
-                    notes.push(format!("widened search (no results with all filters): {desc}"));
+                    notes.push(Note::Widened { dropped: desc });
                     used = wider;
                     outcome = o;
                 }
                 Err(e @ (TradeError::RateLimited { .. } | TradeError::Network(_))) => return Err(e.into()),
-                Err(e) => notes.push(format!("no results; widening failed: {e}")),
+                Err(e) => notes.push(Note::WideningFailed { kind: e.kind(), detail: e.to_string() }),
             }
         }
 
@@ -415,7 +429,7 @@ impl Engine {
             Ok(f) => f,
             Err(e @ TradeError::RateLimited { .. }) => return Err(e.into()),
             Err(e) => {
-                notes.push(format!("listings not loaded: {e}"));
+                notes.push(Note::FetchFailed { kind: e.kind(), detail: e.to_string() });
                 Vec::new()
             }
         };
@@ -431,8 +445,13 @@ impl Engine {
             total_listed: Some(search.total),
             listings: priced.listings,
             trade_url: Some(self.client.site_url(&used.league, &search.id)),
+            confidence: confidence(&notes),
             notes,
             plan: Some(used),
+            equivalent: None,
+            value_in_exalted: None,
+            trend: None,
+            data_age_s: None,
         })
     }
 
@@ -469,21 +488,27 @@ fn is_auto_league(league: &str) -> bool {
 }
 
 /// Current trade league from the league list, with a note when falling back to Standard.
-async fn resolve_league(client: &TradeClient, realm: &str) -> Result<(String, Vec<String>), TradeError> {
+async fn resolve_league(client: &TradeClient, realm: &str) -> Result<(String, Vec<Note>), TradeError> {
     league_from_list(&client.leagues().await?, realm)
 }
 
 /// Pick the league from a list, or fall back to Standard with a note.
-fn league_from_list(list: &[League], realm: &str) -> Result<(String, Vec<String>), TradeError> {
+fn league_from_list(list: &[League], realm: &str) -> Result<(String, Vec<Note>), TradeError> {
     Ok(match pick_league(list, realm) {
         Some(l) => (l, Vec::new()),
         None => (
             FALLBACK_LEAGUE.to_string(),
-            vec![format!(
-                "no current trade league found; using {FALLBACK_LEAGUE} (set league in the config)"
-            )],
+            vec![Note::LeagueFallback { league: FALLBACK_LEAGUE.to_string(), error: None }],
         ),
     })
+}
+
+/// Low when the notes say the estimate rests on few listings or little trade volume.
+fn confidence(notes: &[Note]) -> Confidence {
+    let reasons: Vec<Note> =
+        notes.iter().filter(|n| matches!(n, Note::FewListings(_) | Note::LowVolume)).cloned().collect();
+    let level = if reasons.is_empty() { ConfidenceLevel::High } else { ConfidenceLevel::Low };
+    Confidence { level, reasons }
 }
 
 /// A trade API/HTTP error whose message is about the league (unknown or ended league).
@@ -594,7 +619,7 @@ pub fn build_listings(
     fetched: &[FetchResult],
     rates: &ninja::RateTable,
     cfg: &Config,
-    notes: &mut Vec<String>,
+    notes: &mut Vec<Note>,
 ) -> PricedListings {
     // A listed price is for the whole stack; compare per-unit prices.
     let mut stacked = false;
@@ -616,11 +641,11 @@ pub fn build_listings(
         })
         .collect();
     if stacked {
-        notes.push("stacked listings shown per unit".into());
+        notes.push(Note::PerUnit);
     }
     let unpriced = fetched.len() - raw.len();
     if unpriced > 0 {
-        notes.push(format!("{unpriced} listing(s) without a usable price ignored"));
+        notes.push(Note::Unpriced(unpriced as u32));
     }
     if raw.is_empty() {
         return PricedListings { listings: Vec::new(), estimate: None, low: None, high: None };
@@ -649,14 +674,12 @@ pub fn build_listings(
         if raw.iter().all(|(p, ..)| &p.currency == first) {
             target = first.clone();
             normalized = raw.iter().map(|(p, ..)| Some(p.amount)).collect();
-            notes.push(format!("no exchange rates available; prices shown in {target} as listed"));
+            notes.push(Note::NoRates { currency: target.to_string() });
         }
     }
     let unconverted = normalized.iter().filter(|n| n.is_none()).count();
     if unconverted > 0 {
-        notes.push(format!(
-            "{unconverted} listing(s) in a currency without a known rate are not in the estimate"
-        ));
+        notes.push(Note::PartialRates(unconverted as u32));
     }
 
     let mut listings: Vec<Listing> = raw
@@ -667,6 +690,8 @@ pub fn build_listings(
             normalized: n.map(|amount| Price { amount, currency: target.clone() }),
             indexed,
             account,
+            seller_online: None,
+            negotiable: false,
         })
         .collect();
     // Cheapest first by converted price; unconvertible ones last (stable: trade order kept).
@@ -681,11 +706,10 @@ pub fn build_listings(
     let est = estimate(&values);
     if let Some(e) = &est {
         if e.dropped > 0 {
-            notes
-                .push(format!("ignored {} suspiciously cheap listing(s) (below half the median)", e.dropped));
+            notes.push(Note::OutliersDropped(e.dropped as u32));
         }
         if e.used < FEW_LISTINGS {
-            notes.push(format!("estimate from only {} listing(s): low confidence", e.used));
+            notes.push(Note::FewListings(e.used as u32));
         }
     }
     let price = |amount: f64| Price { amount, currency: target.clone() };
@@ -695,13 +719,6 @@ pub fn build_listings(
         low: est.as_ref().map(|e| price(e.low)),
         high: est.as_ref().map(|e| price(e.high)),
     }
-}
-
-/// Amount for notes: up to 2 decimals, trailing zeros trimmed.
-fn fmt_amount(v: f64) -> String {
-    let s = format!("{v:.2}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-0" { "0".into() } else { s.to_string() }
 }
 
 #[cfg(test)]
@@ -753,10 +770,6 @@ mod tests {
         assert_eq!(median(&[1.0]), 1.0);
         assert_eq!(median(&[1.0, 3.0]), 2.0);
         assert_eq!(median(&[1.0, 2.0, 10.0]), 2.0);
-        assert_eq!(fmt_amount(450.0), "450");
-        assert_eq!(fmt_amount(1.5), "1.5");
-        assert_eq!(fmt_amount(0.123), "0.12");
-        assert_eq!(fmt_amount(0.0), "0");
     }
 
     #[test]

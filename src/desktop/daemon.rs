@@ -12,11 +12,11 @@
 
 use crate::config::Config;
 use crate::desktop::hypr::{self, ActiveWindow, CursorPos, Hypr, Monitor};
-use crate::desktop::{clip, ipc, report, setup};
-use crate::model::{Item, PriceResult, QueryPlan};
+use crate::desktop::{backend, clip, ipc, report, setup};
+use crate::model::{ErrorKind, Item, PriceResult, QueryPlan};
 use crate::parser::ParseError;
 use crate::pricing::{Engine, PriceError};
-use crate::protocol::{Anchor, Command, Reply, UiEvent, UiRequest};
+use crate::protocol::{Anchor, Command, Origin, Reply, UiEvent, UiRequest};
 use crate::trade::TradeError;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -204,23 +204,23 @@ enum PricerState<P> {
     Ready(Arc<P>),
 }
 
-/// Is this the game window? Class must match exactly, or the title contain the configured
-/// title. Empty config values never match.
-/// The class must match, or the whole window title (an exact match, so a browser tab named
-/// "Path of Exile 2 Trade" is not mistaken for the game).
+/// Is this the game window? See [`backend::is_game`].
 pub fn is_game_window(cfg: &Config, w: &ActiveWindow) -> bool {
-    let class = cfg.game_window_class.trim();
-    let title = cfg.game_window_title.trim();
-    (!class.is_empty() && w.class == class) || (!title.is_empty() && w.title.trim() == title)
+    backend::is_game(cfg, &w.class, &w.title)
 }
 
 /// UI event for a failed pricing run.
-pub fn price_error_event(e: &PriceError) -> UiEvent {
+pub fn price_error_event(e: &PriceError, origin: Origin) -> UiEvent {
     let retry_after_s = match e {
         PriceError::Trade(TradeError::RateLimited { retry_after_s }) => Some(*retry_after_s),
         _ => None,
     };
-    UiEvent::Error { message: e.to_string(), retry_after_s }
+    let kind = match e {
+        PriceError::Trade(t) => t.kind(),
+        PriceError::Unsupported(_) => ErrorKind::Unsupported,
+        PriceError::Other(_) => ErrorKind::Other,
+    };
+    UiEvent::Error { message: e.to_string(), retry_after_s, kind, detail: None, origin }
 }
 
 /// Monitor-local cursor anchor; None (default monitor) when Hyprland can't tell.
@@ -360,8 +360,9 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         self.send(UiEvent::Toast { message: message.into(), anchor, seq });
     }
 
-    fn error(&self, message: impl Into<String>) {
-        self.send(UiEvent::Error { message: message.into(), retry_after_s: None });
+    fn error(&self, kind: ErrorKind, message: impl Into<String>, origin: Origin) {
+        let message = message.into();
+        self.send(UiEvent::Error { message, retry_after_s: None, kind, detail: None, origin });
     }
 
     pub(crate) fn on_engine(&mut self, st: EngineStatus<P>) {
@@ -376,7 +377,8 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 }
                 if !self.reported_engine_failure {
                     self.reported_engine_failure = true;
-                    self.error(format!("Could not load price data (retrying): {msg}"));
+                    let msg = format!("Could not load price data (retrying): {msg}");
+                    self.error(ErrorKind::NotReady, msg, Origin::Overlay);
                 }
                 self.pricer = PricerState::Failed(msg);
             }
@@ -409,7 +411,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         }
     }
 
-    fn spawn_pricing(&mut self, pricer: Arc<P>, item: Box<Item>, plan: Box<QueryPlan>) {
+    fn spawn_pricing(&mut self, pricer: Arc<P>, item: Box<Item>, plan: Box<QueryPlan>, origin: Origin) {
         self.cancel_pricing();
         let generation = self.generation;
         let tx = self.done_tx.clone();
@@ -420,16 +422,19 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             };
             let mut inner = AbortOnDrop(inner);
             let ev = match (&mut inner.0).await {
-                Ok(Ok(result)) => UiEvent::Result { item, plan, result: Box::new(result) },
+                Ok(Ok(result)) => UiEvent::Result { item, plan, result: Box::new(result), origin },
                 Ok(Err(e)) => {
                     tracing::warn!("pricing failed: {e}");
-                    price_error_event(&e)
+                    price_error_event(&e, origin)
                 }
                 Err(e) if e.is_panic() => {
                     tracing::error!("pricing task panicked");
                     UiEvent::Error {
                         message: "Internal error while pricing this item".into(),
                         retry_after_s: None,
+                        kind: ErrorKind::Internal,
+                        detail: None,
+                        origin,
                     }
                 }
                 Err(_) => return, // cancelled
@@ -468,6 +473,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         text: &str,
         anchor: Option<Anchor>,
         enter_submap: bool,
+        origin: Origin,
     ) -> Result<(), CheckFailed> {
         let had_card = self.shown.take().is_some();
         self.cancel_pricing();
@@ -502,11 +508,11 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         let item = Box::new(item);
         self.shown = Some(item.clone());
         let seq = self.next_showing();
-        self.send(UiEvent::Loading { item: item.clone(), anchor: anchor.clone(), seq });
+        self.send(UiEvent::Loading { item: item.clone(), anchor: anchor.clone(), seq, origin });
         if enter_submap {
             self.enter_submap().await;
         }
-        self.spawn_pricing(pricer, item, Box::new(plan));
+        self.spawn_pricing(pricer, item, Box::new(plan), origin);
         Ok(())
     }
 
@@ -618,7 +624,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             }
         };
         match text {
-            Ok(Some(text)) => self.start_check(&text, a, true).await.is_ok(),
+            Ok(Some(text)) => self.start_check(&text, a, true, Origin::Overlay).await.is_ok(),
             Ok(None) => {
                 tracing::info!("no item under cursor");
                 self.no_item(a, "No item under cursor").await;
@@ -708,7 +714,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                     None => None,
                 };
                 let enter = self.desktop.is_some();
-                let r = match self.start_check(&text, a, enter).await {
+                let r = match self.start_check(&text, a, enter, Origin::Overlay).await {
                     Ok(()) => ok,
                     Err(f) => Reply { ok: false, message: Some(f.message), not_an_item: f.not_an_item },
                 };
@@ -733,22 +739,25 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
 
     pub(crate) async fn handle_request(&mut self, req: UiRequest) {
         match req {
-            UiRequest::Search { item, plan } => match self.ready() {
+            UiRequest::Search { item, plan, origin } => match self.ready() {
                 Ok(p) => {
                     self.shown = Some(item.clone());
-                    self.spawn_pricing(p, item, plan);
+                    self.spawn_pricing(p, item, plan, origin);
                 }
-                Err(msg) => self.error(msg),
+                Err(msg) => self.error(ErrorKind::NotReady, msg, origin),
             },
-            UiRequest::CheckText { text } => {
+            UiRequest::CheckText { text, origin } => {
                 let enter = self.desktop.is_some();
-                let _ = self.start_check(&text, None, enter).await;
+                let _ = self.start_check(&text, None, enter, origin).await;
             }
             UiRequest::OpenUrl { url } => {
                 if let Err(e) = self.open_url(&url).await {
                     tracing::warn!("{e}");
-                    self.error(e);
+                    self.error(ErrorKind::Other, e, Origin::Overlay);
                 }
+            }
+            UiRequest::Retry | UiRequest::OpenSearch { .. } | UiRequest::ApplyConfig(_) => {
+                tracing::debug!("ignoring {req:?}")
             }
             UiRequest::Closed { seq } if seq == self.showing.load(Ordering::Relaxed) => {
                 self.close(false).await
@@ -852,23 +861,7 @@ fn web_url(url: &str) -> Result<&str, String> {
 
 /// Open an http(s) URL with `xdg-open`, detached from the daemon's process group.
 fn open_url(url: &str) -> Result<(), String> {
-    let u = web_url(url)?;
-    let mut cmd = tokio::process::Command::new("xdg-open");
-    cmd.arg(u)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0);
-    match cmd.spawn() {
-        Ok(mut child) => {
-            // Reap it so it doesn't linger as a zombie.
-            tokio::spawn(async move {
-                let _ = child.wait().await;
-            });
-            Ok(())
-        }
-        Err(e) => Err(format!("Could not run xdg-open: {e}")),
-    }
+    backend::xdg_open(web_url(url)?).map_err(|e| e.to_string())
 }
 
 /// Build the engine, retrying with exponential backoff until it works.
@@ -989,14 +982,19 @@ async fn log_events(events: async_channel::Receiver<UiEvent>) {
             UiEvent::Result { item, result, .. } => {
                 tracing::info!("{}", report::summary_line(&item, &result))
             }
-            UiEvent::Error { message, retry_after_s } => match retry_after_s {
+            UiEvent::Error { message, retry_after_s, .. } => match retry_after_s {
                 Some(s) => tracing::warn!("{message} (retry in {s}s)"),
                 None => tracing::warn!("{message}"),
             },
             UiEvent::Toast { message, .. } => tracing::info!("{message}"),
             UiEvent::ShowDetails => tracing::info!("details requested"),
             UiEvent::Close => tracing::info!("overlay closed"),
-            UiEvent::Click | UiEvent::ShowWindow { .. } => {}
+            UiEvent::Click
+            | UiEvent::ShowWindow { .. }
+            | UiEvent::Status(_)
+            | UiEvent::Capabilities(_)
+            | UiEvent::IconsReady
+            | UiEvent::Config(_) => {}
         }
     }
 }

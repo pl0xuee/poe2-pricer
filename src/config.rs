@@ -1,11 +1,20 @@
 //! User configuration, `~/.config/poe2-pricer/config.toml`. Every field has a default so a missing
-//! or partial file works.
+//! or partial file works. Unknown keys are ignored with a warning, so a config written by a
+//! newer version still loads.
 
+use crate::desktop::backend::DesktopKind;
+use crate::pricing::query::STATUS_OPTIONS;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Values of `display_currency`.
+pub const DISPLAY_CURRENCIES: &[&str] = &["auto", "exalted", "divine", "chaos"];
+/// Values of `trigger_mode`.
+pub const TRIGGER_MODES: &[&str] = &["auto", "hotkey", "copy"];
+
+/// Settings from `config.toml`; missing keys take their defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Config {
     /// League id, or "auto" = first non-Standard, non-Hardcore league from the trade leagues list.
     pub league: String,
@@ -17,9 +26,11 @@ pub struct Config {
     pub item_header: String,
     /// Stat filter min = rolled value × this.
     pub roll_tolerance: f64,
-    /// "online", "securable" or "any".
+    /// One of `pricing::query::STATUS_OPTIONS`: "online", "securable", "any", ...
     pub listing_status: String,
-    /// "exalted" or "divine" or "chaos".
+    /// Show one listing per seller.
+    pub collapse_listings: bool,
+    /// "auto", "exalted", "divine" or "chaos".
     pub display_currency: String,
     /// When display_currency is "exalted", show prices in divine once the exalted amount
     /// reaches this. 0 = never switch.
@@ -28,14 +39,29 @@ pub struct Config {
     pub overlay_timeout_s: u32,
     /// Contact info included in the User-Agent (e.g. an email or forum name). May be empty.
     pub contact: String,
-    /// Hotkey description written by `poe2-pricer setup` (Hyprland syntax "MODS, KEY").
+    /// Hotkey bound by `poe2-pricer setup`: "Ctrl+D", or Hyprland's "CTRL, D".
     pub hotkey_check: String,
     pub hotkey_details: String,
+    /// "auto" (detect the desktop) or one of `DesktopKind::NAMES`.
+    pub backend: String,
+    /// What starts a price check: "hotkey", "copy" (the game's Ctrl+Alt+C) or "auto".
+    pub trigger_mode: String,
     pub endpoints: Endpoints,
 }
 
+/// What starts a price check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerMode {
+    /// A hotkey copies the hovered item.
+    Hotkey,
+    /// The user copies the item in game; the daemon prices item text it sees on the clipboard.
+    Copy,
+}
+
+/// API base URLs (overridden in tests).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Endpoints {
     /// Base for trade2 API, no trailing slash.
     pub trade_api: String,
@@ -67,19 +93,23 @@ impl Default for Config {
             item_header: "Item Class:".into(),
             roll_tolerance: 0.9,
             listing_status: "online".into(),
-            display_currency: "exalted".into(),
+            collapse_listings: true,
+            display_currency: "auto".into(),
             divine_threshold_exalted: 0.0,
             restore_clipboard: false,
             overlay_timeout_s: 8,
             contact: String::new(),
             hotkey_check: "CTRL, D".into(),
             hotkey_details: "CTRL ALT, D".into(),
+            backend: "auto".into(),
+            trigger_mode: "auto".into(),
             endpoints: Endpoints::default(),
         }
     }
 }
 
 impl Config {
+    /// `~/.config/poe2-pricer/config.toml`.
     pub fn path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("~/.config"))
@@ -87,6 +117,7 @@ impl Config {
             .join("config.toml")
     }
 
+    /// `~/.cache/poe2-pricer`.
     pub fn cache_dir() -> PathBuf {
         dirs::cache_dir().unwrap_or_else(|| PathBuf::from("/tmp")).join("poe2-pricer")
     }
@@ -96,19 +127,32 @@ impl Config {
         Self::load_from(&Self::path())
     }
 
-    /// Unknown keys (typos) and unknown `listing_status` / `display_currency` values are
-    /// errors instead of silently falling back to defaults.
+    /// Unknown `listing_status`, `display_currency`, `backend` or `trigger_mode` values are
+    /// errors instead of silently falling back to defaults. Unknown keys are logged.
     pub fn load_from(path: &std::path::Path) -> anyhow::Result<Self> {
-        let invalid = |e: &dyn std::fmt::Display| anyhow::anyhow!("invalid config {}: {e}", path.display());
         match std::fs::read_to_string(path) {
             Ok(s) => {
-                let cfg: Self = toml::from_str(&s).map_err(|e| invalid(&e))?;
-                cfg.validate().map_err(|e| invalid(&e))?;
+                let (cfg, warnings) = Self::from_toml(&s)
+                    .map_err(|e| anyhow::anyhow!("invalid config {}: {e}", path.display()))?;
+                for w in warnings {
+                    tracing::warn!("{}: {w}", path.display());
+                }
                 Ok(cfg)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Parse and validate config text. Returns the config and one warning per unknown key.
+    pub fn from_toml(text: &str) -> Result<(Self, Vec<String>), String> {
+        let cfg: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        cfg.validate()?;
+        let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+        let known = toml::Table::try_from(Self::default()).map_err(|e| e.to_string())?;
+        let mut warnings = Vec::new();
+        unknown_keys(&table, &known, "", &mut warnings);
+        Ok((cfg, warnings))
     }
 
     /// Check keys whose values come from a fixed set (case-insensitive).
@@ -120,16 +164,50 @@ impl Config {
                 Err(format!("{key} = {value:?} is not one of {}", allowed.join(", ")))
             }
         };
-        check("listing_status", &self.listing_status, &["online", "securable", "any"])?;
-        check("display_currency", &self.display_currency, &["exalted", "divine", "chaos"])
+        check("listing_status", &self.listing_status, STATUS_OPTIONS)?;
+        check("display_currency", &self.display_currency, DISPLAY_CURRENCIES)?;
+        let backends: Vec<&str> = std::iter::once("auto").chain(DesktopKind::NAMES).collect();
+        check("backend", &self.backend, &backends)?;
+        check("trigger_mode", &self.trigger_mode, TRIGGER_MODES)
     }
 
+    /// The desktop chosen with `backend`; None = detect it.
+    pub fn backend_kind(&self) -> Option<DesktopKind> {
+        self.backend.parse().ok()
+    }
+
+    /// The trigger mode on `desktop`. "auto" is copy on GNOME (a GNOME shortcut would take
+    /// the key in every app) and hotkey everywhere else.
+    pub fn trigger_mode(&self, desktop: DesktopKind) -> TriggerMode {
+        match self.trigger_mode.trim().to_ascii_lowercase().as_str() {
+            "hotkey" => TriggerMode::Hotkey,
+            "copy" => TriggerMode::Copy,
+            _ if desktop == DesktopKind::Gnome => TriggerMode::Copy,
+            _ => TriggerMode::Hotkey,
+        }
+    }
+
+    /// User-Agent header for API requests.
     pub fn user_agent(&self) -> String {
         let v = env!("CARGO_PKG_VERSION");
         if self.contact.trim().is_empty() {
             format!("poe2-pricer/{v}")
         } else {
             format!("poe2-pricer/{v} (contact: {})", self.contact.trim())
+        }
+    }
+}
+
+/// Push a warning for each key of `table` that `known` does not have, recursing into tables
+/// both have (`[endpoints]`).
+fn unknown_keys(table: &toml::Table, known: &toml::Table, prefix: &str, warnings: &mut Vec<String>) {
+    for (key, value) in table {
+        match (known.get(key), value) {
+            (None, _) => warnings.push(format!("unknown key {prefix}{key} (ignored)")),
+            (Some(toml::Value::Table(k)), toml::Value::Table(t)) => {
+                unknown_keys(t, k, &format!("{prefix}{key}."), warnings)
+            }
+            _ => {}
         }
     }
 }
@@ -154,22 +232,45 @@ mod tests {
     }
 
     #[test]
-    fn unknown_keys_are_errors() {
-        let err = load("listing_staus = \"any\"\n").unwrap_err().to_string();
-        assert!(err.contains("listing_staus"), "{err}");
-        // PLAN.md once documented these names; they are trade_api / ninja_api.
-        let err = load("[endpoints]\ntrade_base = \"http://x\"\n").unwrap_err().to_string();
-        assert!(err.contains("trade_base"), "{err}");
+    fn unknown_keys_are_warnings() {
+        let text = "listing_staus = \"any\"\nleague = \"Standard\"\n[endpoints]\ntrade_base = \"http://x\"\n";
+        let (c, warnings) = Config::from_toml(text).unwrap();
+        assert_eq!(c.league, "Standard");
+        assert_eq!(c.listing_status, "online");
+        assert_eq!(
+            warnings,
+            vec!["unknown key endpoints.trade_base (ignored)", "unknown key listing_staus (ignored)"]
+        );
+        assert_eq!(load(text).unwrap(), c);
+        assert_eq!(Config::from_toml("").unwrap(), (Config::default(), Vec::new()));
     }
 
     #[test]
     fn enum_values_are_checked() {
         let err = load("display_currency = \"divines\"\n").unwrap_err().to_string();
-        assert!(err.contains("display_currency") && err.contains("exalted, divine, chaos"), "{err}");
+        assert!(err.contains("display_currency") && err.contains("auto, exalted, divine, chaos"), "{err}");
         let err = load("listing_status = \"instant\"\n").unwrap_err().to_string();
-        assert!(err.contains("online, securable, any"), "{err}");
+        assert!(err.contains("available, securable, onlineleague, online, any"), "{err}");
+        let err = load("backend = \"wayfire\"\n").unwrap_err().to_string();
+        assert!(err.contains("auto, hyprland, sway"), "{err}");
+        let err = load("trigger_mode = \"mouse\"\n").unwrap_err().to_string();
+        assert!(err.contains("auto, hotkey, copy"), "{err}");
         let c = load("display_currency = \"Divine\"\nlisting_status = \"ANY\"\n").unwrap();
         assert_eq!(c.display_currency, "Divine");
+        let c = load("listing_status = \"securable\"\nbackend = \"Sway\"\n").unwrap();
+        assert_eq!(c.backend_kind(), Some(DesktopKind::Sway));
         assert!(Config::default().validate().is_ok());
+    }
+
+    #[test]
+    fn new_defaults() {
+        let c = Config::default();
+        assert_eq!(c.display_currency, "auto");
+        assert!(c.collapse_listings);
+        assert_eq!(c.backend_kind(), None);
+        assert_eq!(c.trigger_mode(DesktopKind::Hyprland), TriggerMode::Hotkey);
+        assert_eq!(c.trigger_mode(DesktopKind::Gnome), TriggerMode::Copy);
+        let hotkey = Config { trigger_mode: "hotkey".into(), ..Config::default() };
+        assert_eq!(hotkey.trigger_mode(DesktopKind::Gnome), TriggerMode::Hotkey);
     }
 }

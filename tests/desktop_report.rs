@@ -1,7 +1,7 @@
 //! Human-readable `poe2-pricer check` output.
 
 use poe2_pricer::desktop::report::{render_check, summary_line};
-use poe2_pricer::model::{Item, Listing, Price, PriceResult, PriceSource, Rarity};
+use poe2_pricer::model::{Confidence, Item, Listing, Note, Price, PriceResult, PriceSource, Rarity};
 
 fn item() -> Item {
     Item {
@@ -22,6 +22,11 @@ fn item() -> Item {
         mirrored: false,
         unmodifiable: false,
         sanctified: false,
+        twice_corrupted: false,
+        foil: false,
+        fractured: false,
+        cultivated: false,
+        unidentified_tier: None,
         raw: String::new(),
     }
 }
@@ -31,7 +36,14 @@ fn price(amount: f64, currency: &str) -> Price {
 }
 
 fn listing(p: Price, n: Option<Price>, indexed: Option<&str>, account: &str) -> Listing {
-    Listing { price: p, normalized: n, indexed: indexed.map(Into::into), account: account.into() }
+    Listing {
+        price: p,
+        normalized: n,
+        indexed: indexed.map(Into::into),
+        account: account.into(),
+        seller_online: None,
+        negotiable: false,
+    }
 }
 
 const NOW: i64 = 1_797_243_753; // 2026-12-14T10:22:33Z
@@ -61,8 +73,13 @@ fn full_report() {
             listing(price(3.0, "chaos"), None, None, "nodate#5"),
         ],
         trade_url: Some("https://www.pathofexile.com/trade2/search/poe2/Standard/abc123".into()),
-        notes: vec!["widened search: 0 results with all mods".into()],
+        notes: vec![Note::Other("widened search: 0 results with all mods".into())],
         plan: None,
+        confidence: Confidence::default(),
+        equivalent: None,
+        value_in_exalted: None,
+        trend: None,
+        data_age_s: None,
     };
     insta::assert_snapshot!("report_full", render_check(&item(), &r, NOW));
     assert_eq!(summary_line(&item(), &r), "Hate Pelt Soldier Cuirass: ~12 ex (9–15.5 ex, 24 listed)");
@@ -88,6 +105,11 @@ fn minimal_report() {
         trade_url: None,
         notes: vec![],
         plan: None,
+        confidence: Confidence::default(),
+        equivalent: None,
+        value_in_exalted: None,
+        trend: None,
+        data_age_s: None,
     };
     insta::assert_snapshot!("report_minimal", render_check(&it, &r, NOW));
     assert_eq!(summary_line(&it, &r), "Divine Orb: ~312 ex");

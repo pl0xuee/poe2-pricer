@@ -21,6 +21,8 @@ pub mod ratelimit;
 pub use api::*;
 pub use client::TradeClient;
 
+use crate::model::ErrorKind;
+
 #[derive(Debug, thiserror::Error)]
 pub enum TradeError {
     /// We are (or would be) rate limited; caller should show a countdown.
@@ -35,6 +37,19 @@ pub enum TradeError {
     Network(String),
     #[error("unexpected response: {0}")]
     Decode(String),
+}
+
+impl TradeError {
+    /// Category shown as the error title.
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            TradeError::RateLimited { .. } => ErrorKind::RateLimited,
+            TradeError::Http { status: 403, .. } => ErrorKind::Forbidden,
+            TradeError::Http { status: 500..=599, .. } => ErrorKind::Maintenance,
+            TradeError::Network(_) => ErrorKind::Network,
+            TradeError::Api { .. } | TradeError::Http { .. } | TradeError::Decode(_) => ErrorKind::Api,
+        }
+    }
 }
 
 /// Which data table to download.
@@ -56,5 +71,21 @@ impl DataKind {
             DataKind::Filters => "filters",
             DataKind::Leagues => "leagues",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_kinds() {
+        let http = |status| TradeError::Http { status, body: String::new() };
+        assert_eq!(TradeError::RateLimited { retry_after_s: 5 }.kind(), ErrorKind::RateLimited);
+        assert_eq!(http(403).kind(), ErrorKind::Forbidden);
+        assert_eq!(http(503).kind(), ErrorKind::Maintenance);
+        assert_eq!(http(404).kind(), ErrorKind::Api);
+        assert_eq!(TradeError::Network("refused".into()).kind(), ErrorKind::Network);
+        assert_eq!(TradeError::Api { code: 2, message: "Invalid query".into() }.kind(), ErrorKind::Api);
     }
 }

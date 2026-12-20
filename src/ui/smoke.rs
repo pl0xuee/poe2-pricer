@@ -19,7 +19,7 @@ use super::card::{Card, CardCallbacks, CardKind};
 use super::overlay::Overlay;
 use crate::config::Config;
 use crate::model::*;
-use crate::protocol::{Anchor, UiEvent, UiRequest};
+use crate::protocol::{Anchor, Origin, UiEvent, UiRequest};
 
 fn item(raw: &str) -> Item {
     Item {
@@ -40,6 +40,11 @@ fn item(raw: &str) -> Item {
         mirrored: false,
         unmodifiable: false,
         sanctified: false,
+        twice_corrupted: false,
+        foil: false,
+        fractured: false,
+        cultivated: false,
+        unidentified_tier: None,
         raw: raw.into(),
     }
 }
@@ -77,6 +82,14 @@ fn plan() -> QueryPlan {
         ],
         count_min: Some(2),
         listing_status: "online".into(),
+        collapse: false,
+        item_level_enabled: true,
+        alt_category: None,
+        gem_sockets_min: None,
+        unidentified_tier_min: None,
+        misc: MiscFlags::default(),
+        map: Vec::new(),
+        edited: false,
     }
 }
 
@@ -90,6 +103,8 @@ fn result() -> PriceResult {
         normalized: n,
         indexed: Some(t.into()),
         account: "Seller#0000".into(),
+        seller_online: None,
+        negotiable: false,
     };
     PriceResult {
         source: PriceSource::Trade,
@@ -103,8 +118,13 @@ fn result() -> PriceResult {
             listing(12.0, "exalted", None, "2026-01-01T00:00:00Z"),
         ],
         trade_url: Some("https://www.pathofexile.com/trade2/search/poe2/Standard/abc".into()),
-        notes: vec!["widened search: 0 results with all mods".into()],
+        notes: vec![Note::Other("widened search: 0 results with all mods".into())],
         plan: Some(plan()),
+        confidence: Confidence::default(),
+        equivalent: None,
+        value_in_exalted: None,
+        trend: None,
+        data_age_s: None,
     }
 }
 
@@ -293,7 +313,12 @@ fn overlay_direct_flow() {
     let it = Box::new(item("raw-direct"));
 
     // Loading low on the screen goes above the cursor, and the result stays there.
-    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(low.clone()), seq: 11 });
+    o.handle(UiEvent::Loading {
+        item: it.clone(),
+        anchor: Some(low.clone()),
+        seq: 11,
+        origin: Origin::Overlay,
+    });
     pump(300);
     let top_loading = win.margin(Edge::Top);
     let h_loading = win.height();
@@ -302,7 +327,12 @@ fn overlay_direct_flow() {
         "loading card above the cursor: top {top_loading} h {h_loading}"
     );
     shot("10_loading_low");
-    o.handle(UiEvent::Result { item: it.clone(), plan: Box::new(plan()), result: Box::new(result()) });
+    o.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+        origin: Origin::Overlay,
+    });
     pump(300);
     let (top, h) = (win.margin(Edge::Top), win.height());
     assert!(h > h_loading);
@@ -317,8 +347,18 @@ fn overlay_direct_flow() {
     assert!(!win.is_visible());
 
     // Same from details mode: the exclusive keyboard grab is dropped.
-    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(low.clone()), seq: 12 });
-    o.handle(UiEvent::Result { item: it.clone(), plan: Box::new(plan()), result: Box::new(result()) });
+    o.handle(UiEvent::Loading {
+        item: it.clone(),
+        anchor: Some(low.clone()),
+        seq: 12,
+        origin: Origin::Overlay,
+    });
+    o.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+        origin: Origin::Overlay,
+    });
     o.handle(UiEvent::ShowDetails);
     pump(300);
     assert_eq!(win.keyboard_mode(), KeyboardMode::Exclusive);
@@ -351,13 +391,18 @@ fn overlay_direct_flow() {
     }
     let mut r = result();
     r.notes = vec![
-        "widened search: 0 results with all mods".into(),
-        "only 3 priced listing(s): low confidence".into(),
-        "ignored 1 suspiciously cheap listing(s) (below half the median)".into(),
+        Note::Other("widened search: 0 results with all mods".into()),
+        Note::Other("only 3 priced listing(s): low confidence".into()),
+        Note::OutliersDropped(1),
     ];
     r.plan = Some(big.clone());
-    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(small), seq: 13 });
-    o.handle(UiEvent::Result { item: it.clone(), plan: Box::new(big), result: Box::new(r) });
+    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(small), seq: 13, origin: Origin::Overlay });
+    o.handle(UiEvent::Result {
+        item: it.clone(),
+        plan: Box::new(big),
+        result: Box::new(r),
+        origin: Origin::Overlay,
+    });
     o.handle(UiEvent::ShowDetails);
     pump(500);
     let (top, h) = (win.margin(Edge::Top), win.height());
@@ -386,6 +431,9 @@ enum Req {
     Closed(u64),
     DetailsOpened,
     DetailsClosed,
+    Retry,
+    OpenSearch,
+    ApplyConfig,
 }
 
 fn kind(r: &UiRequest) -> Req {
@@ -396,6 +444,9 @@ fn kind(r: &UiRequest) -> Req {
         UiRequest::Closed { seq } => Req::Closed(*seq),
         UiRequest::DetailsOpened { .. } => Req::DetailsOpened,
         UiRequest::DetailsClosed { .. } => Req::DetailsClosed,
+        UiRequest::Retry => Req::Retry,
+        UiRequest::OpenSearch { .. } => Req::OpenSearch,
+        UiRequest::ApplyConfig(_) => Req::ApplyConfig,
     }
 }
 
@@ -428,13 +479,19 @@ fn overlay_flow() {
         };
         let it = Box::new(item("raw-a"));
         wait(500);
-        assert!(send(UiEvent::Loading { item: it.clone(), anchor: Some(a1), seq: 1 }));
+        assert!(send(UiEvent::Loading {
+            item: it.clone(),
+            anchor: Some(a1),
+            seq: 1,
+            origin: Origin::Overlay
+        }));
         wait(600);
         shot("01_loading");
         assert!(send(UiEvent::Result {
             item: it.clone(),
             plan: Box::new(plan()),
-            result: Box::new(result())
+            result: Box::new(result()),
+            origin: Origin::Overlay,
         }));
         wait(600);
         shot("02_result");
@@ -453,13 +510,19 @@ fn overlay_flow() {
 
         // Bottom-right of the second monitor: flipped up-left, clamped inside.
         let it2 = Box::new(item("raw-b"));
-        assert!(send(UiEvent::Loading { item: it2.clone(), anchor: Some(a2), seq: 2 }));
+        assert!(send(UiEvent::Loading {
+            item: it2.clone(),
+            anchor: Some(a2),
+            seq: 2,
+            origin: Origin::Overlay
+        }));
         wait(300);
         // Stale result for the old item is ignored while loading.
         assert!(send(UiEvent::Result {
             item: it.clone(),
             plan: Box::new(plan()),
-            result: Box::new(result())
+            result: Box::new(result()),
+            origin: Origin::Overlay,
         }));
         wait(300);
         shot("04_loading_monitor2");
@@ -470,12 +533,20 @@ fn overlay_flow() {
         r.high = None;
         r.listings.clear();
         r.notes.clear();
-        assert!(send(UiEvent::Result { item: it2.clone(), plan: Box::new(plan()), result: Box::new(r) }));
+        assert!(send(UiEvent::Result {
+            item: it2.clone(),
+            plan: Box::new(plan()),
+            result: Box::new(r),
+            origin: Origin::Overlay
+        }));
         wait(600);
         shot("05_no_listings_monitor2");
         assert!(send(UiEvent::Error {
             message: "Rate limited by the trade API".into(),
-            retry_after_s: Some(4)
+            retry_after_s: Some(4),
+            kind: ErrorKind::RateLimited,
+            detail: None,
+            origin: Origin::Overlay,
         }));
         wait(1200);
         shot("06_error_countdown");
@@ -487,11 +558,12 @@ fn overlay_flow() {
         assert_eq!(drain(&rq_rx), vec![Req::Closed(3)], "toast auto-closes after 2 s");
 
         // Auto-close after overlay_timeout_s (2 s in this test).
-        assert!(send(UiEvent::Loading { item: it.clone(), anchor: None, seq: 4 }));
+        assert!(send(UiEvent::Loading { item: it.clone(), anchor: None, seq: 4, origin: Origin::Overlay }));
         assert!(send(UiEvent::Result {
             item: it.clone(),
             plan: Box::new(plan()),
-            result: Box::new(result())
+            result: Box::new(result()),
+            origin: Origin::Overlay,
         }));
         wait(1000);
         assert_eq!(drain(&rq_rx), vec![]);
@@ -499,13 +571,14 @@ fn overlay_flow() {
         assert_eq!(drain(&rq_rx), vec![Req::Closed(4)], "auto-close after timeout");
 
         // Result after the user closed: not reopened, no second Closed.
-        assert!(send(UiEvent::Loading { item: it.clone(), anchor: None, seq: 5 }));
+        assert!(send(UiEvent::Loading { item: it.clone(), anchor: None, seq: 5, origin: Origin::Overlay }));
         wait(200);
         assert!(send(UiEvent::Close));
         assert!(send(UiEvent::Result {
             item: it.clone(),
             plan: Box::new(plan()),
-            result: Box::new(result())
+            result: Box::new(result()),
+            origin: Origin::Overlay,
         }));
         wait(3000);
         assert_eq!(drain(&rq_rx), vec![], "the core closed it: no echo");
@@ -521,7 +594,10 @@ fn overlay_flow() {
         wait(200);
         assert!(send(UiEvent::Error {
             message: "Hyprland IPC failed: no socket".into(),
-            retry_after_s: None
+            retry_after_s: None,
+            kind: ErrorKind::Other,
+            detail: None,
+            origin: Origin::Overlay,
         }));
         wait(600);
         shot("08b_error_after_close");
@@ -543,11 +619,17 @@ fn window_flow() {
     let feeder = std::thread::spawn(move || {
         let it = Box::new(item("raw-a"));
         std::thread::sleep(Duration::from_millis(500));
-        let _ = ev_tx.send_blocking(UiEvent::Loading { item: it.clone(), anchor: None, seq: 1 });
+        let _ = ev_tx.send_blocking(UiEvent::Loading {
+            item: it.clone(),
+            anchor: None,
+            seq: 1,
+            origin: Origin::Overlay,
+        });
         let _ = ev_tx.send_blocking(UiEvent::Result {
             item: it,
             plan: Box::new(plan()),
             result: Box::new(result()),
+            origin: Origin::Overlay,
         });
         let _ = ev_tx.send_blocking(UiEvent::ShowDetails);
         std::thread::sleep(Duration::from_millis(800));
