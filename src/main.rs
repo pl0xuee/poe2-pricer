@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
-#[command(name = "poe2-pricer", version, about = "Path of Exile 2 price checker for Hyprland")]
+#[command(name = "poe2-pricer", version, about = "Path of Exile 2 price checker for Linux desktops")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -44,7 +44,7 @@ enum Cmd {
         #[arg(long)]
         no_gui: bool,
     },
-    /// Send a command to the running daemon (used by the Hyprland binds).
+    /// Send a command to the running daemon (used by the hotkey binds).
     Trigger {
         action: TriggerAction,
         /// With `check`: price the item text in FILE instead of copying from the game.
@@ -56,25 +56,29 @@ enum Cmd {
         #[arg(long, value_name = "HOTKEY")]
         forward: Option<String>,
     },
-    /// Fallback window: paste item text and press Check (no Hyprland needed).
+    /// Fallback window: paste item text and press Check (no desktop setup needed).
     Gui,
-    /// Install the Hyprland binds, the app launcher entry and the default config.
+    /// Set up the desktop's hotkey binds, the app launcher entry and the default config.
     Setup {
-        /// Remove the Hyprland binds, launcher entry and autostart (keeps config.toml).
+        /// Remove the binds, launcher entry and autostart (keeps config.toml).
         #[arg(long)]
         uninstall: bool,
         /// Print every change without writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Also start the daemon at every Hyprland login (off by default: start poe2-pricer
-        /// from the app launcher instead).
+        /// Also start the daemon at every Hyprland or sway login (off by default: start
+        /// poe2-pricer from the app launcher instead).
         #[arg(long, conflicts_with = "no_autostart")]
         autostart: bool,
+        /// Also bind the hotkeys in the sway, GNOME or XFCE settings. They then take the keys
+        /// in every app, so they need Alt or Super (e.g. "Ctrl+Alt+D").
+        #[arg(long)]
+        desktop_binds: bool,
         /// No autostart at login (the default; kept for older scripts).
         #[arg(long, hide = true)]
         no_autostart: bool,
     },
-    /// Check the config, the hotkey binds and the daemon.
+    /// Check the desktop, the config, the hotkey binds, the daemon and the APIs.
     Doctor,
 }
 
@@ -151,8 +155,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Trigger { action, text, forward } => trigger(action, text.as_deref(), forward),
-        Cmd::Setup { uninstall, dry_run, autostart, no_autostart: _ } => {
-            let opts = setup::Options { uninstall, dry_run, autostart, flavor: None };
+        Cmd::Setup { uninstall, dry_run, autostart, no_autostart: _, desktop_binds } => {
+            let opts = setup::Options { uninstall, dry_run, autostart, flavor: None, desktop_binds };
             current_thread()?.block_on(setup::run(opts))?;
             Ok(ExitCode::SUCCESS)
         }

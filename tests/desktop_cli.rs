@@ -164,7 +164,12 @@ async fn setup_dry_run_in_temp_home() {
     let hypr = home.path().join(".config/hypr");
     std::fs::create_dir_all(&hypr).unwrap();
     std::fs::write(hypr.join("hyprland.conf"), "# mine\n").unwrap();
-    let out = run(cmd(rt.path(), home.path()).args(["setup", "--dry-run", "--autostart"])).await;
+    let out = run(cmd(rt.path(), home.path()).env("XDG_CURRENT_DESKTOP", "Hyprland").args([
+        "setup",
+        "--dry-run",
+        "--autostart",
+    ]))
+    .await;
     assert!(out.status.success(), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
     assert!(stdout.contains("[dry-run] would create ~/.config/hypr/poe2-pricer.conf"), "{stdout}");
@@ -177,7 +182,7 @@ async fn setup_dry_run_in_temp_home() {
 
     assert!(!home.path().join(".local").exists());
 
-    let out = run(cmd(rt.path(), home.path()).args(["setup"])).await;
+    let out = run(cmd(rt.path(), home.path()).env("XDG_CURRENT_DESKTOP", "Hyprland").arg("setup")).await;
     assert!(out.status.success(), "{}", text(&out.stderr));
     let stdout = text(&out.stdout);
     assert!(stdout.contains("Start poe2-pricer from your app launcher"), "{stdout}");
@@ -191,6 +196,11 @@ async fn setup_dry_run_in_temp_home() {
     assert!(!hypr.join("poe2-pricer.conf").exists());
     assert!(!entry.exists());
     assert_eq!(std::fs::read_to_string(hypr.join("hyprland.conf")).unwrap(), "# mine\n");
+
+    // Without a known desktop setup says how to choose one.
+    let out = run(cmd(rt.path(), home.path()).arg("setup")).await;
+    assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("set backend in config.toml"), "{}", text(&out.stderr));
 }
 
 #[tokio::test]
