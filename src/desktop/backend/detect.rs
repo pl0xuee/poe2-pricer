@@ -224,6 +224,10 @@ pub fn capabilities(det: &Detection) -> Capabilities {
         };
     }
     if det.session == SessionType::X11 {
+        if !x11 {
+            // Without the X server nothing reaches the game, and there is no layer-shell.
+            return Capabilities { overlay: OverlayKind::PlainWindow, ..Capabilities::default() };
+        }
         // Any Xorg session: grabs, XTEST and an override-redirect popup.
         return Capabilities {
             modal_keys: true,
@@ -427,6 +431,12 @@ mod tests {
             let xorg = caps(d, SessionType::X11, true);
             assert_eq!(xorg.overlay, OverlayKind::X11Popup, "{d}");
             assert!(xorg.modal_keys && xorg.cursor && !xorg.copy_needs_consent && !xorg.click_outside, "{d}");
+            let lost = caps(d, SessionType::X11, false);
+            assert_eq!(
+                lost,
+                Capabilities { overlay: OverlayKind::PlainWindow, ..Capabilities::default() },
+                "{d}"
+            );
         }
 
         let wlr = caps(Wlroots, Wayland, false);
@@ -487,5 +497,15 @@ mod tests {
 
         let none = compose(&kde, Backend::unsupported(DesktopKind::Kde), None);
         assert_eq!(none.focus.focused().await, Err(BackendError::Unsupported));
+
+        // An Xorg session whose X server could not be reached offers nothing.
+        let xorg = det(DesktopKind::Xfce, SessionType::X11, true);
+        let b = compose(&xorg, Backend::unsupported(DesktopKind::Xfce), None);
+        assert_eq!(b.focus.focused().await, Err(BackendError::Unsupported));
+        assert!(!b.caps.modal_keys && !b.caps.cursor && !b.caps.can_forward);
+        assert_eq!(b.caps.overlay, OverlayKind::PlainWindow);
+        let b = compose(&xorg, Backend::unsupported(DesktopKind::Xfce), Some(named(DesktopKind::X11, "x11")));
+        assert_eq!(sources(&b).await, ("x11".into(), "x11".into()));
+        assert_eq!(b.caps.overlay, OverlayKind::X11Popup);
     }
 }
