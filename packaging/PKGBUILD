@@ -21,7 +21,7 @@ optdepends=('hyprland: binds and overlay set up by poe2-pricer setup'
             'libnotify: "not running" and start-up error notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('cc93f4788f84f13596d1bf9ba72e702a778074f35dae4fc1e4dd80b696364ff9')
 
 prepare() {
   cd "$pkgname-$pkgver"

@@ -22,6 +22,6 @@ pkgbase = poe2-pricer
 	optdepends = xdg-utils: open trade site links in the browser (xdg-open)
 	options = !lto
 	source = poe2-pricer-0.4.0.tar.gz::https://github.com/pl0xuee/poe2-pricer/archive/refs/tags/v0.4.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = cc93f4788f84f13596d1bf9ba72e702a778074f35dae4fc1e4dd80b696364ff9
 
 pkgname = poe2-pricer
