@@ -3,16 +3,33 @@
 //!
 //! "Empty" conditions (no seats, empty clipboard, no text MIME type) are reported as `None`,
 //! not as errors.
+//!
+//! Also copy-watch (`trigger_mode = "copy"`): [`CopyWatch`] starts a check whenever item text
+//! lands on any [`Clipboard`], and [`CopyFilter`] decides which texts count.
 
+use crate::desktop::backend::{BackendError, BackendResult, BoxFuture, ClipContent, Clipboard, HotkeySource};
+use crate::desktop::daemon::CLIPBOARD_SENTINEL;
+use crate::protocol::Command;
+use std::collections::HashSet;
 use std::future::Future;
 use std::io::Read;
+use std::sync::Arc;
 use std::time::Duration;
-use wl_clipboard_rs::{copy, paste};
+use tokio::sync::mpsc;
+use tokio::time::{Instant, MissedTickBehavior};
+use wl_clipboard_rs::{copy, paste, utils};
 
 /// Default wait for the game to fill the clipboard after the copy keystroke.
 pub const ITEM_TIMEOUT: Duration = Duration::from_millis(400);
 /// Default poll interval while waiting.
 pub const ITEM_POLL: Duration = Duration::from_millis(15);
+/// How often [`WlClipboard::watch`] reads the clipboard (wl-clipboard-rs only offers one-shot
+/// reads, so changes are found by comparing).
+const WATCH_POLL: Duration = Duration::from_millis(250);
+/// Copy-watch ignores the item it just checked when it is copied again within this time.
+pub const COPY_DEBOUNCE: Duration = Duration::from_secs(1);
+/// Toast when `restore_clipboard` could not put the old clipboard back.
+pub const NOT_RESTORED: &str = "Clipboard not restored: it held an image or files";
 /// Upper bound for reading the clipboard once (the owner writes into a pipe; a hung owner
 /// must not hang the caller).
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
@@ -51,6 +68,31 @@ pub async fn read_text() -> Result<Option<String>, ClipError> {
         Ok(Err(e)) => Err(ClipError::Join(e.to_string())),
         Ok(Ok(r)) => r,
     }
+}
+
+fn mime_types_blocking() -> Result<HashSet<String>, ClipError> {
+    match paste::get_mime_types(paste::ClipboardType::Regular, paste::Seat::Unspecified) {
+        Ok(types) => Ok(types),
+        Err(paste::Error::NoSeats | paste::Error::ClipboardEmpty) => Ok(HashSet::new()),
+        Err(e) => Err(ClipError::Paste(e.to_string())),
+    }
+}
+
+/// What the regular clipboard holds: empty, text, or only other types (images, files).
+pub async fn content() -> Result<ClipContent, ClipError> {
+    let task = tokio::task::spawn_blocking(mime_types_blocking);
+    let types = match tokio::time::timeout(READ_TIMEOUT, task).await {
+        Err(_) => return Err(ClipError::Timeout),
+        Ok(Err(e)) => return Err(ClipError::Join(e.to_string())),
+        Ok(Ok(r)) => r?,
+    };
+    if types.is_empty() {
+        return Ok(ClipContent::Empty);
+    }
+    if !types.iter().any(|t| utils::is_text(t)) {
+        return Ok(ClipContent::Other);
+    }
+    Ok(read_text().await?.map_or(ClipContent::Empty, ClipContent::Text))
 }
 
 /// Clear the regular clipboard (all seats).
@@ -143,10 +185,163 @@ pub async fn wait_for_item(
     wait_for_item_with(read_text, header, timeout, poll).await
 }
 
+/// Read with `read` every `poll` and send each text that differs from the one before. The
+/// text already there at the start is not sent. Ends when the receiver is dropped.
+async fn watch_changes<F, Fut>(mut read: F, poll: Duration, tx: mpsc::Sender<String>)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<String>, ClipError>>,
+{
+    let mut last = read().await.ok().flatten();
+    let mut tick = tokio::time::interval(poll);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = tx.closed() => return,
+        }
+        match read().await {
+            Ok(text) => {
+                if let Some(new) = text.as_ref().filter(|t| Some(*t) != last.as_ref())
+                    && tx.send(new.clone()).await.is_err()
+                {
+                    return;
+                }
+                last = text;
+            }
+            Err(e) => tracing::debug!("clipboard read failed while watching: {e}"),
+        }
+    }
+}
+
+fn backend_error(e: ClipError) -> BackendError {
+    BackendError::Failed(e.to_string())
+}
+
+/// The Wayland clipboard through wlr-data-control.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WlClipboard;
+
+impl Clipboard for WlClipboard {
+    fn read(&self) -> BoxFuture<'_, BackendResult<Option<String>>> {
+        Box::pin(async { read_text().await.map_err(backend_error) })
+    }
+
+    fn write(&self, text: String) -> BoxFuture<'_, BackendResult<()>> {
+        Box::pin(async { write_text(text).await.map_err(backend_error) })
+    }
+
+    fn clear(&self) -> BoxFuture<'_, BackendResult<()>> {
+        Box::pin(async { clear().await.map_err(backend_error) })
+    }
+
+    fn wait_for_item<'a>(&'a self, header: &'a str) -> BoxFuture<'a, BackendResult<Option<String>>> {
+        Box::pin(async move { wait_for_item(header, ITEM_TIMEOUT, ITEM_POLL).await.map_err(backend_error) })
+    }
+
+    fn content(&self) -> BoxFuture<'_, BackendResult<ClipContent>> {
+        Box::pin(async { content().await.map_err(backend_error) })
+    }
+
+    fn watch(&self) -> Option<mpsc::Receiver<String>> {
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        let (tx, rx) = mpsc::channel(8);
+        runtime.spawn(watch_changes(read_text, WATCH_POLL, tx));
+        Some(rx)
+    }
+}
+
+/// What to do with the clipboard after the copy round-trip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Restore {
+    /// Leave the copied item text there.
+    Keep,
+    /// Empty it.
+    Clear,
+    /// Put this text back.
+    Text(String),
+}
+
+/// What to put back after the copy round-trip. `saved` is the clipboard from before, None when
+/// `restore_clipboard` is off or it could not be read. Without saved text the copied item
+/// stays, and our placeholder is cleared when nothing was copied. Non-text content can't be
+/// put back, so the item stays and the caller shows [`NOT_RESTORED`].
+pub fn restore_after_copy(saved: Option<ClipContent>, got_item: bool) -> Restore {
+    match saved {
+        Some(ClipContent::Text(text)) => Restore::Text(text),
+        Some(ClipContent::Empty) => Restore::Clear,
+        Some(ClipContent::Other) | None if got_item => Restore::Keep,
+        Some(ClipContent::Other) | None => Restore::Clear,
+    }
+}
+
+/// Decides which clipboard texts start a check in copy-watch mode.
+#[derive(Debug)]
+pub struct CopyFilter {
+    header: String,
+    last: Option<(String, Instant)>,
+}
+
+impl CopyFilter {
+    pub fn new(item_header: &str) -> CopyFilter {
+        CopyFilter { header: item_header.to_string(), last: None }
+    }
+
+    /// The item text to check, or None for our own clipboard placeholder, text that is not
+    /// an item, and the last accepted item when it comes again within [`COPY_DEBOUNCE`].
+    pub fn accept(&mut self, text: &str, now: Instant) -> Option<String> {
+        if text.starts_with(CLIPBOARD_SENTINEL) {
+            return None;
+        }
+        let item = match_item_header(text, &self.header)?;
+        if let Some((last, at)) = &self.last
+            && last == item
+            && now.saturating_duration_since(*at) < COPY_DEBOUNCE
+        {
+            return None;
+        }
+        self.last = Some((item.to_string(), now));
+        Some(item.to_string())
+    }
+}
+
+/// Copy-watch: starts a check (`Command::CheckText`) whenever item text lands on the
+/// clipboard, e.g. after the game's own Ctrl+Alt+C. It never sends a key.
+pub struct CopyWatch {
+    clipboard: Arc<dyn Clipboard>,
+    item_header: String,
+}
+
+impl CopyWatch {
+    pub fn new(clipboard: Arc<dyn Clipboard>, item_header: &str) -> CopyWatch {
+        CopyWatch { clipboard, item_header: item_header.to_string() }
+    }
+}
+
+impl HotkeySource for CopyWatch {
+    /// Needs a tokio runtime. Unsupported when the clipboard can't be watched.
+    fn start(&self, tx: mpsc::UnboundedSender<Command>) -> BackendResult<()> {
+        let runtime =
+            tokio::runtime::Handle::try_current().map_err(|e| BackendError::Failed(e.to_string()))?;
+        let mut texts = self.clipboard.watch().ok_or(BackendError::Unsupported)?;
+        let mut filter = CopyFilter::new(&self.item_header);
+        runtime.spawn(async move {
+            while let Some(text) = texts.recv().await {
+                if let Some(text) = filter.accept(&text, Instant::now())
+                    && tx.send(Command::CheckText { text }).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -225,5 +420,87 @@ mod tests {
         let r = wait_for_item_with(read, "Item Class:", ITEM_TIMEOUT, ITEM_POLL).await.unwrap();
         assert_eq!(r, None);
         assert_eq!(start.elapsed(), ITEM_TIMEOUT);
+    }
+
+    const ITEM: &str = "Item Class: Rings\nRarity: Rare\nTest Ring\n";
+
+    #[tokio::test(start_paused = true)]
+    async fn copy_filter() {
+        let mut f = CopyFilter::new("Item Class:");
+        let t0 = Instant::now();
+        assert_eq!(f.accept(&format!("{CLIPBOARD_SENTINEL}1734567890"), t0), None);
+        assert_eq!(f.accept("some notes", t0), None);
+        assert_eq!(f.accept(&format!("\u{feff}{ITEM}"), t0).as_deref(), Some(ITEM));
+        // The same item again: ignored for a second, then checked again.
+        assert_eq!(f.accept(ITEM, t0 + Duration::from_millis(900)), None);
+        assert_eq!(f.accept(ITEM, t0 + COPY_DEBOUNCE).as_deref(), Some(ITEM));
+        // Another item is checked at once.
+        let other = ITEM.replace("Test Ring", "Other Ring");
+        assert_eq!(f.accept(&other, t0 + COPY_DEBOUNCE).as_deref(), Some(other.as_str()));
+        assert_eq!(f.accept(ITEM, t0 + COPY_DEBOUNCE).as_deref(), Some(ITEM));
+    }
+
+    #[test]
+    fn restore_decision() {
+        let text = || Some(ClipContent::Text("notes".into()));
+        assert_eq!(restore_after_copy(text(), true), Restore::Text("notes".into()));
+        assert_eq!(restore_after_copy(text(), false), Restore::Text("notes".into()));
+        assert_eq!(restore_after_copy(Some(ClipContent::Empty), true), Restore::Clear);
+        // An image can't be put back: keep the item rather than clearing everything.
+        assert_eq!(restore_after_copy(Some(ClipContent::Other), true), Restore::Keep);
+        assert_eq!(restore_after_copy(Some(ClipContent::Other), false), Restore::Clear);
+        // Restore off: the item stays, the placeholder goes.
+        assert_eq!(restore_after_copy(None, true), Restore::Keep);
+        assert_eq!(restore_after_copy(None, false), Restore::Clear);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watch_sends_changes_only() {
+        let reads = Arc::new(std::sync::Mutex::new(
+            vec![
+                Ok(Some("before".to_string())),
+                Ok(Some("before".to_string())),
+                Ok(Some(ITEM.to_string())),
+                Err(ClipError::Paste("busy".into())),
+                Ok(Some(ITEM.to_string())),
+                Ok(None),
+                Ok(Some(ITEM.to_string())),
+            ]
+            .into_iter(),
+        ));
+        let read = move || {
+            let next = reads.lock().unwrap().next();
+            async move { next.unwrap_or(Ok(None)) }
+        };
+        let (tx, mut rx) = mpsc::channel(8);
+        let task = tokio::spawn(watch_changes(read, WATCH_POLL, tx));
+        assert_eq!(rx.recv().await.as_deref(), Some(ITEM));
+        // Cleared and copied again counts as new.
+        assert_eq!(rx.recv().await.as_deref(), Some(ITEM));
+        drop(rx);
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn copy_watch_sends_check_text() {
+        struct Fake(std::sync::Mutex<Option<mpsc::Receiver<String>>>);
+        impl Clipboard for Fake {
+            fn watch(&self) -> Option<mpsc::Receiver<String>> {
+                self.0.lock().unwrap().take()
+            }
+        }
+        let (texts, rx) = mpsc::channel(8);
+        let watch = CopyWatch::new(Arc::new(Fake(std::sync::Mutex::new(Some(rx)))), "Item Class:");
+        let (tx, mut cmds) = mpsc::unbounded_channel();
+        watch.start(tx.clone()).unwrap();
+        for text in ["hello", ITEM, ITEM] {
+            texts.send(text.to_string()).await.unwrap();
+        }
+        drop(texts);
+        assert_eq!(cmds.recv().await, Some(Command::CheckText { text: ITEM.into() }));
+        drop(tx);
+        assert_eq!(cmds.recv().await, None);
+        // A clipboard that can't be watched.
+        assert_eq!(watch.start(mpsc::unbounded_channel().0), Err(BackendError::Unsupported));
     }
 }
