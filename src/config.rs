@@ -88,9 +88,7 @@ impl Config {
     }
 
     pub fn cache_dir() -> PathBuf {
-        dirs::cache_dir()
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
-            .join("poe2-pricer")
+        dirs::cache_dir().unwrap_or_else(|| PathBuf::from("/tmp")).join("poe2-pricer")
     }
 
     /// Load from the default path; a missing file yields defaults, a malformed file is an error.

@@ -19,9 +19,11 @@ fn read(rel: &str) -> String {
 #[tokio::test]
 #[ignore = "hits the live trade2 API (shared rate limits); run manually"]
 async fn live_rare_and_unique_queries_are_accepted() {
-    let ctx =
-        ParseContext::from_trade_json(&read("tests/data/trade_data_stats.json"), &read("tests/data/trade_data_items.json"))
-            .unwrap();
+    let ctx = ParseContext::from_trade_json(
+        &read("tests/data/trade_data_stats.json"),
+        &read("tests/data/trade_data_items.json"),
+    )
+    .unwrap();
     let cfg = Config::default();
     let cache = tempfile::tempdir().unwrap();
     let client = TradeClient::new(&cfg, cache.path().to_path_buf()).unwrap();
@@ -35,7 +37,8 @@ async fn live_rare_and_unique_queries_are_accepted() {
         let p = plan(&item, &ctx, &cfg, &league);
         let body = to_search_json(&p);
         println!("{fixture}: {body}");
-        let search = client.search(&league, &body).await.unwrap_or_else(|e| panic!("{fixture}: search rejected: {e}"));
+        let search =
+            client.search(&league, &body).await.unwrap_or_else(|e| panic!("{fixture}: search rejected: {e}"));
         println!("  id {} total {} results {}", search.id, search.total, search.result.len());
         if !search.result.is_empty() {
             let ids: Vec<String> = search.result.iter().take(10).cloned().collect();

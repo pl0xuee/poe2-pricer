@@ -32,10 +32,7 @@ fn enriched(text: &str) -> Item {
 }
 
 fn find<'a>(item: &'a Item, text: &str) -> &'a ItemMod {
-    item.mods
-        .iter()
-        .find(|m| m.text == text)
-        .unwrap_or_else(|| panic!("no mod {text:?} in {:#?}", item.mods))
+    item.mods.iter().find(|m| m.text == text).unwrap_or_else(|| panic!("no mod {text:?} in {:#?}", item.mods))
 }
 
 /// Minimal plain-copy rare with the given class, base and modifier lines.
@@ -79,7 +76,8 @@ fn reversed_and_decimal_ranges() {
 #[test]
 fn hybrid_mod_lines_share_header() {
     let item = parse_item(&fixture("armour_high_value_rare_item")).unwrap();
-    let hardened: Vec<&ItemMod> = item.mods.iter().filter(|m| m.name.as_deref() == Some("Hardened")).collect();
+    let hardened: Vec<&ItemMod> =
+        item.mods.iter().filter(|m| m.name.as_deref() == Some("Hardened")).collect();
     assert_eq!(hardened.len(), 2);
     assert_eq!(hardened[0].text, "+70 to Armour");
     assert_eq!(hardened[1].text, "41% increased Armour");
@@ -124,7 +122,10 @@ fn local_stats_on_armour_and_weapons() {
 
     let item = enriched(&fixture("high_damage_rare_item"));
     assert_eq!(find(&item, "+175 to Accuracy Rating").stat_id.as_deref(), Some("explicit.stat_691932474"));
-    assert_eq!(find(&item, "25% increased Attack Speed").stat_id.as_deref(), Some("fractured.stat_210067635"));
+    assert_eq!(
+        find(&item, "25% increased Attack Speed").stat_id.as_deref(),
+        Some("fractured.stat_210067635")
+    );
 
     // Same lines on jewellery are global.
     let amulet = enriched(&plain_rare(
@@ -135,7 +136,10 @@ fn local_stats_on_armour_and_weapons() {
     assert_eq!(find(&amulet, "+70 to Armour").stat_id.as_deref(), Some("explicit.stat_809229260"));
     assert_eq!(find(&amulet, "20% increased Armour").stat_id.as_deref(), Some("explicit.stat_2866361420"));
     assert_eq!(find(&amulet, "+100 to Accuracy Rating").stat_id.as_deref(), Some("explicit.stat_803737631"));
-    assert_eq!(find(&amulet, "7% increased Attack Speed").stat_id.as_deref(), Some("explicit.stat_681332047"));
+    assert_eq!(
+        find(&amulet, "7% increased Attack Speed").stat_id.as_deref(),
+        Some("explicit.stat_681332047")
+    );
 
     // Ring evasion is global, unique helmet evasion is local.
     let ring = enriched(&fixture("rare_with_implicit"));
@@ -400,11 +404,20 @@ fn stat_of(item: &Item, text: &str) -> (Option<String>, Option<f64>) {
 #[test]
 fn duration_resolves_flask_or_charm() {
     let flask = enriched(&plain_magic("Life Flasks", "Ultimate Life Flask", &["30% increased Duration"]));
-    assert_eq!(stat_of(&flask, "30% increased Duration"), (Some("explicit.stat_1256719186".into()), Some(30.0)));
+    assert_eq!(
+        stat_of(&flask, "30% increased Duration"),
+        (Some("explicit.stat_1256719186".into()), Some(30.0))
+    );
     let flask = enriched(&plain_magic("Mana Flasks", "Ultimate Mana Flask", &["20% reduced Duration"]));
-    assert_eq!(stat_of(&flask, "20% reduced Duration"), (Some("explicit.stat_1256719186".into()), Some(-20.0)));
+    assert_eq!(
+        stat_of(&flask, "20% reduced Duration"),
+        (Some("explicit.stat_1256719186".into()), Some(-20.0))
+    );
     let charm = enriched(&plain_magic("Charms", "Thawing Charm", &["25% increased Duration"]));
-    assert_eq!(stat_of(&charm, "25% increased Duration"), (Some("explicit.stat_2541588185".into()), Some(25.0)));
+    assert_eq!(
+        stat_of(&charm, "25% increased Duration"),
+        (Some("explicit.stat_2541588185".into()), Some(25.0))
+    );
 }
 
 #[test]
@@ -415,7 +428,8 @@ fn mana_on_kill_resolves_jewel_or_shield() {
     let shield = enriched(&plain_rare("Shields", "Tower Shield", &[line]));
     assert_eq!(stat_of(&shield, line), (Some("explicit.stat_1030153674".into()), Some(2.0)));
     // The rune group only has the plain stat.
-    let rune = enriched(&plain_rare("Shields", "Tower Shield", &["Recover 2% of maximum Mana on Kill (rune)"]));
+    let rune =
+        enriched(&plain_rare("Shields", "Tower Shield", &["Recover 2% of maximum Mana on Kill (rune)"]));
     assert_eq!(stat_of(&rune, line).0.as_deref(), Some("rune.stat_1030153674"));
 }
 
@@ -426,7 +440,8 @@ fn tablet_strongbox_resolves_overseer() {
     assert_eq!(stat_of(&overseer, line), (Some("explicit.stat_3040603554".into()), Some(1.0)));
     let other = enriched(&plain_magic("Tablet", "Precursor Tablet", &[line]));
     assert_eq!(stat_of(&other, line), (Some("explicit.stat_3240183538".into()), Some(1.0)));
-    let plural = enriched(&plain_magic("Tablet", "Precursor Tablet", &["Map contains 2 additional Strongboxes"]));
+    let plural =
+        enriched(&plain_magic("Tablet", "Precursor Tablet", &["Map contains 2 additional Strongboxes"]));
     assert_eq!(
         stat_of(&plural, "Map contains 2 additional Strongboxes"),
         (Some("explicit.stat_3240183538".into()), Some(2.0))
@@ -449,7 +464,12 @@ fn game_text_variants_match_trade_text() {
         ("Rings", "Lose 3 Life per enemy killed", "explicit.stat_3695891184", -3.0),
         ("Rings", "Lose 2% of maximum Life on Kill", "explicit.stat_2023107756", -2.0),
         // Flask wording.
-        ("Life Flasks", "25% increased Charges per use. -1% to this value when used", "explicit.stat_388617051", 25.0),
+        (
+            "Life Flasks",
+            "25% increased Charges per use. -1% to this value when used",
+            "explicit.stat_388617051",
+            25.0,
+        ),
         // Tablet "in your Maps" wording.
         ("Tablet", "12% increased Rarity of Items found in your Maps", "explicit.stat_2306002879", 12.0),
         ("Tablet", "Breaches in your Maps open and close 20% slower", "explicit.stat_2504358770", -20.0),
@@ -470,7 +490,8 @@ fn meta_gem_without_item_class_parses() {
     assert_eq!(ctx().bases.category_for(&item).as_deref(), Some("gem.metagem"));
     assert!(item.raw.starts_with("Rarity: Gem"), "raw text is kept as copied");
 
-    let support = "Rarity: Gem\nMagnified Area I\n--------\nSupport, AoE\nLevel: 1\n--------\nSupports any skill.";
+    let support =
+        "Rarity: Gem\nMagnified Area I\n--------\nSupport, AoE\nLevel: 1\n--------\nSupports any skill.";
     let item = parse_item(support).unwrap();
     assert_eq!(item.item_class, "Support Gems");
     assert_eq!(ctx().bases.category_for(&item).as_deref(), Some("gem.supportgem"));

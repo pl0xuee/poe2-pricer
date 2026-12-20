@@ -107,11 +107,7 @@ pub fn format_amount(amount: f64) -> String {
 
 /// "12 ex", "1.5 div", "3 regal".
 pub fn format_price(p: &Price) -> String {
-    format!(
-        "{} {}",
-        format_amount(p.amount),
-        currency_short(&p.currency)
-    )
+    format!("{} {}", format_amount(p.amount), currency_short(&p.currency))
 }
 
 /// Big estimate text: "~12 ex".
@@ -126,11 +122,7 @@ pub fn format_range(low: Option<&Price>, high: Option<&Price>) -> Option<String>
     let (low, high) = (low?, high?);
     if low.currency == high.currency {
         let (a, b) = (format_amount(low.amount), format_amount(high.amount));
-        if a == b {
-            None
-        } else {
-            Some(format!("{a}–{b} {}", currency_short(&low.currency)))
-        }
+        if a == b { None } else { Some(format!("{a}–{b} {}", currency_short(&low.currency))) }
     } else {
         Some(format!("{} – {}", format_price(low), format_price(high)))
     }
@@ -405,11 +397,7 @@ fn place_axis(cursor: i32, size: i32, extent: i32, force: Option<bool>) -> (i32,
     let after = cursor + offset;
     let flipped = force.unwrap_or(extent > 0 && after + size > extent);
     let pos = if flipped { cursor - offset - size } else { after };
-    let max = if extent > 0 {
-        (extent - size).max(0)
-    } else {
-        i64::MAX
-    };
+    let max = if extent > 0 { (extent - size).max(0) } else { i64::MAX };
     let pos = pos.clamp(0, max);
     // `pos` is within [0, max(extent, cursor + offset)] which fits in i32 for i32 inputs.
     (i32::try_from(pos).unwrap_or(i32::MAX), flipped)
@@ -442,22 +430,13 @@ pub fn place_card_on(
 ) -> Placement {
     let (left, flipped_x) = place_axis(cursor_x, card_w, monitor_w, None);
     let (top, flipped_y) = place_axis(cursor_y, card_h, monitor_h, flip_y);
-    Placement {
-        left,
-        top,
-        flipped_x,
-        flipped_y,
-    }
+    Placement { left, top, flipped_x, flipped_y }
 }
 
 /// Vertical side for a new showing: true = above the cursor. A loading card (`grows`)
 /// decides for [`EXPECTED_RESULT_H`] so the result that replaces it stays on the same side.
 pub fn choose_flip_y(cursor_y: i32, card_h: i32, monitor_h: i32, grows: bool) -> bool {
-    let h = if grows {
-        card_h.max(EXPECTED_RESULT_H)
-    } else {
-        card_h
-    };
+    let h = if grows { card_h.max(EXPECTED_RESULT_H) } else { card_h };
     place_axis(cursor_y, h, monitor_h, None).1
 }
 
@@ -701,15 +680,9 @@ pub fn edits_from_plan(plan: &QueryPlan) -> PlanEdits {
         filters: plan
             .filters
             .iter()
-            .map(|f| FilterEdit {
-                enabled: f.enabled,
-                min_text: format_min(f.min),
-            })
+            .map(|f| FilterEdit { enabled: f.enabled, min_text: format_min(f.min) })
             .collect(),
-        item_level_text: plan
-            .item_level_min
-            .map(|l| l.to_string())
-            .unwrap_or_default(),
+        item_level_text: plan.item_level_min.map(|l| l.to_string()).unwrap_or_default(),
         corrupted: plan.corrupted,
         listing_status: ListingStatus::from_plan(&plan.listing_status),
         count_override: None,
@@ -719,12 +692,7 @@ pub fn edits_from_plan(plan: &QueryPlan) -> PlanEdits {
 /// Number of checked mod filters in `edits` (DPS/defence rows are always required and are
 /// not part of the count group).
 pub fn enabled_count(base: &QueryPlan, edits: &PlanEdits) -> u32 {
-    let n = base
-        .filters
-        .iter()
-        .zip(&edits.filters)
-        .filter(|(f, e)| e.enabled && !f.is_property())
-        .count();
+    let n = base.filters.iter().zip(&edits.filters).filter(|(f, e)| e.enabled && !f.is_property()).count();
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
@@ -751,10 +719,7 @@ pub fn effective_count(base: &QueryPlan, edits: &PlanEdits) -> Option<u32> {
                 .filters
                 .iter()
                 .zip(&edits.filters)
-                .map(|(f, e)| StatFilter {
-                    enabled: e.enabled,
-                    ..f.clone()
-                })
+                .map(|(f, e)| StatFilter { enabled: e.enabled, ..f.clone() })
                 .collect();
             crate::pricing::query::default_count(&filters)
         }
@@ -795,8 +760,7 @@ pub fn apply_edits(base: &QueryPlan, edits: &PlanEdits) -> Result<QueryPlan, Edi
     if !bad.is_empty() {
         return Err(EditError::InvalidMin(bad));
     }
-    plan.item_level_min =
-        parse_level(&edits.item_level_text).map_err(|_| EditError::InvalidItemLevel)?;
+    plan.item_level_min = parse_level(&edits.item_level_text).map_err(|_| EditError::InvalidItemLevel)?;
     plan.corrupted = edits.corrupted;
     plan.listing_status = edits.listing_status.as_plan_str().to_string();
     plan.count_min = effective_count(base, edits);
@@ -876,10 +840,7 @@ mod tests {
     use super::*;
 
     fn p(amount: f64, currency: &str) -> Price {
-        Price {
-            amount,
-            currency: currency.to_string(),
-        }
+        Price { amount, currency: currency.to_string() }
     }
 
     #[test]
@@ -936,10 +897,7 @@ mod tests {
     #[test]
     fn normalized_price_only_when_currency_differs() {
         let listed = p(1.0, "regal");
-        assert_eq!(
-            format_normalized(&listed, Some(&p(0.3, "exalted"))).as_deref(),
-            Some("≈0.3 ex")
-        );
+        assert_eq!(format_normalized(&listed, Some(&p(0.3, "exalted"))).as_deref(), Some("≈0.3 ex"));
         assert_eq!(format_normalized(&listed, Some(&p(1.0, "regal"))), None);
         assert_eq!(format_normalized(&listed, None), None);
     }
@@ -998,25 +956,13 @@ mod tests {
         // Captured trade fetch value.
         assert_eq!(parse_iso8601("2026-12-15T02:13:18Z"), Some(1_797_300_798));
         assert_eq!(parse_iso8601("2024-02-29T12:00:00Z"), Some(1_709_208_000));
-        assert_eq!(
-            parse_iso8601("2024-02-29T12:00:00.123Z"),
-            Some(1_709_208_000)
-        );
+        assert_eq!(parse_iso8601("2024-02-29T12:00:00.123Z"), Some(1_709_208_000));
         assert_eq!(parse_iso8601("2024-02-29 12:00:00z"), Some(1_709_208_000));
         assert_eq!(parse_iso8601("2024-02-29T12:00:00"), Some(1_709_208_000));
-        assert_eq!(
-            parse_iso8601("2024-02-29T14:00:00+02:00"),
-            Some(1_709_208_000)
-        );
-        assert_eq!(
-            parse_iso8601("2024-02-29T14:30:00+0230"),
-            Some(1_709_208_000)
-        );
+        assert_eq!(parse_iso8601("2024-02-29T14:00:00+02:00"), Some(1_709_208_000));
+        assert_eq!(parse_iso8601("2024-02-29T14:30:00+0230"), Some(1_709_208_000));
         assert_eq!(parse_iso8601("2024-02-29T10:00:00-02"), Some(1_709_208_000));
-        assert_eq!(
-            parse_iso8601("  2024-02-29T12:00:00Z \n"),
-            Some(1_709_208_000)
-        );
+        assert_eq!(parse_iso8601("  2024-02-29T12:00:00Z \n"), Some(1_709_208_000));
         assert_eq!(parse_iso8601("1969-12-31T23:59:59Z"), Some(-1));
     }
 
@@ -1073,10 +1019,7 @@ mod tests {
         assert_eq!(format_age(86_400), "1d");
         assert_eq!(format_age(2 * 86_400 + 5), "2d");
         let now = parse_iso8601("2026-12-15T05:13:18Z").unwrap_or_default();
-        assert_eq!(
-            listing_age(Some("2026-12-15T02:13:18Z"), now).as_deref(),
-            Some("3h")
-        );
+        assert_eq!(listing_age(Some("2026-12-15T02:13:18Z"), now).as_deref(), Some("3h"));
         assert_eq!(listing_age(Some("garbage"), now), None);
         assert_eq!(listing_age(None, now), None);
         assert!(now_unix() > 1_700_000_000);
@@ -1085,15 +1028,7 @@ mod tests {
     #[test]
     fn placement_default_is_below_right_of_cursor() {
         let pl = place_card(100, 200, 360, 240, 1920, 1080);
-        assert_eq!(
-            pl,
-            Placement {
-                left: 116,
-                top: 216,
-                flipped_x: false,
-                flipped_y: false
-            }
-        );
+        assert_eq!(pl, Placement { left: 116, top: 216, flipped_x: false, flipped_y: false });
     }
 
     #[test]
@@ -1101,12 +1036,7 @@ mod tests {
         let pl = place_card(1800, 1000, 360, 240, 1920, 1080);
         assert_eq!(
             pl,
-            Placement {
-                left: 1800 - 16 - 360,
-                top: 1000 - 16 - 240,
-                flipped_x: true,
-                flipped_y: true
-            }
+            Placement { left: 1800 - 16 - 360, top: 1000 - 16 - 240, flipped_x: true, flipped_y: true }
         );
         // Exactly fits: no flip.
         let pl = place_card(1920 - 16 - 360, 0, 360, 240, 1920, 1080);
@@ -1253,15 +1183,7 @@ mod tests {
     #[test]
     fn placement_with_unknown_monitor_size() {
         let pl = place_card(5000, 3000, 360, 240, 0, -1);
-        assert_eq!(
-            pl,
-            Placement {
-                left: 5016,
-                top: 3016,
-                flipped_x: false,
-                flipped_y: false
-            }
-        );
+        assert_eq!(pl, Placement { left: 5016, top: 3016, flipped_x: false, flipped_y: false });
         let pl = place_card(-100, -100, 360, 240, 0, 0);
         assert_eq!((pl.left, pl.top), (0, 0));
     }
@@ -1312,14 +1234,7 @@ mod tests {
     }
 
     fn filter(id: &str, enabled: bool, min: Option<f64>) -> StatFilter {
-        StatFilter {
-            stat_id: id.to_string(),
-            label: id.to_string(),
-            enabled,
-            min,
-            max: None,
-            value: None,
-        }
+        StatFilter { stat_id: id.to_string(), label: id.to_string(), enabled, min, max: None, value: None }
     }
 
     fn plan() -> QueryPlan {
@@ -1469,10 +1384,7 @@ mod tests {
         let mut e = edits_from_plan(&base);
         e.filters[0].min_text = "lots".into();
         e.filters[2].min_text = "x".into();
-        assert_eq!(
-            apply_edits(&base, &e),
-            Err(EditError::InvalidMin(vec![0, 2]))
-        );
+        assert_eq!(apply_edits(&base, &e), Err(EditError::InvalidMin(vec![0, 2])));
         let mut e = edits_from_plan(&base);
         e.item_level_text = "eighty".into();
         assert_eq!(apply_edits(&base, &e), Err(EditError::InvalidItemLevel));
@@ -1502,9 +1414,8 @@ mod tests {
 
     #[test]
     fn item_tag_list() {
-        let mut item = crate::parser::parse_item("Item Class: Rings\nRarity: Rare\nGrim Loop\nRuby Ring\n").unwrap_or_else(|_| {
-            panic!("fixture parse failed")
-        });
+        let mut item = crate::parser::parse_item("Item Class: Rings\nRarity: Rare\nGrim Loop\nRuby Ring\n")
+            .unwrap_or_else(|_| panic!("fixture parse failed"));
         item.item_level = Some(82);
         item.quality = Some(0);
         item.corrupted = true;

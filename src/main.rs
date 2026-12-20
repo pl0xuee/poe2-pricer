@@ -292,7 +292,7 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
                 // Only the hotkey actions need a notification; `show`/`quit`/`ping` run from a
                 // terminal or script.
                 if matches!(action, TriggerAction::Check | TriggerAction::Details) {
-                        notify("poe2-pricer is not running — start it from the app launcher");
+                    notify("poe2-pricer is not running — start it from the app launcher");
                 }
             }
             eprintln!("poe2-pricer: {e}");

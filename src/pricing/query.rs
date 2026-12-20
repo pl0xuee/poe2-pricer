@@ -68,8 +68,8 @@ use serde_json::{Map, Value, json};
 
 use crate::config::Config;
 use crate::model::{Item, ItemMod, ModSource, PROPERTY_PREFIX, QueryPlan, Rarity, StatFilter};
-use crate::parser::{ParseContext, derived_stats};
 use crate::parser::stats::{is_armour_class, is_weapon_class};
+use crate::parser::{ParseContext, derived_stats};
 
 /// Item level floor cap for non-unique equipment.
 pub const ITEM_LEVEL_CAP: u32 = 82;
@@ -320,9 +320,7 @@ pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String
         // Only with mods to search for: without them, "any base in the category" prices the
         // cheapest junk instead of this item (white bases are priced by their base type).
         Some(Rarity::Magic | Rarity::Rare)
-            if any_enabled
-                && p.category.is_some()
-                && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
+            if any_enabled && p.category.is_some() && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
         {
             if let Some(base) = p.base_type.take() {
                 changes.push(format!("any base type (was {base})"));
@@ -438,7 +436,8 @@ enum Pseudo {
 }
 
 impl Pseudo {
-    const ALL: [Pseudo; 7] = [Pseudo::Ele, Pseudo::Chaos, Pseudo::Life, Pseudo::Mana, Pseudo::Str, Pseudo::Dex, Pseudo::Int];
+    const ALL: [Pseudo; 7] =
+        [Pseudo::Ele, Pseudo::Chaos, Pseudo::Life, Pseudo::Mana, Pseudo::Str, Pseudo::Dex, Pseudo::Int];
 
     fn id(self) -> &'static str {
         match self {
@@ -475,26 +474,26 @@ impl Pseudo {
 fn pseudo_contrib(stat_number: &str) -> &'static [(Pseudo, f64)] {
     use Pseudo::*;
     match stat_number {
-        "stat_3372524247" => &[(Ele, 1.0)],              // +#% to Fire Resistance
-        "stat_4220027924" => &[(Ele, 1.0)],              // +#% to Cold Resistance
-        "stat_1671376347" => &[(Ele, 1.0)],              // +#% to Lightning Resistance
-        "stat_2901986750" => &[(Ele, 3.0)],              // +#% to all Elemental Resistances
-        "stat_3441501978" => &[(Ele, 2.0)],              // +#% to Fire and Lightning Resistances
-        "stat_2915988346" => &[(Ele, 2.0)],              // +#% to Fire and Cold Resistances
-        "stat_4277795662" => &[(Ele, 2.0)],              // +#% to Cold and Lightning Resistances
-        "stat_2923486259" => &[(Chaos, 1.0)],            // +#% to Chaos Resistance
-        "stat_378817135" => &[(Ele, 1.0), (Chaos, 1.0)], // +#% to Fire and Chaos Resistances
+        "stat_3372524247" => &[(Ele, 1.0)],               // +#% to Fire Resistance
+        "stat_4220027924" => &[(Ele, 1.0)],               // +#% to Cold Resistance
+        "stat_1671376347" => &[(Ele, 1.0)],               // +#% to Lightning Resistance
+        "stat_2901986750" => &[(Ele, 3.0)],               // +#% to all Elemental Resistances
+        "stat_3441501978" => &[(Ele, 2.0)],               // +#% to Fire and Lightning Resistances
+        "stat_2915988346" => &[(Ele, 2.0)],               // +#% to Fire and Cold Resistances
+        "stat_4277795662" => &[(Ele, 2.0)],               // +#% to Cold and Lightning Resistances
+        "stat_2923486259" => &[(Chaos, 1.0)],             // +#% to Chaos Resistance
+        "stat_378817135" => &[(Ele, 1.0), (Chaos, 1.0)],  // +#% to Fire and Chaos Resistances
         "stat_3393628375" => &[(Ele, 1.0), (Chaos, 1.0)], // +#% to Cold and Chaos Resistances
         "stat_3465022881" => &[(Ele, 1.0), (Chaos, 1.0)], // +#% to Lightning and Chaos Resistances
-        "stat_3299347043" => &[(Life, 1.0)],             // +# to maximum Life
-        "stat_1050105434" => &[(Mana, 1.0)],             // +# to maximum Mana
-        "stat_4080418644" => &[(Str, 1.0)],              // +# to Strength
-        "stat_3261801346" => &[(Dex, 1.0)],              // +# to Dexterity
-        "stat_328541901" => &[(Int, 1.0)],               // +# to Intelligence
+        "stat_3299347043" => &[(Life, 1.0)],              // +# to maximum Life
+        "stat_1050105434" => &[(Mana, 1.0)],              // +# to maximum Mana
+        "stat_4080418644" => &[(Str, 1.0)],               // +# to Strength
+        "stat_3261801346" => &[(Dex, 1.0)],               // +# to Dexterity
+        "stat_328541901" => &[(Int, 1.0)],                // +# to Intelligence
         "stat_1379411836" | "stat_2897413282" => &[(Str, 1.0), (Dex, 1.0), (Int, 1.0)], // +# to all Attributes
-        "stat_538848803" => &[(Str, 1.0), (Dex, 1.0)],   // +# to Strength and Dexterity
-        "stat_1535626285" => &[(Str, 1.0), (Int, 1.0)],  // +# to Strength and Intelligence
-        "stat_2300185227" => &[(Dex, 1.0), (Int, 1.0)],  // +# to Dexterity and Intelligence
+        "stat_538848803" => &[(Str, 1.0), (Dex, 1.0)], // +# to Strength and Dexterity
+        "stat_1535626285" => &[(Str, 1.0), (Int, 1.0)], // +# to Strength and Intelligence
+        "stat_2300185227" => &[(Dex, 1.0), (Int, 1.0)], // +# to Dexterity and Intelligence
         _ => &[],
     }
 }
@@ -534,7 +533,13 @@ fn occurrences(item: &Item) -> Vec<Occ<'_>> {
             prev = Some(m);
             continue;
         }
-        out.push(Occ { stat_id: id, value: m.stat_value, source: m.source, tier: m.tier, text: m.text.clone() });
+        out.push(Occ {
+            stat_id: id,
+            value: m.stat_value,
+            source: m.source,
+            tier: m.tier,
+            text: m.text.clone(),
+        });
         prev = Some(m);
     }
     out
@@ -547,7 +552,11 @@ fn is_affix_source(s: ModSource) -> bool {
 fn folds_into_pseudo(s: ModSource) -> bool {
     matches!(
         s,
-        ModSource::Implicit | ModSource::Explicit | ModSource::Fractured | ModSource::Desecrated | ModSource::Crafted
+        ModSource::Implicit
+            | ModSource::Explicit
+            | ModSource::Fractured
+            | ModSource::Desecrated
+            | ModSource::Crafted
     )
 }
 
@@ -856,7 +865,9 @@ pub fn is_valuable(item_class: &str, trade_text: &str) -> bool {
         "Gloves" => t == "#% increased attack speed" || t == "adds # to # physical damage to attacks",
         "Foci" => matches!(
             t.as_str(),
-            "#% increased spell damage" | "#% increased cast speed" | "#% increased critical hit chance for spells"
+            "#% increased spell damage"
+                | "#% increased cast speed"
+                | "#% increased critical hit chance for spells"
         ),
         "Amulets" => t == "# to maximum energy shield",
         _ => false,

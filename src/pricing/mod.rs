@@ -323,7 +323,13 @@ impl Engine {
         default == *plan
     }
 
-    fn ninja_result(&self, item: &Item, plan: &QueryPlan, np: &NinjaPrice, mut notes: Vec<String>) -> PriceResult {
+    fn ninja_result(
+        &self,
+        item: &Item,
+        plan: &QueryPlan,
+        np: &NinjaPrice,
+        mut notes: Vec<String>,
+    ) -> PriceResult {
         let base = display_currency(&self.cfg);
         let primary = np.rates.primary().unwrap_or("divine").to_string();
         let (mut amount, mut currency) = match np.value_in(base) {
@@ -415,7 +421,8 @@ impl Engine {
                 Vec::new()
             }
         };
-        let rates = if fetched.is_empty() { ninja::RateTable::empty() } else { self.ninja.rates(&used.league).await };
+        let rates =
+            if fetched.is_empty() { ninja::RateTable::empty() } else { self.ninja.rates(&used.league).await };
         let priced = build_listings(&fetched, &rates, &self.cfg, &mut notes);
 
         Ok(PriceResult {
@@ -474,7 +481,9 @@ fn league_from_list(list: &[League], realm: &str) -> Result<(String, Vec<String>
         Some(l) => (l, Vec::new()),
         None => (
             FALLBACK_LEAGUE.to_string(),
-            vec![format!("no current trade league found; using {FALLBACK_LEAGUE} (set league in the config)")],
+            vec![format!(
+                "no current trade league found; using {FALLBACK_LEAGUE} (set league in the config)"
+            )],
         ),
     })
 }
@@ -621,7 +630,8 @@ pub fn build_listings(
 
     // Pick the currency: display currency, switched to divine above the threshold.
     let base = display_currency(cfg);
-    let in_base: Vec<Option<f64>> = raw.iter().map(|(p, ..)| rates.convert(p.amount, &p.currency, base)).collect();
+    let in_base: Vec<Option<f64>> =
+        raw.iter().map(|(p, ..)| rates.convert(p.amount, &p.currency, base)).collect();
     let mut target = base.to_string();
     let base_values: Vec<f64> = in_base.iter().flatten().copied().collect();
     if base == "exalted"
@@ -646,7 +656,9 @@ pub fn build_listings(
     }
     let unconverted = normalized.iter().filter(|n| n.is_none()).count();
     if unconverted > 0 {
-        notes.push(format!("{unconverted} listing(s) in a currency without a known rate are not in the estimate"));
+        notes.push(format!(
+            "{unconverted} listing(s) in a currency without a known rate are not in the estimate"
+        ));
     }
 
     let mut listings: Vec<Listing> = raw
@@ -671,7 +683,8 @@ pub fn build_listings(
     let est = estimate(&values);
     if let Some(e) = &est {
         if e.dropped > 0 {
-            notes.push(format!("ignored {} suspiciously cheap listing(s) (below half the median)", e.dropped));
+            notes
+                .push(format!("ignored {} suspiciously cheap listing(s) (below half the median)", e.dropped));
         }
         if e.used < FEW_LISTINGS {
             notes.push(format!("estimate from only {} listing(s): low confidence", e.used));
@@ -705,7 +718,8 @@ mod tests {
     fn picks_first_temporary_softcore_trade_league() {
         let ls = [league("Standard"), league("Hardcore"), league("HC Foo"), league("SSF Foo"), league("Foo")];
         assert_eq!(pick_league(&ls, "poe2").as_deref(), Some("Foo"));
-        let ls = [league("HC Conquerors of Wraeclast"), league("Conquerors of Wraeclast"), league("Standard")];
+        let ls =
+            [league("HC Conquerors of Wraeclast"), league("Conquerors of Wraeclast"), league("Standard")];
         assert_eq!(pick_league(&ls, "poe2").as_deref(), Some("Conquerors of Wraeclast"));
         assert_eq!(pick_league(&[league("Standard"), league("Hardcore")], "poe2"), None);
         assert_eq!(pick_league(&[league("Foo")], "pc"), None);

@@ -92,8 +92,7 @@ pub fn parse(text: &str) -> Result<Item, ParseError> {
 
     // "You cannot use this item" splits the name plate in two: merge it back.
     if sections[0].contains(&CANNOT_USE_ITEM) {
-        let mut head: Vec<&str> =
-            sections[0].iter().copied().filter(|l| *l != CANNOT_USE_ITEM).collect();
+        let mut head: Vec<&str> = sections[0].iter().copied().filter(|l| *l != CANNOT_USE_ITEM).collect();
         if sections.len() > 1 {
             head.extend(sections.remove(1));
         }
@@ -150,15 +149,9 @@ fn split_sections(raw: &str) -> Vec<Vec<&str>> {
 fn parse_header(header: &[&str], raw: &str) -> Result<Item, ParseError> {
     let mut lines = header.iter();
     let class_line = lines.next().ok_or(ParseError::NotAnItem)?;
-    let item_class = class_line
-        .strip_prefix(ITEM_CLASS)
-        .ok_or(ParseError::NotAnItem)?
-        .trim()
-        .to_string();
+    let item_class = class_line.strip_prefix(ITEM_CLASS).ok_or(ParseError::NotAnItem)?.trim().to_string();
 
-    let rarity_line = lines
-        .next()
-        .ok_or_else(|| ParseError::Unsupported("missing Rarity line".into()))?;
+    let rarity_line = lines.next().ok_or_else(|| ParseError::Unsupported("missing Rarity line".into()))?;
     let rarity_text = rarity_line
         .strip_prefix(RARITY)
         .ok_or_else(|| ParseError::Unsupported(format!("expected Rarity line, got {rarity_line:?}")))?
@@ -190,11 +183,8 @@ fn parse_header(header: &[&str], raw: &str) -> Result<Item, ParseError> {
 
     let map_tier = parse_paren_number(&base_type, "(Tier ");
     // Uncut gems carry their level only in the name: "Uncut Skill Gem (Level 19)".
-    let gem_level = if item_class.starts_with("Uncut ") {
-        parse_paren_number(&base_type, "(Level ")
-    } else {
-        None
-    };
+    let gem_level =
+        if item_class.starts_with("Uncut ") { parse_paren_number(&base_type, "(Level ") } else { None };
 
     Ok(Item {
         item_class,
@@ -283,9 +273,7 @@ fn is_tagged_line(line: &str) -> bool {
 }
 
 fn is_help_text(section: &[&str]) -> bool {
-    section
-        .first()
-        .is_some_and(|l| HELP_TEXT_PREFIXES.iter().any(|p| l.trim_start().starts_with(p)))
+    section.first().is_some_and(|l| HELP_TEXT_PREFIXES.iter().any(|p| l.trim_start().starts_with(p)))
 }
 
 fn mods_allowed(rarity: Rarity) -> bool {
@@ -296,9 +284,7 @@ fn classify_sections(sections: &[Vec<&str>], item: &Item) -> Vec<SectionKind> {
     let advanced = sections.iter().flatten().any(|l| is_mod_header(l));
     // Unidentified items show no explicit modifiers: untagged sections are descriptions.
     let unidentified = sections.iter().flatten().any(|l| is_unidentified_line(l.trim()));
-    let item_level_idx = sections
-        .iter()
-        .position(|s| s.iter().any(|l| l.starts_with("Item Level:")));
+    let item_level_idx = sections.iter().position(|s| s.iter().any(|l| l.starts_with("Item Level:")));
 
     let mut kinds = Vec::with_capacity(sections.len());
     let mut seen_properties = false;
@@ -375,13 +361,12 @@ fn classify_sections(sections: &[Vec<&str>], item: &Item) -> Vec<SectionKind> {
 /// A tagged section that holds explicit-group modifiers (untagged, fractured, desecrated
 /// or crafted lines) rather than an implicit/rune/enchant/skill section.
 fn has_explicit_lines(section: &[&str]) -> bool {
-    let section_tagged = section
-        .iter()
-        .filter_map(|l| source_suffix(l).map(|(s, _)| s))
-        .any(is_section_source);
+    let section_tagged =
+        section.iter().filter_map(|l| source_suffix(l).map(|(s, _)| s)).any(is_section_source);
     !section_tagged
         && section.iter().any(|l| {
-            !l.trim_start().starts_with(GRANTS_SKILL) && source_suffix(l).is_none_or(|(s, _)| !is_section_source(s))
+            !l.trim_start().starts_with(GRANTS_SKILL)
+                && source_suffix(l).is_none_or(|(s, _)| !is_section_source(s))
         })
 }
 
@@ -437,11 +422,8 @@ fn count_sockets(v: &str) -> u32 {
 
 /// First run of digits in `s` ("+20% (augmented)" → 20, " 80" → 80).
 fn leading_u32(s: &str) -> Option<u32> {
-    let digits: String = s
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
+    let digits: String =
+        s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
 }
 
@@ -562,11 +544,7 @@ fn parse_advanced_mods(item: &mut Item, section: &[&str]) {
 }
 
 fn default_source_for_line(line: &str) -> ModSource {
-    if line.trim_start().starts_with(GRANTS_SKILL) {
-        ModSource::Skill
-    } else {
-        ModSource::Explicit
-    }
+    if line.trim_start().starts_with(GRANTS_SKILL) { ModSource::Skill } else { ModSource::Explicit }
 }
 
 /// Sources whose lines form a section of their own (implicit, rune and enchant sections).
@@ -578,10 +556,8 @@ fn is_section_source(source: ModSource) -> bool {
 fn parse_tagged_mods(item: &mut Item, section: &[&str]) {
     // Untagged lines in an implicit/rune/enchant section inherit the section's tag
     // (multi-line rune text); in an explicit section they stay explicit.
-    let section_source = section
-        .iter()
-        .filter_map(|l| source_suffix(l).map(|(s, _)| s))
-        .find(|s| is_section_source(*s));
+    let section_source =
+        section.iter().filter_map(|l| source_suffix(l).map(|(s, _)| s)).find(|s| is_section_source(*s));
     for line in section {
         let source = if line.trim_start().starts_with(GRANTS_SKILL) {
             ModSource::Skill

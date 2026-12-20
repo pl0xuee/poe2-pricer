@@ -60,7 +60,8 @@ async fn setup() -> Setup {
     let server = MockServer::start().await;
     let cache = tempfile::tempdir().unwrap();
     let clock = Arc::new(ManualClock::new());
-    let client = TradeClient::with_clock(&config(&server.uri()), cache.path().join("cache"), clock.clone()).unwrap();
+    let client =
+        TradeClient::with_clock(&config(&server.uri()), cache.path().join("cache"), clock.clone()).unwrap();
     Setup { server, client, clock, cache }
 }
 
@@ -95,7 +96,11 @@ async fn search_and_fetch_decode_captured_responses() {
         .and(path(format!("/fetch/{}", ids.join(","))))
         .and(query_param("query", search_id.as_str()))
         .and(query_param("realm", "poe2"))
-        .respond_with(json_response(200, &fixture("trade_fetch_response.json"), &rate_headers("trade_fetch_headers.txt")))
+        .respond_with(json_response(
+            200,
+            &fixture("trade_fetch_response.json"),
+            &rate_headers("trade_fetch_headers.txt"),
+        ))
         .expect(1)
         .mount(&s.server)
         .await;
@@ -122,19 +127,15 @@ async fn search_and_fetch_decode_captured_responses() {
     // Both policies learned from the captured headers.
     let mut search = s.client.limiters().snapshot(SEARCH_POLICY).await.unwrap();
     assert!(search.is_learned());
-    assert_eq!(search.windows(s.clock.now()).iter().map(|w| (w.1, w.2, w.3)).collect::<Vec<_>>(), vec![
-        (5, 10, 1),
-        (15, 60, 2),
-        (30, 300, 2),
-        (600, 21600, 2)
-    ]);
+    assert_eq!(
+        search.windows(s.clock.now()).iter().map(|w| (w.1, w.2, w.3)).collect::<Vec<_>>(),
+        vec![(5, 10, 1), (15, 60, 2), (30, 300, 2), (600, 21600, 2)]
+    );
     let mut fetch = s.client.limiters().snapshot(FETCH_POLICY).await.unwrap();
-    assert_eq!(fetch.windows(s.clock.now()).iter().map(|w| (w.1, w.2, w.3)).collect::<Vec<_>>(), vec![
-        (12, 4, 1),
-        (16, 12, 1),
-        (50, 300, 1),
-        (1000, 21600, 1)
-    ]);
+    assert_eq!(
+        fetch.windows(s.clock.now()).iter().map(|w| (w.1, w.2, w.3)).collect::<Vec<_>>(),
+        vec![(12, 4, 1), (16, 12, 1), (50, 300, 1), (1000, 21600, 1)]
+    );
 }
 
 #[tokio::test]

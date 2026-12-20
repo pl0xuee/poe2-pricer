@@ -445,7 +445,11 @@ async fn new_check_aborts_previous_pricing() {
         .collect();
     assert_eq!(
         labels,
-        vec!["loading Hate Loop Ruby Ring", "loading Victory Beads Jade Amulet", "result Victory Beads Jade Amulet"]
+        vec![
+            "loading Hate Loop Ruby Ring",
+            "loading Victory Beads Jade Amulet",
+            "result Victory Beads Jade Amulet"
+        ]
     );
 }
 
@@ -744,7 +748,10 @@ async fn run_loop_handles_channels_and_shutdown() {
         let _ = stop_rx.await;
         Exit::Requested
     }));
-    eng_tx.send(EngineStatus::Ready(FakePricer { delay: Duration::from_millis(5), mode: Mode::Ok })).await.unwrap();
+    eng_tx
+        .send(EngineStatus::Ready(FakePricer { delay: Duration::from_millis(5), mode: Mode::Ok }))
+        .await
+        .unwrap();
     // Let the loop take the engine before the command (select! picks ready branches randomly).
     tokio::time::sleep(Duration::from_millis(1)).await;
     let (rtx, rrx) = oneshot::channel();

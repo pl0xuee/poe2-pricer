@@ -160,13 +160,7 @@ pub fn anchor_for(cursor: CursorPos, monitors: &[Monitor]) -> Option<Anchor> {
     let (w, h) = m.logical_size();
     let lx = cursor.x.saturating_sub(m.x).clamp(0, (w - 1).max(0));
     let ly = cursor.y.saturating_sub(m.y).clamp(0, (h - 1).max(0));
-    Some(Anchor {
-        monitor: Some(m.name.clone()),
-        x: lx,
-        y: ly,
-        monitor_width: w,
-        monitor_height: h,
-    })
+    Some(Anchor { monitor: Some(m.name.clone()), x: lx, y: ly, monitor_width: w, monitor_height: h })
 }
 
 /// Decode `j/activewindow`. Hyprland answers "{}" when no window is focused.
@@ -212,12 +206,7 @@ fn normalize_address(address: &str) -> String {
 
 /// Text of a hyprlang `sendshortcut` dispatch: "dispatch sendshortcut CTRL ALT, C, address:0x...".
 pub fn sendshortcut_request(mods: &str, key: &str, address: &str) -> String {
-    format!(
-        "dispatch sendshortcut {}, {}, address:{}",
-        mods.trim(),
-        key.trim(),
-        normalize_address(address)
-    )
+    format!("dispatch sendshortcut {}, {}, address:{}", mods.trim(), key.trim(), normalize_address(address))
 }
 
 /// Config and dispatch language of the running Hyprland.
@@ -664,10 +653,7 @@ mod tests {
             sendshortcut_request("CTRL ALT", "C", "0x5a1b2c3d4e50"),
             "dispatch sendshortcut CTRL ALT, C, address:0x5a1b2c3d4e50"
         );
-        assert_eq!(
-            sendshortcut_request("", "F5", "5a1b"),
-            "dispatch sendshortcut , F5, address:0x5a1b"
-        );
+        assert_eq!(sendshortcut_request("", "F5", "5a1b"), "dispatch sendshortcut , F5, address:0x5a1b");
     }
 
     #[test]
@@ -751,7 +737,8 @@ mod tests {
 
     #[test]
     fn versions_and_flavors() {
-        let v057 = r#"{"branch": "", "commit": "abc", "version": "0.57.2", "dirty": false, "tag": "v0.57.2"}"#;
+        let v057 =
+            r#"{"branch": "", "commit": "abc", "version": "0.57.2", "dirty": false, "tag": "v0.57.2"}"#;
         assert_eq!(parse_version(v057), Some((0, 57, 2)));
         assert_eq!(parse_version(r#"{"tag": "v0.45.0-b", "commit": "x"}"#), Some((0, 45, 0)));
         assert_eq!(parse_version(r#"{"version": "", "tag": "v0.54.3"}"#), Some((0, 54, 3)));
@@ -767,7 +754,10 @@ mod tests {
     fn lua_requests_are_quoted() {
         assert_eq!(lua_str(r#"a "b" \c"#), r#""a \"b\" \\c""#);
         assert_eq!(lua_str("x\ny\u{1}"), r#""x\ny\001""#);
-        assert_eq!(Dispatch::Submap("poe2-pricer").request(Flavor::Lua), r#"dispatch hl.dsp.submap("poe2-pricer")"#);
+        assert_eq!(
+            Dispatch::Submap("poe2-pricer").request(Flavor::Lua),
+            r#"dispatch hl.dsp.submap("poe2-pricer")"#
+        );
         assert_eq!(Dispatch::Submap("reset").request(Flavor::Hyprlang), "dispatch submap reset");
         assert_eq!(
             Dispatch::SendShortcut { mods: "CTRL  ALT", key: "C", address: "5a1b" }.request(Flavor::Lua),
@@ -777,13 +767,17 @@ mod tests {
             Dispatch::Exec("'/a b/poe2-pricer' daemon").request(Flavor::Lua),
             r#"dispatch hl.dsp.exec_cmd("'/a b/poe2-pricer' daemon")"#
         );
-        assert_eq!(Dispatch::Exec("poe2-pricer daemon").request(Flavor::Hyprlang), "dispatch exec poe2-pricer daemon");
+        assert_eq!(
+            Dispatch::Exec("poe2-pricer daemon").request(Flavor::Hyprlang),
+            "dispatch exec poe2-pricer daemon"
+        );
     }
 
     #[tokio::test]
     async fn hyprland_057_gets_lua_dispatches() {
         let dir = tempfile::tempdir().unwrap();
-        let (h, mut rx) = fake_hypr(dir.path(), lua_hyprland(r#"{"version": "0.57.2", "tag": "v0.57.2"}"#)).await;
+        let (h, mut rx) =
+            fake_hypr(dir.path(), lua_hyprland(r#"{"version": "0.57.2", "tag": "v0.57.2"}"#)).await;
         h.submap("poe2-pricer").await.unwrap();
         assert_eq!(rx.recv().await.unwrap(), "j/version");
         assert_eq!(rx.recv().await.unwrap(), r#"dispatch hl.dsp.submap("poe2-pricer")"#);
@@ -826,7 +820,10 @@ mod tests {
         })
         .await;
         let err = h.send_shortcut("CTRL ALT", "C", "0x1").await.unwrap_err();
-        assert!(matches!(&err, HyprError::Refused { reply, .. } if reply.contains("window not found")), "{err}");
+        assert!(
+            matches!(&err, HyprError::Refused { reply, .. } if reply.contains("window not found")),
+            "{err}"
+        );
     }
 
     #[tokio::test]

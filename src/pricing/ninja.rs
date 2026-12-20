@@ -384,11 +384,7 @@ impl NinjaCache {
     /// for currency items.
     pub fn new(cfg: &Config, cache_dir: PathBuf, static_data: Option<StaticData>) -> anyhow::Result<Self> {
         let ua: String = cfg.user_agent().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        let http = reqwest::Client::builder()
-            .user_agent(ua)
-            .gzip(true)
-            .timeout(REQUEST_TIMEOUT)
-            .build()?;
+        let http = reqwest::Client::builder().user_agent(ua).gzip(true).timeout(REQUEST_TIMEOUT).build()?;
         Ok(Self {
             http,
             base: cfg.endpoints.ninja_api.trim_end_matches('/').to_string(),
@@ -545,7 +541,9 @@ impl NinjaCache {
         {
             return Some(ov.clone());
         }
-        if slot.failures > 0 && slot.last_attempt.is_some_and(|t| is_fresh(t, now, self.backoff(slot.failures))) {
+        if slot.failures > 0
+            && slot.last_attempt.is_some_and(|t| is_fresh(t, now, self.backoff(slot.failures)))
+        {
             return slot.data.as_ref().map(|(ov, _)| ov.clone());
         }
 
@@ -637,7 +635,11 @@ fn price_from(ov: &Overview, kind: &str, name: &str) -> Option<NinjaPrice> {
         ninja_type: kind.to_string(),
         value_in_primary: line.primary_value?,
         volume_in_primary: line.volume_primary_value,
-        rates: RateTable::from_overview(&Overview { core: ov.core.clone(), lines: Vec::new(), items: Vec::new() }),
+        rates: RateTable::from_overview(&Overview {
+            core: ov.core.clone(),
+            lines: Vec::new(),
+            items: Vec::new(),
+        }),
     })
 }
 
@@ -670,7 +672,8 @@ async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     tokio::fs::create_dir_all(dir).await?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("ninja");
-    let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let tmp =
+        dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
     let result = async {
         tokio::fs::write(&tmp, data).await?;
         tokio::fs::rename(&tmp, path).await

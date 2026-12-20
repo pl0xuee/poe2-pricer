@@ -144,10 +144,20 @@ pub struct Options {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     /// Create or replace a file. `summary` says what it is.
-    Write { path: PathBuf, contents: String, created: bool, summary: String },
+    Write {
+        path: PathBuf,
+        contents: String,
+        created: bool,
+        summary: String,
+    },
     /// Copy `from` to `to` (one-time backup).
-    Backup { from: PathBuf, to: PathBuf },
-    Remove { path: PathBuf },
+    Backup {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Remove {
+        path: PathBuf,
+    },
     /// Nothing to do / manual action needed; printed only.
     Notice(String),
 }
@@ -192,8 +202,8 @@ pub fn desktop_entry(program: &str, generated: bool) -> String {
 /// quotes (inside them `"`, `` ` ``, `$` and `\` are backslash-escaped), the string value
 /// itself escapes `\` again, and `%` is doubled (field codes).
 pub fn desktop_exec_quote(program: &str) -> String {
-    let safe = !program.is_empty()
-        && program.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@,".contains(c));
+    let safe =
+        !program.is_empty() && program.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@,".contains(c));
     if safe {
         return program.to_string();
     }
@@ -216,8 +226,7 @@ pub fn desktop_exec_quote(program: &str) -> String {
 
 /// Quote a word for `/bin/sh` (Hyprland runs `exec` lines through the shell).
 pub fn shell_quote(s: &str) -> String {
-    let safe = !s.is_empty()
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@%=,".contains(c));
+    let safe = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@%=,".contains(c));
     if safe { s.to_string() } else { format!("'{}'", s.replace('\'', r"'\''")) }
 }
 
@@ -236,9 +245,7 @@ pub fn exec_program() -> String {
             .and_then(|c| c.canonicalize().ok().map(|canon| (c, canon)))
     });
     match on_path {
-        Some((found, canon))
-            if canon == exe && found.parent().is_some_and(|d| system_dirs.contains(&d)) =>
-        {
+        Some((found, canon)) if canon == exe && found.parent().is_some_and(|d| system_dirs.contains(&d)) => {
             "poe2-pricer".into()
         }
         _ => exe.display().to_string(),
@@ -249,7 +256,9 @@ pub fn exec_program() -> String {
 fn hotkey(name: &str, value: &str) -> anyhow::Result<String> {
     match hypr::split_hotkey(value) {
         Some((mods, key)) => Ok(format!("{mods}, {key}")),
-        None => bail!("config key {name} = {value:?} is not in Hyprland \"MODS, KEY\" form (e.g. \"CTRL, D\")"),
+        None => {
+            bail!("config key {name} = {value:?} is not in Hyprland \"MODS, KEY\" form (e.g. \"CTRL, D\")")
+        }
     }
 }
 
@@ -492,7 +501,10 @@ pub fn is_our_require_line(line: &str) -> bool {
     let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     matches!(
         compact.trim_end_matches(';'),
-        "require(\"poe2-pricer\")" | "require('poe2-pricer')" | "require\"poe2-pricer\"" | "require'poe2-pricer'"
+        "require(\"poe2-pricer\")"
+            | "require('poe2-pricer')"
+            | "require\"poe2-pricer\""
+            | "require'poe2-pricer'"
     )
 }
 
@@ -576,9 +588,7 @@ fn launcher_file(
         return Ok(());
     }
     match read_opt(path)? {
-        Some(old) if old == contents => {
-            changes.push(Change::Notice(format!("{} is up to date", t(path))))
-        }
+        Some(old) if old == contents => changes.push(Change::Notice(format!("{} is up to date", t(path)))),
         Some(_) if !ours => changes.push(Change::Notice(format!("kept your own {}", t(path)))),
         old => changes.push(Change::Write {
             path: path.to_path_buf(),
@@ -608,7 +618,8 @@ pub fn plan(paths: &SetupPaths, opts: Options, program: &str) -> anyhow::Result<
                 let kept: Vec<&str> =
                     text.split_inclusive('\n').filter(|l| !target.is_ours(l, paths)).collect();
                 if !backup_of(target.main).exists() {
-                    changes.push(Change::Backup { from: target.main.to_path_buf(), to: backup_of(target.main) });
+                    changes
+                        .push(Change::Backup { from: target.main.to_path_buf(), to: backup_of(target.main) });
                 }
                 changes.push(Change::Write {
                     path: target.main.to_path_buf(),
@@ -702,9 +713,8 @@ pub fn plan(paths: &SetupPaths, opts: Options, program: &str) -> anyhow::Result<
             "{} not found; add this line to your Hyprland config yourself:\n    {line}",
             t(target.main)
         ))),
-        Some(text) if text.lines().any(|l| target.is_ours(l, paths)) => changes.push(Change::Notice(
-            format!("{} already {}s {snippet_name}", t(target.main), target.word),
-        )),
+        Some(text) if text.lines().any(|l| target.is_ours(l, paths)) => changes
+            .push(Change::Notice(format!("{} already {}s {snippet_name}", t(target.main), target.word))),
         Some(mut text) => {
             if !backup_of(target.main).exists() {
                 changes.push(Change::Backup { from: target.main.to_path_buf(), to: backup_of(target.main) });
@@ -828,7 +838,12 @@ fn systemd_unit_enabled() -> bool {
 }
 
 /// After writing: reload Hyprland; with `--autostart` also start the daemon if none answers.
-async fn activate(h: Option<&hypr::Hypr>, opts: Options, exe: &str, out: &mut dyn Write) -> anyhow::Result<()> {
+async fn activate(
+    h: Option<&hypr::Hypr>,
+    opts: Options,
+    exe: &str,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
     let Some(h) = h else {
         writeln!(out, "Hyprland is not running here; the changes apply at the next login.")?;
         return Ok(());

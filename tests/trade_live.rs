@@ -3,8 +3,8 @@
 //!   cargo test --test trade_live -- --ignored --nocapture
 
 use poe2_pricer::config::Config;
-use poe2_pricer::trade::ratelimit::{Clock, FETCH_POLICY, SEARCH_POLICY, SystemClock};
 use poe2_pricer::trade::TradeClient;
+use poe2_pricer::trade::ratelimit::{Clock, FETCH_POLICY, SEARCH_POLICY, SystemClock};
 
 #[tokio::test]
 #[ignore = "hits the live trade2 API (shared rate limits); run manually"]

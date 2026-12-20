@@ -153,7 +153,11 @@ impl TradeClient {
     }
 
     /// Run a search. `query` is the full request body ({"query":{...},"sort":{...}}).
-    pub async fn search(&self, league: &str, query: &serde_json::Value) -> Result<SearchResponse, TradeError> {
+    pub async fn search(
+        &self,
+        league: &str,
+        query: &serde_json::Value,
+    ) -> Result<SearchResponse, TradeError> {
         let url = format!("{}/search/{}/{}", self.api, enc(&self.realm), enc(league));
         let body = self.execute(RequestKind::Search, self.http.post(&url).json(query)).await?;
         decode(&body)
@@ -187,7 +191,11 @@ impl TradeClient {
     }
 
     /// Bulk exchange search. Returns raw JSON.
-    pub async fn exchange(&self, league: &str, body: &serde_json::Value) -> Result<serde_json::Value, TradeError> {
+    pub async fn exchange(
+        &self,
+        league: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, TradeError> {
         let url = format!("{}/exchange/{}/{}", self.api, enc(&self.realm), enc(league));
         let resp = self.execute(RequestKind::Exchange, self.http.post(&url).json(body)).await?;
         decode(&resp)
@@ -201,24 +209,12 @@ impl TradeClient {
     /// Website link that runs `query` directly (for when the API is unavailable):
     /// {trade_site}/search/{realm}/{league}?q={urlencoded query json}
     pub fn site_url_for_query(&self, league: &str, query: &serde_json::Value) -> String {
-        format!(
-            "{}/search/{}/{}?q={}",
-            self.site,
-            enc(&self.realm),
-            enc(league),
-            enc(&query.to_string())
-        )
+        format!("{}/search/{}/{}?q={}", self.site, enc(&self.realm), enc(league), enc(&query.to_string()))
     }
 
     fn fetch_url(&self, ids: &[String], query_id: &str) -> String {
         let ids: Vec<_> = ids.iter().map(|id| enc(id)).collect();
-        format!(
-            "{}/fetch/{}?query={}&realm={}",
-            self.api,
-            ids.join(","),
-            enc(query_id),
-            enc(&self.realm)
-        )
+        format!("{}/fetch/{}?query={}&realm={}", self.api, ids.join(","), enc(query_id), enc(&self.realm))
     }
 
     /// Send one rate-limited request and return the body of a 2xx response.

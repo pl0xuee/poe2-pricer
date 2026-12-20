@@ -91,9 +91,7 @@ impl Overlay {
                 tracing::warn!("layer-shell init failed; using a normal window for the overlay");
             }
         } else {
-            tracing::warn!(
-                "compositor does not support wlr-layer-shell; using a normal undecorated window"
-            );
+            tracing::warn!("compositor does not support wlr-layer-shell; using a normal undecorated window");
         }
 
         let overlay = Rc::new_cyclic(|weak: &std::rc::Weak<Overlay>| {
@@ -203,8 +201,7 @@ impl Overlay {
                 }
                 // A details re-search of the shown item keeps details mode; anything else is
                 // a new check and starts compact.
-                let keep_details =
-                    self.details.get() && self.visible.get() && self.card.is_same_item(&item);
+                let keep_details = self.details.get() && self.visible.get() && self.card.is_same_item(&item);
                 if !keep_details {
                     self.leave_details();
                     self.details_pending.set(false);
@@ -218,11 +215,7 @@ impl Overlay {
                 }
                 self.card.show_loading(&item);
                 self.show();
-                let secs = if self.timeout_s == 0 {
-                    0
-                } else {
-                    self.timeout_s.max(LOADING_TIMEOUT_S)
-                };
+                let secs = if self.timeout_s == 0 { 0 } else { self.timeout_s.max(LOADING_TIMEOUT_S) };
                 self.arm_timer(secs);
             }
             UiEvent::Result { item, plan, result } => {
@@ -241,10 +234,7 @@ impl Overlay {
                     self.arm_timer(self.timeout_s);
                 }
             }
-            UiEvent::Error {
-                message,
-                retry_after_s,
-            } => {
+            UiEvent::Error { message, retry_after_s } => {
                 let pending = self.card.is_pending();
                 self.card.show_error(&message, retry_after_s);
                 self.details_pending.set(false);
@@ -260,11 +250,7 @@ impl Overlay {
                 self.show();
                 self.arm_timer(self.timeout_s);
             }
-            UiEvent::Toast {
-                message,
-                anchor,
-                seq,
-            } => {
+            UiEvent::Toast { message, anchor, seq } => {
                 if let Some(a) = anchor {
                     *self.anchor.borrow_mut() = Some(a);
                 }
@@ -363,22 +349,9 @@ impl Overlay {
             tracing::warn!(connector = ?a.monitor, "monitor not found; using the default");
         }
         let geometry = monitor.as_ref().map(|m| m.geometry());
-        let mon_w = if a.monitor_width > 0 {
-            a.monitor_width
-        } else {
-            geometry.map_or(0, |g| g.width())
-        };
-        let mon_h = if a.monitor_height > 0 {
-            a.monitor_height
-        } else {
-            geometry.map_or(0, |g| g.height())
-        };
-        Some(Target {
-            anchor: a,
-            monitor,
-            mon_w,
-            mon_h,
-        })
+        let mon_w = if a.monitor_width > 0 { a.monitor_width } else { geometry.map_or(0, |g| g.width()) };
+        let mon_h = if a.monitor_height > 0 { a.monitor_height } else { geometry.map_or(0, |g| g.height()) };
+        Some(Target { anchor: a, monitor, mon_w, mon_h })
     }
 
     fn position(&self, target: Option<Target>, w: i32, h: i32) {
@@ -470,9 +443,7 @@ impl Overlay {
     /// timer, not by the core), sends `Closed` once per showing.
     fn close(&self, notify: bool) {
         self.details_pending.set(false);
-        self.showing
-            .borrow_mut()
-            .close(self.card.is_pending(), Instant::now());
+        self.showing.borrow_mut().close(self.card.is_pending(), Instant::now());
         self.cancel_timer();
         if !self.visible.replace(false) {
             return;

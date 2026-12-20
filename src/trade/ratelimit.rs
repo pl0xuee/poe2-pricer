@@ -173,9 +173,8 @@ pub struct RateLimitInfo {
 
 impl RateLimitInfo {
     pub fn from_headers(headers: &HeaderMap) -> Self {
-        let get = |name: &str| -> Option<&str> {
-            headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim)
-        };
+        let get =
+            |name: &str| -> Option<&str> { headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim) };
         let policy = get("x-rate-limit-policy").filter(|p| !p.is_empty()).map(str::to_owned);
         let mut rule_sets = Vec::new();
         if let Some(names) = get("x-rate-limit-rules") {
@@ -204,12 +203,7 @@ impl RateLimitInfo {
 
     /// Largest active penalty reported in any `-State` header (0 if none).
     pub fn max_active_penalty_s(&self) -> u64 {
-        self.rule_sets
-            .iter()
-            .flat_map(|rs| rs.state.iter())
-            .map(|s| s.active_penalty_s)
-            .max()
-            .unwrap_or(0)
+        self.rule_sets.iter().flat_map(|rs| rs.state.iter()).map(|s| s.active_penalty_s).max().unwrap_or(0)
     }
 
     /// True if the response carried any rate-limit information at all.
@@ -500,11 +494,8 @@ impl Limiter {
         for w in &mut old {
             w.prune(now);
         }
-        let seed: VecDeque<Instant> = old
-            .iter()
-            .max_by_key(|w| w.period)
-            .map(|w| w.hits.clone())
-            .unwrap_or_default();
+        let seed: VecDeque<Instant> =
+            old.iter().max_by_key(|w| w.period).map(|w| w.hits.clone()).unwrap_or_default();
         let mut used = vec![false; old.len()];
         let mut windows = Vec::new();
         for (name, rules) in rule_sets {
@@ -606,9 +597,7 @@ impl RateLimiters {
     pub async fn acquire(&self, kind: RequestKind) -> Result<Permit, TradeError> {
         let found = {
             let reg = lock(&self.registry);
-            reg.by_kind
-                .get(&kind)
-                .and_then(|p| reg.limiters.get(p).map(|l| (p.clone(), l.clone())))
+            reg.by_kind.get(&kind).and_then(|p| reg.limiters.get(p).map(|l| (p.clone(), l.clone())))
         };
         let Some((policy, lim)) = found else {
             return Ok(Permit { kind, held: None });
@@ -826,7 +815,8 @@ mod tests {
         assert_eq!(parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), None);
         assert_eq!(parse_retry_after("99999999999999"), Some(MAX_SECS));
         // Malformed rule header: rule set kept, rules empty (limiter keeps previous rules).
-        let info = RateLimitInfo::from_headers(&hm(&[("X-Rate-Limit-Rules", "Ip"), ("X-Rate-Limit-Ip", "garbage")]));
+        let info =
+            RateLimitInfo::from_headers(&hm(&[("X-Rate-Limit-Rules", "Ip"), ("X-Rate-Limit-Ip", "garbage")]));
         assert_eq!(info.rule_sets, vec![RuleSet { name: "Ip".into(), rules: vec![], state: vec![] }]);
         assert!(RateLimitInfo::from_headers(&HeaderMap::new()).is_empty());
     }

@@ -26,7 +26,9 @@ pub enum Command {
     /// overlay closes unless the pointer is over it.
     Click,
     /// Price this text directly (used by tests and `poe2-pricer trigger --text`).
-    CheckText { text: String },
+    CheckText {
+        text: String,
+    },
     /// Bring the app window (`poe2-pricer app`) to the front. Fails (`ok: false`) when the
     /// running instance has no window (`poe2-pricer daemon`). `token` is the xdg-activation
     /// token the launcher gave the second `app` process (`XDG_ACTIVATION_TOKEN`), so the

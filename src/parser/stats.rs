@@ -280,8 +280,9 @@ fn alt_no_number(t: &str) -> Vec<String> {
 /// "-5 to X" → "5 to X"). None when there is no number.
 fn negate_first_number(text: &str) -> Option<String> {
     let b = text.as_bytes();
-    let start = (0..b.len())
-        .find(|&i| b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.')))?;
+    let start = (0..b.len()).find(|&i| {
+        b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.'))
+    })?;
     let signed = start > 0 && matches!(b[start - 1], b'-' | b'+') && is_sign_position(text, start - 1);
     let mut out = String::with_capacity(text.len() + 1);
     if signed {
@@ -444,10 +445,7 @@ pub fn is_weapon_class(item_class: &str) -> bool {
 
 /// Item classes counted as armour for local stats (EE2 `ARMOUR`).
 pub fn is_armour_class(item_class: &str) -> bool {
-    matches!(
-        item_class,
-        "Body Armours" | "Helmets" | "Gloves" | "Boots" | "Shields" | "Foci" | "Bucklers"
-    )
+    matches!(item_class, "Body Armours" | "Helmets" | "Gloves" | "Boots" | "Shields" | "Foci" | "Bucklers")
 }
 
 /// Trade stat group for a mod source.
@@ -525,12 +523,7 @@ impl StatIndex {
                     let (lkey, lliterals) = loose_template(&body, "#");
                     let entry = loose.entry(group.id.clone()).or_default().entry(lkey).or_default();
                     entry.keys.insert(key.clone());
-                    entry.cands.push(Candidate {
-                        id: id.clone(),
-                        literals: lliterals,
-                        local,
-                        alias: false,
-                    });
+                    entry.cands.push(Candidate { id: id.clone(), literals: lliterals, local, alias: false });
                     by_key.entry(key).or_default().push(Candidate {
                         id: id.clone(),
                         literals,
@@ -541,12 +534,7 @@ impl StatIndex {
                     // " (Gold Piles)"-style disambiguation suffix: also register without it.
                     if let Some(stripped) = strip_paren_suffix(&body) {
                         let (key, literals) = template(stripped);
-                        by_key.entry(key).or_default().push(Candidate {
-                            id,
-                            literals,
-                            local,
-                            alias: true,
-                        });
+                        by_key.entry(key).or_default().push(Candidate { id, literals, local, alias: true });
                     }
                 }
             }
@@ -609,11 +597,8 @@ impl StatIndex {
     /// Match one (possibly multi-line, `\n`-joined) mod text: first as written, then in the
     /// trade wordings of `alternative_texts`.
     fn lookup(&self, text: &str, source: ModSource, ctx: &ItemCtx) -> Option<StatMatch> {
-        self.lookup_text(text, source, ctx).or_else(|| {
-            alternative_texts(text)
-                .iter()
-                .find_map(|alt| self.lookup_text(alt, source, ctx))
-        })
+        self.lookup_text(text, source, ctx)
+            .or_else(|| alternative_texts(text).iter().find_map(|alt| self.lookup_text(alt, source, ctx)))
     }
 
     /// Match one text as written. Tries the source's group, then `explicit`.
@@ -662,7 +647,13 @@ impl StatIndex {
 
     /// "Map contains an additional Strongbox" and "Map contains # additional Strongboxes" can
     /// be different stats that share a loose key; an item-class rule picks between them.
-    fn lookup_article_rule(&self, group: &str, text: &str, source: ModSource, ctx: &ItemCtx) -> Option<StatMatch> {
+    fn lookup_article_rule(
+        &self,
+        group: &str,
+        text: &str,
+        source: ModSource,
+        ctx: &ItemCtx,
+    ) -> Option<StatMatch> {
         if !text.contains(" additional ") {
             return None;
         }
@@ -713,12 +704,8 @@ fn lookup_key(
 
 /// Value to compare on trade: the placeholder values of the mod; average for "# to #".
 fn stat_value(key: &str, literals: &[Option<f64>], slots: &[Option<f64>]) -> Option<f64> {
-    let placeholders: Vec<f64> = literals
-        .iter()
-        .zip(slots)
-        .filter(|(lit, _)| lit.is_none())
-        .filter_map(|(_, v)| *v)
-        .collect();
+    let placeholders: Vec<f64> =
+        literals.iter().zip(slots).filter(|(lit, _)| lit.is_none()).filter_map(|(_, v)| *v).collect();
     match placeholders.as_slice() {
         [] => None,
         [a, b, ..] if key.contains("# to #") => Some(round2((a + b) / 2.0)),
@@ -735,9 +722,7 @@ fn strip_paren_suffix(text: &str) -> Option<&str> {
     let body = text.strip_suffix(')')?;
     let open = body.rfind(" (")?;
     let inner = &body[open + 2..];
-    if inner.is_empty()
-        || inner.contains(['#', '(', ')', '\n'])
-        || inner.chars().any(|c| c.is_ascii_digit())
+    if inner.is_empty() || inner.contains(['#', '(', ')', '\n']) || inner.chars().any(|c| c.is_ascii_digit())
     {
         return None;
     }
@@ -814,7 +799,9 @@ fn by_rule<'c>(list: &[&'c Candidate], source: ModSource, ctx: &ItemCtx) -> Opti
 /// Whether the "(Local)" variant of a stat applies to this item.
 fn local_applies(key: &str, ctx: &ItemCtx) -> bool {
     match key {
-        "# to Accuracy Rating" | "#% increased Attack Speed" | "#% reduced Attack Speed"
+        "# to Accuracy Rating"
+        | "#% increased Attack Speed"
+        | "#% reduced Attack Speed"
         | "Culling Strike" => ctx.weapon,
         "# to Armour"
         | "# to Evasion Rating"
@@ -1157,7 +1144,10 @@ mod tests {
     fn alternative_wordings() {
         let alts = alternative_texts("Breaches in your Maps open and close 20% slower");
         assert!(alts.contains(&"Breaches in Map open and close -20% faster".to_string()), "{alts:?}");
-        assert_eq!(alternative_texts("Lose 5 Mana when you Block").last().unwrap(), "-5 Mana gained when you Block");
+        assert_eq!(
+            alternative_texts("Lose 5 Mana when you Block").last().unwrap(),
+            "-5 Mana gained when you Block"
+        );
         assert_eq!(alternative_texts("No Physical Damage"), vec!["-100% increased Physical Damage"]);
         assert!(alternative_texts("+75 to maximum Life").is_empty());
         assert_eq!(negate_first_number("+5 to X").as_deref(), Some("-5 to X"));
@@ -1177,7 +1167,10 @@ mod tests {
 
     #[test]
     fn split_option_ids() {
-        assert_eq!(split_option("explicit.stat_2954116742|56776"), ("explicit.stat_2954116742", Some("56776")));
+        assert_eq!(
+            split_option("explicit.stat_2954116742|56776"),
+            ("explicit.stat_2954116742", Some("56776"))
+        );
         assert_eq!(split_option("explicit.stat_1"), ("explicit.stat_1", None));
     }
 

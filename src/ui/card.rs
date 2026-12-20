@@ -416,8 +416,7 @@ impl Card {
             }
         });
         // Enter in the item level entry searches, like the filter min entries.
-        card.ilvl_entry
-            .connect_activate(card.search_on_activate());
+        card.ilvl_entry.connect_activate(card.search_on_activate());
         let weak = Rc::downgrade(&card);
         card.count_spin.connect_value_changed(move |spin| {
             if let Some(card) = weak.upgrade()
@@ -436,11 +435,7 @@ impl Card {
     /// Whether the filter list scrolls by itself (overlay) or grows to its full height so
     /// an enclosing ScrolledWindow scrolls the whole card (paste window).
     pub fn set_filters_scroll(&self, own_scroll: bool) {
-        let v = if own_scroll {
-            gtk::PolicyType::Automatic
-        } else {
-            gtk::PolicyType::Never
-        };
+        let v = if own_scroll { gtk::PolicyType::Automatic } else { gtk::PolicyType::Never };
         self.filter_scroller.set_policy(gtk::PolicyType::Never, v);
     }
 
@@ -464,9 +459,7 @@ impl Card {
     /// Height the filter list currently takes in a card `card_w` wide.
     pub fn filter_list_height(&self, card_w: i32) -> i32 {
         // Card padding + border (style.css): 2 * (14 + 1).
-        let (min, nat, _, _) = self
-            .filter_scroller
-            .measure(gtk::Orientation::Vertical, (card_w - 30).max(1));
+        let (min, nat, _, _) = self.filter_scroller.measure(gtk::Orientation::Vertical, (card_w - 30).max(1));
         nat.max(min)
     }
 
@@ -510,14 +503,7 @@ impl Card {
     #[allow(clippy::type_complexity)]
     pub(super) fn test_widgets(
         &self,
-    ) -> (
-        gtk::Button,
-        Vec<gtk::Entry>,
-        Vec<gtk::CheckButton>,
-        gtk::Box,
-        gtk::Label,
-        gtk::Button,
-    ) {
+    ) -> (gtk::Button, Vec<gtk::Entry>, Vec<gtk::CheckButton>, gtk::Box, gtk::Label, gtk::Button) {
         let st = self.state.borrow();
         (
             self.search_btn.clone(),
@@ -536,11 +522,7 @@ impl Card {
 
     /// Same item as the one on the card (compared by its copied text).
     pub fn is_same_item(&self, item: &Item) -> bool {
-        self.state
-            .borrow()
-            .item
-            .as_ref()
-            .is_some_and(|i| i.raw == item.raw)
+        self.state.borrow().item.as_ref().is_some_and(|i| i.raw == item.raw)
     }
 
     fn set_title(&self, item: &Item) {
@@ -582,8 +564,7 @@ impl Card {
     }
 
     fn stop_countdown(&self) {
-        self.countdown_gen
-            .set(self.countdown_gen.get().wrapping_add(1));
+        self.countdown_gen.set(self.countdown_gen.get().wrapping_add(1));
         self.state.borrow_mut().countdown = false;
     }
 
@@ -685,8 +666,7 @@ impl Card {
     fn reset_search_button(&self) {
         let searching = self.state.borrow().searching;
         self.search_btn.set_sensitive(!searching);
-        self.search_btn
-            .set_label(if searching { "Searching…" } else { "Search" });
+        self.search_btn.set_label(if searching { "Searching…" } else { "Search" });
     }
 
     fn start_countdown(self: &Rc<Self>, secs: u64) {
@@ -706,11 +686,7 @@ impl Card {
             let left = deadline.saturating_duration_since(Instant::now());
             let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
             card.countdown.set_text(&logic::format_retry(secs));
-            if secs == 0 {
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
+            if secs == 0 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
         });
     }
 
@@ -719,8 +695,7 @@ impl Card {
         let st = self.state.borrow();
         let kind = st.kind;
         let loading = kind == CardKind::Loading || (st.searching && kind != CardKind::Toast);
-        self.header
-            .set_visible(kind != CardKind::Toast && st.item.is_some());
+        self.header.set_visible(kind != CardKind::Toast && st.item.is_some());
         self.loading.set_visible(loading);
         self.spinner.set_spinning(loading);
         if loading != self.was_loading.replace(loading) {
@@ -738,18 +713,15 @@ impl Card {
                 });
             }
         }
-        self.message
-            .set_visible(matches!(kind, CardKind::Error | CardKind::Toast));
-        self.countdown
-            .set_visible(kind == CardKind::Error && st.countdown);
+        self.message.set_visible(matches!(kind, CardKind::Error | CardKind::Toast));
+        self.countdown.set_visible(kind == CardKind::Error && st.countdown);
         self.result_box.set_visible(kind == CardKind::Result);
         let details_btn = kind == CardKind::Result && !st.details && st.plan.is_some();
         let trade_btn = kind == CardKind::Result && !st.searching && st.trade_url.is_some();
         self.details_btn.set_visible(details_btn);
         self.trade_btn.set_visible(trade_btn);
         self.actions.set_visible(details_btn || trade_btn);
-        self.editor
-            .set_visible(st.details && st.plan.is_some() && kind != CardKind::Toast);
+        self.editor.set_visible(st.details && st.plan.is_some() && kind != CardKind::Toast);
         if kind == CardKind::Toast {
             self.root.add_css_class("toast");
         } else {
@@ -774,11 +746,8 @@ impl Card {
                 self.hero.append(&named_price_widget(&amount, &p.currency, 34, &["estimate"]));
             }
             None => {
-                let text = if result.total_listed == Some(0) {
-                    "No listings found"
-                } else {
-                    "No price estimate"
-                };
+                let text =
+                    if result.total_listed == Some(0) { "No listings found" } else { "No price estimate" };
                 self.hero.append(&label(text, &["estimate", "estimate-none"]));
             }
         }
@@ -790,11 +759,7 @@ impl Card {
             range.add_css_class("range-box");
             range.set_valign(gtk::Align::Center);
             if lo.currency == hi.currency {
-                let text = format!(
-                    "{}–{}",
-                    logic::format_amount(lo.amount),
-                    logic::format_amount(hi.amount)
-                );
+                let text = format!("{}–{}", logic::format_amount(lo.amount), logic::format_amount(hi.amount));
                 range.append(&price_widget(&text, &lo.currency, 16, &["range"]));
             } else {
                 let lo_text = logic::format_amount(lo.amount);
@@ -838,10 +803,7 @@ impl Card {
                 tag.set_wrap(false);
                 row.append(&tag);
             }
-            let age = label(
-                &logic::listing_age(l.indexed.as_deref(), now).unwrap_or_default(),
-                &["muted"],
-            );
+            let age = label(&logic::listing_age(l.indexed.as_deref(), now).unwrap_or_default(), &["muted"]);
             age.set_wrap(false);
             age.set_hexpand(true);
             age.set_xalign(1.0);
@@ -901,8 +863,7 @@ impl Card {
             rows.push(FilterRow { check, entry });
         }
         if plan.filters.is_empty() {
-            self.filter_list
-                .append(&label("No stat filters for this item", &["muted", "small"]));
+            self.filter_list.append(&label("No stat filters for this item", &["muted", "small"]));
         }
         self.ilvl_entry.set_text(&edits.item_level_text);
         self.ilvl_entry.remove_css_class("error");
@@ -937,13 +898,11 @@ impl Card {
             let count = logic::effective_count(base, &edits);
             (count, logic::enabled_count(base, &edits))
         };
-        self.count_label
-            .set_text(&logic::count_rule_text(count, enabled));
+        self.count_label.set_text(&logic::count_rule_text(count, enabled));
         self.count_syncing.set(true);
         let m = f64::from(enabled.max(1));
         self.count_spin.set_range(1.0, m);
-        self.count_spin
-            .set_value(f64::from(count.unwrap_or(enabled).clamp(1, enabled.max(1))));
+        self.count_spin.set_value(f64::from(count.unwrap_or(enabled).clamp(1, enabled.max(1))));
         self.count_syncing.set(false);
         self.count_spin.set_visible(enabled >= 2);
     }
@@ -953,17 +912,10 @@ impl Card {
         let filters = st
             .rows
             .iter()
-            .map(|r| logic::FilterEdit {
-                enabled: r.check.is_active(),
-                min_text: r.entry.text().to_string(),
-            })
+            .map(|r| logic::FilterEdit { enabled: r.check.is_active(), min_text: r.entry.text().to_string() })
             .collect();
-        let corrupted = self
-            .corrupted_btns
-            .iter()
-            .find(|(_, b)| b.is_active())
-            .map(|(v, _)| *v)
-            .unwrap_or(None);
+        let corrupted =
+            self.corrupted_btns.iter().find(|(_, b)| b.is_active()).map(|(v, _)| *v).unwrap_or(None);
         let listing_status = self
             .status_btns
             .iter()

@@ -71,7 +71,12 @@ fn ago(minutes: u64) -> String {
 }
 
 fn listing(amount: f64, currency: &str, normalized: Option<Price>, minutes: u64) -> Listing {
-    Listing { price: price(amount, currency), normalized, indexed: Some(ago(minutes)), account: String::new() }
+    Listing {
+        price: price(amount, currency),
+        normalized,
+        indexed: Some(ago(minutes)),
+        account: String::new(),
+    }
 }
 
 fn trade(estimate: Price, low: Price, high: Price, total: u32, listings: Vec<Listing>) -> PriceResult {
@@ -142,7 +147,12 @@ fn cards() -> Vec<Rc<Card>> {
         Some("Prismatic Ring"),
         vec![
             filter("pseudo.pseudo_total_life", "+68 to maximum Life", true, Some(61.0)),
-            filter("pseudo.pseudo_total_elemental_resistance", "+94% total Elemental Resistance", true, Some(84.0)),
+            filter(
+                "pseudo.pseudo_total_elemental_resistance",
+                "+94% total Elemental Resistance",
+                true,
+                Some(84.0),
+            ),
             filter("explicit.stat_3", "+24% to Chaos Resistance", false, None),
         ],
     );

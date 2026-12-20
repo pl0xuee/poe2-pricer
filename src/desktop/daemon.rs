@@ -48,10 +48,8 @@ pub fn not_an_item_message(item_header: &str) -> String {
 /// their copy to the Wayland clipboard after it was cleared (awakened-poe-trade#1846), so the
 /// clipboard is overwritten with this instead. It never starts with the item header.
 fn clipboard_sentinel() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{CLIPBOARD_SENTINEL}{nanos}")
 }
 
@@ -188,9 +186,7 @@ impl Desktop for RealDesktop {
         clip::write_text(text).await.map_err(|e| e.to_string())
     }
     async fn wait_for_item(&self, header: &str) -> Result<Option<String>, String> {
-        clip::wait_for_item(header, clip::ITEM_TIMEOUT, clip::ITEM_POLL)
-            .await
-            .map_err(|e| e.to_string())
+        clip::wait_for_item(header, clip::ITEM_TIMEOUT, clip::ITEM_POLL).await.map_err(|e| e.to_string())
     }
 }
 
@@ -697,11 +693,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                     self.send(UiEvent::ShowWindow { token });
                     ok
                 } else {
-                    Reply {
-                        ok: false,
-                        message: Some(NO_WINDOW.into()),
-                        not_an_item: false,
-                    }
+                    Reply { ok: false, message: Some(NO_WINDOW.into()), not_an_item: false }
                 };
                 let _ = reply.send(r);
             }
@@ -984,10 +976,7 @@ async fn core_main<D: Desktop>(
 }
 
 fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
-    Ok(tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("poe2-pricer-core")
-        .build()?)
+    Ok(tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("poe2-pricer-core").build()?)
 }
 
 /// Log UI events (daemon without GUI).

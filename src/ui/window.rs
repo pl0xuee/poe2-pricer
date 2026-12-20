@@ -28,9 +28,7 @@ impl PasteWindow {
                 card.set_details(true);
             }),
             on_open_url: Box::new(move |url| send_request(&r1, UiRequest::OpenUrl { url })),
-            on_search: Box::new(move |item, plan| {
-                send_request(&r2, UiRequest::Search { item, plan })
-            }),
+            on_search: Box::new(move |item, plan| send_request(&r2, UiRequest::Search { item, plan })),
         });
 
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -122,10 +120,7 @@ impl PasteWindow {
         match event {
             UiEvent::Loading { item, .. } => self.card.show_loading(&item),
             UiEvent::Result { item, plan, result } => self.card.show_result(&item, &plan, &result),
-            UiEvent::Error {
-                message,
-                retry_after_s,
-            } => self.card.show_error(&message, retry_after_s),
+            UiEvent::Error { message, retry_after_s } => self.card.show_error(&message, retry_after_s),
             UiEvent::Toast { message, .. } => self.card.show_toast(&message),
             UiEvent::ShowDetails => {
                 self.card.set_details(true);

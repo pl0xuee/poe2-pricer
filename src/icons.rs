@@ -16,8 +16,22 @@ pub const CDN: &str = "https://web.poecdn.com";
 
 /// Currencies worth having before the first price check.
 pub const COMMON: &[&str] = &[
-    "exalted", "divine", "chaos", "regal", "alch", "annul", "vaal", "mirror", "chance", "aug",
-    "transmute", "wisdom", "artificers", "gcp", "bauble", "fracturing-orb",
+    "exalted",
+    "divine",
+    "chaos",
+    "regal",
+    "alch",
+    "annul",
+    "vaal",
+    "mirror",
+    "chance",
+    "aug",
+    "transmute",
+    "wisdom",
+    "artificers",
+    "gcp",
+    "bauble",
+    "fracturing-orb",
 ];
 
 /// Largest icon accepted (the real ones are ~10 KB).
@@ -57,10 +71,9 @@ pub fn image_paths(static_json: &str) -> HashMap<String, String> {
     for g in groups {
         let entries = g.get("entries").and_then(|e| e.as_array()).cloned().unwrap_or_default();
         for e in entries {
-            let (Some(id), Some(img)) = (
-                e.get("id").and_then(|x| x.as_str()),
-                e.get("image").and_then(|x| x.as_str()),
-            ) else {
+            let (Some(id), Some(img)) =
+                (e.get("id").and_then(|x| x.as_str()), e.get("image").and_then(|x| x.as_str()))
+            else {
                 continue;
             };
             if safe_id(id) && img.starts_with("/gen/image/") && !img.contains("..") {
@@ -218,8 +231,11 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("a.png")).unwrap(), png);
         assert!(!dir.join("b.png").exists(), "non-PNG body must not be cached");
         assert!(!dir.join("missing.png").exists());
-        let leftovers: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
         assert!(leftovers.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

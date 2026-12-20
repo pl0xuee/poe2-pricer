@@ -66,12 +66,7 @@ fn plan() -> QueryPlan {
         corrupted: None,
         identified: None,
         filters: vec![
-            f(
-                "pseudo.pseudo_total_life",
-                "+92 to maximum Life",
-                true,
-                Some(82.8),
-            ),
+            f("pseudo.pseudo_total_life", "+92 to maximum Life", true, Some(82.8)),
             f(
                 "pseudo.pseudo_total_elemental_resistance",
                 "+75% total Elemental Resistance",
@@ -86,10 +81,7 @@ fn plan() -> QueryPlan {
 }
 
 fn price(amount: f64, currency: &str) -> Price {
-    Price {
-        amount,
-        currency: currency.into(),
-    }
+    Price { amount, currency: currency.into() }
 }
 
 fn result() -> PriceResult {
@@ -106,18 +98,8 @@ fn result() -> PriceResult {
         high: Some(price(15.0, "exalted")),
         total_listed: Some(4),
         listings: vec![
-            listing(
-                1.0,
-                "regal",
-                Some(price(0.3, "exalted")),
-                "2026-12-13T18:15:18Z",
-            ),
-            listing(
-                9.0,
-                "exalted",
-                Some(price(9.0, "exalted")),
-                "2026-12-14T02:13:18Z",
-            ),
+            listing(1.0, "regal", Some(price(0.3, "exalted")), "2026-12-13T18:15:18Z"),
+            listing(9.0, "exalted", Some(price(9.0, "exalted")), "2026-12-14T02:13:18Z"),
             listing(12.0, "exalted", None, "2026-01-01T00:00:00Z"),
         ],
         trade_url: Some("https://www.pathofexile.com/trade2/search/poe2/Standard/abc".into()),
@@ -129,10 +111,7 @@ fn result() -> PriceResult {
 fn shot(name: &str) {
     if let Ok(dir) = std::env::var("POE2_PRICER_SMOKE_SHOTS") {
         let path = format!("{dir}/{name}.png");
-        let ok = std::process::Command::new("grim")
-            .arg(&path)
-            .status()
-            .is_ok_and(|s| s.success());
+        let ok = std::process::Command::new("grim").arg(&path).status().is_ok_and(|s| s.success());
         eprintln!("screenshot {path}: {ok}");
     }
 }
@@ -198,11 +177,7 @@ fn card_editor_flow() {
     assert!(!err.is_visible());
     assert!(!search.is_sensitive(), "disabled while in flight");
     search.emit_clicked();
-    assert_eq!(
-        searches.borrow().len(),
-        1,
-        "no second search while in flight"
-    );
+    assert_eq!(searches.borrow().len(), 1, "no second search while in flight");
 
     card.show_error("Rate limited", Some(3));
     assert!(search.is_sensitive());
@@ -295,12 +270,9 @@ fn card_count_flow() {
 
 /// Overlay driven directly (no feeder thread): trade button, keyboard modes, placement.
 fn overlay_direct_flow() {
-    let app = gtk::Application::new(
-        Some("dev.poe2-pricer.SmokeDirect"),
-        gtk::gio::ApplicationFlags::NON_UNIQUE,
-    );
-    app.register(None::<&gtk::gio::Cancellable>)
-        .expect("register app");
+    let app =
+        gtk::Application::new(Some("dev.poe2-pricer.SmokeDirect"), gtk::gio::ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk::gio::Cancellable>).expect("register app");
     let (rq_tx, rq_rx) = async_channel::unbounded::<UiRequest>();
     let o = Overlay::new(&app, 8, rq_tx);
     let win = o.window();
@@ -321,11 +293,7 @@ fn overlay_direct_flow() {
     let it = Box::new(item("raw-direct"));
 
     // Loading low on the screen goes above the cursor, and the result stays there.
-    o.handle(UiEvent::Loading {
-        item: it.clone(),
-        anchor: Some(low.clone()),
-        seq: 11,
-    });
+    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(low.clone()), seq: 11 });
     pump(300);
     let top_loading = win.margin(Edge::Top);
     let h_loading = win.height();
@@ -334,11 +302,7 @@ fn overlay_direct_flow() {
         "loading card above the cursor: top {top_loading} h {h_loading}"
     );
     shot("10_loading_low");
-    o.handle(UiEvent::Result {
-        item: it.clone(),
-        plan: Box::new(plan()),
-        result: Box::new(result()),
-    });
+    o.handle(UiEvent::Result { item: it.clone(), plan: Box::new(plan()), result: Box::new(result()) });
     pump(300);
     let (top, h) = (win.margin(Edge::Top), win.height());
     assert!(h > h_loading);
@@ -353,16 +317,8 @@ fn overlay_direct_flow() {
     assert!(!win.is_visible());
 
     // Same from details mode: the exclusive keyboard grab is dropped.
-    o.handle(UiEvent::Loading {
-        item: it.clone(),
-        anchor: Some(low.clone()),
-        seq: 12,
-    });
-    o.handle(UiEvent::Result {
-        item: it.clone(),
-        plan: Box::new(plan()),
-        result: Box::new(result()),
-    });
+    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(low.clone()), seq: 12 });
+    o.handle(UiEvent::Result { item: it.clone(), plan: Box::new(plan()), result: Box::new(result()) });
     o.handle(UiEvent::ShowDetails);
     pump(300);
     assert_eq!(win.keyboard_mode(), KeyboardMode::Exclusive);
@@ -400,24 +356,14 @@ fn overlay_direct_flow() {
         "ignored 1 suspiciously cheap listing(s) (below half the median)".into(),
     ];
     r.plan = Some(big.clone());
-    o.handle(UiEvent::Loading {
-        item: it.clone(),
-        anchor: Some(small),
-        seq: 13,
-    });
-    o.handle(UiEvent::Result {
-        item: it.clone(),
-        plan: Box::new(big),
-        result: Box::new(r),
-    });
+    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(small), seq: 13 });
+    o.handle(UiEvent::Result { item: it.clone(), plan: Box::new(big), result: Box::new(r) });
     o.handle(UiEvent::ShowDetails);
     pump(500);
     let (top, h) = (win.margin(Edge::Top), win.height());
     assert!(top >= 0 && top + h <= 720, "details fit on 720 px: top {top} h {h}");
     let (search, ..) = card.test_widgets();
-    let b = search
-        .compute_bounds(&win)
-        .expect("search button laid out");
+    let b = search.compute_bounds(&win).expect("search button laid out");
     assert!(
         top as f32 + b.y() + b.height() <= 720.0,
         "Search button on screen: top {top} y {} h {}",
@@ -482,11 +428,7 @@ fn overlay_flow() {
         };
         let it = Box::new(item("raw-a"));
         wait(500);
-        assert!(send(UiEvent::Loading {
-            item: it.clone(),
-            anchor: Some(a1),
-            seq: 1
-        }));
+        assert!(send(UiEvent::Loading { item: it.clone(), anchor: Some(a1), seq: 1 }));
         wait(600);
         shot("01_loading");
         assert!(send(UiEvent::Result {
@@ -511,11 +453,7 @@ fn overlay_flow() {
 
         // Bottom-right of the second monitor: flipped up-left, clamped inside.
         let it2 = Box::new(item("raw-b"));
-        assert!(send(UiEvent::Loading {
-            item: it2.clone(),
-            anchor: Some(a2),
-            seq: 2
-        }));
+        assert!(send(UiEvent::Loading { item: it2.clone(), anchor: Some(a2), seq: 2 }));
         wait(300);
         // Stale result for the old item is ignored while loading.
         assert!(send(UiEvent::Result {
@@ -532,11 +470,7 @@ fn overlay_flow() {
         r.high = None;
         r.listings.clear();
         r.notes.clear();
-        assert!(send(UiEvent::Result {
-            item: it2.clone(),
-            plan: Box::new(plan()),
-            result: Box::new(r)
-        }));
+        assert!(send(UiEvent::Result { item: it2.clone(), plan: Box::new(plan()), result: Box::new(r) }));
         wait(600);
         shot("05_no_listings_monitor2");
         assert!(send(UiEvent::Error {
@@ -545,27 +479,15 @@ fn overlay_flow() {
         }));
         wait(1200);
         shot("06_error_countdown");
-        assert!(send(UiEvent::Toast {
-            message: "No item under cursor".into(),
-            anchor: None,
-            seq: 3
-        }));
+        assert!(send(UiEvent::Toast { message: "No item under cursor".into(), anchor: None, seq: 3 }));
         wait(500);
         shot("07_toast");
         assert_eq!(drain(&rq_rx), vec![]);
         wait(2300);
-        assert_eq!(
-            drain(&rq_rx),
-            vec![Req::Closed(3)],
-            "toast auto-closes after 2 s"
-        );
+        assert_eq!(drain(&rq_rx), vec![Req::Closed(3)], "toast auto-closes after 2 s");
 
         // Auto-close after overlay_timeout_s (2 s in this test).
-        assert!(send(UiEvent::Loading {
-            item: it.clone(),
-            anchor: None,
-            seq: 4
-        }));
+        assert!(send(UiEvent::Loading { item: it.clone(), anchor: None, seq: 4 }));
         assert!(send(UiEvent::Result {
             item: it.clone(),
             plan: Box::new(plan()),
@@ -577,11 +499,7 @@ fn overlay_flow() {
         assert_eq!(drain(&rq_rx), vec![Req::Closed(4)], "auto-close after timeout");
 
         // Result after the user closed: not reopened, no second Closed.
-        assert!(send(UiEvent::Loading {
-            item: it.clone(),
-            anchor: None,
-            seq: 5
-        }));
+        assert!(send(UiEvent::Loading { item: it.clone(), anchor: None, seq: 5 }));
         wait(200);
         assert!(send(UiEvent::Close));
         assert!(send(UiEvent::Result {
@@ -608,19 +526,12 @@ fn overlay_flow() {
         wait(600);
         shot("08b_error_after_close");
         wait(1900);
-        assert_eq!(
-            drain(&rq_rx),
-            vec![Req::Closed(5)],
-            "standalone error shown after a close"
-        );
+        assert_eq!(drain(&rq_rx), vec![Req::Closed(5)], "standalone error shown after a close");
         drop(ev_tx);
         drain(&rq_rx)
     });
 
-    let cfg = Config {
-        overlay_timeout_s: 2,
-        ..Config::default()
-    };
+    let cfg = Config { overlay_timeout_s: 2, ..Config::default() };
     super::run_overlay(cfg, ev_rx, rq_tx).expect("overlay runs");
     let rest = feeder.join().expect("feeder thread");
     assert_eq!(rest, vec![], "no requests after the channel closed");
@@ -632,11 +543,7 @@ fn window_flow() {
     let feeder = std::thread::spawn(move || {
         let it = Box::new(item("raw-a"));
         std::thread::sleep(Duration::from_millis(500));
-        let _ = ev_tx.send_blocking(UiEvent::Loading {
-            item: it.clone(),
-            anchor: None,
-            seq: 1,
-        });
+        let _ = ev_tx.send_blocking(UiEvent::Loading { item: it.clone(), anchor: None, seq: 1 });
         let _ = ev_tx.send_blocking(UiEvent::Result {
             item: it,
             plan: Box::new(plan()),

@@ -45,9 +45,19 @@ fn full_report() {
         high: Some(price(15.5, "exalted")),
         total_listed: Some(24),
         listings: vec![
-            listing(price(9.0, "exalted"), Some(price(9.0, "exalted")), Some("2026-12-14T10:20:00Z"), "seller#1234"),
+            listing(
+                price(9.0, "exalted"),
+                Some(price(9.0, "exalted")),
+                Some("2026-12-14T10:20:00Z"),
+                "seller#1234",
+            ),
             listing(price(10.0, "exalted"), None, Some("2026-12-14T07:00:00Z"), "other#0001"),
-            listing(price(1.0, "divine"), Some(price(15.5, "exalted")), Some("2026-12-11T10:00:00Z"), "rich#9"),
+            listing(
+                price(1.0, "divine"),
+                Some(price(15.5, "exalted")),
+                Some("2026-12-11T10:00:00Z"),
+                "rich#9",
+            ),
             listing(price(3.0, "chaos"), None, None, "nodate#5"),
         ],
         trade_url: Some("https://www.pathofexile.com/trade2/search/poe2/Standard/abc123".into()),

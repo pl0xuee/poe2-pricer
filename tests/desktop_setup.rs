@@ -76,9 +76,14 @@ fn hotkeys_come_from_existing_config_which_is_kept() {
     install(&p, false);
     assert_eq!(read(&p.config_file), user_cfg);
     let snip = read(&p.snippet);
-    assert!(snip.contains("bind = SUPER, F1, exec, poe2-pricer trigger check --forward 'SUPER, F1'\n"), "{snip}");
     assert!(
-        snip.contains("bind = SUPER SHIFT, F1, exec, poe2-pricer trigger details --forward 'SUPER SHIFT, F1'\n"),
+        snip.contains("bind = SUPER, F1, exec, poe2-pricer trigger check --forward 'SUPER, F1'\n"),
+        "{snip}"
+    );
+    assert!(
+        snip.contains(
+            "bind = SUPER SHIFT, F1, exec, poe2-pricer trigger details --forward 'SUPER SHIFT, F1'\n"
+        ),
         "{snip}"
     );
     // Empty hyprland.conf: just the line, no leading blank line.
@@ -120,7 +125,10 @@ fn dry_run_writes_nothing() {
     let (home, p) = with_hyprland_conf(HYPRLAND_CONF);
     let out = install(&p, true);
     assert!(out.contains("[dry-run] would create ~/.config/hypr/poe2-pricer.conf"), "{out}");
-    assert!(out.contains("    | bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'"), "{out}");
+    assert!(
+        out.contains("    | bind = CTRL, D, exec, poe2-pricer trigger check --forward 'CTRL, D'"),
+        "{out}"
+    );
     assert!(out.contains("[dry-run] would back up ~/.config/hypr/hyprland.conf"), "{out}");
     assert!(out.contains("[dry-run] would update ~/.config/hypr/hyprland.conf"), "{out}");
     assert!(out.contains("[dry-run] would create ~/.config/poe2-pricer/config.toml"), "{out}");
@@ -190,7 +198,8 @@ fn missing_hyprland_config_is_not_created() {
     assert!(p.snippet.exists());
 }
 
-const HYPRLAND_LUA: &str = "-- Omarchy\nrequire(\"default\")\nhl.monitor({ output = \"\", mode = \"preferred\" })\n";
+const HYPRLAND_LUA: &str =
+    "-- Omarchy\nrequire(\"default\")\nhl.monitor({ output = \"\", mode = \"preferred\" })\n";
 
 fn with_hyprland_lua(contents: &str) -> (tempfile::TempDir, SetupPaths) {
     let home = tempfile::tempdir().unwrap();
@@ -205,7 +214,10 @@ fn lua_install_and_uninstall() {
     let (_home, p) = with_hyprland_lua(HYPRLAND_LUA);
     let out = install(&p, false);
     assert!(out.contains("create ~/.config/hypr/poe2-pricer.lua"), "{out}");
-    assert!(out.contains("back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe2-pricer.bak"), "{out}");
+    assert!(
+        out.contains("back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe2-pricer.bak"),
+        "{out}"
+    );
     assert!(out.contains("append `require(\"poe2-pricer\")`"), "{out}");
     assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}require(\"poe2-pricer\")\n"));
     assert!(!p.snippet.exists());
@@ -243,7 +255,10 @@ fn leftover_hyprland_conf_is_not_touched_on_lua() {
     // Only hyprland.conf on disk, but the running Hyprland is 0.57+.
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
     let out = run_with(&p, Options { flavor: Some(Flavor::Lua), ..Options::default() });
-    assert!(out.contains("read ~/.config/hypr/hyprland.lua instead of ~/.config/hypr/hyprland.conf"), "{out}");
+    assert!(
+        out.contains("read ~/.config/hypr/hyprland.lua instead of ~/.config/hypr/hyprland.conf"),
+        "{out}"
+    );
     assert!(out.contains("hyprland.lua not found"), "{out}");
     assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
     assert!(p.snippet_lua.exists());
@@ -291,8 +306,14 @@ fn autostart_is_opt_in() {
 fn launcher_entry_and_icon_are_installed_and_removed() {
     let (_home, p) = with_hyprland_conf("");
     let out = install(&p, false);
-    assert!(out.contains("create ~/.local/share/applications/poe2-pricer.desktop: app launcher entry"), "{out}");
-    assert!(out.contains("create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon"), "{out}");
+    assert!(
+        out.contains("create ~/.local/share/applications/poe2-pricer.desktop: app launcher entry"),
+        "{out}"
+    );
+    assert!(
+        out.contains("create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon"),
+        "{out}"
+    );
     let entry = read(&p.desktop_file);
     assert_eq!(entry, setup::desktop_entry("poe2-pricer", true));
     assert!(entry.contains("\nExec=poe2-pricer app\n"), "{entry}");
@@ -320,7 +341,8 @@ fn packaged_launcher_entry_replaces_the_user_copy() {
     assert!(p.desktop_file.exists());
     let sys = home.path().join("usr/share");
     std::fs::create_dir_all(sys.join("applications")).unwrap();
-    std::fs::write(sys.join("applications/poe2-pricer.desktop"), setup::desktop_entry("poe2-pricer", false)).unwrap();
+    std::fs::write(sys.join("applications/poe2-pricer.desktop"), setup::desktop_entry("poe2-pricer", false))
+        .unwrap();
     p.system_data_dirs = vec![home.path().join("nowhere"), sys.clone()];
     let out = install(&p, false);
     assert!(out.contains("remove ~/.local/share/applications/poe2-pricer.desktop"), "{out}");
@@ -333,8 +355,13 @@ fn packaged_launcher_entry_replaces_the_user_copy() {
 #[test]
 fn launcher_entry_quotes_odd_paths() {
     let (_home, p) = with_hyprland_conf("");
-    setup::apply(&setup::plan(&p, Options::default(), "/opt/my apps/poe2-pricer").unwrap(), &p, false, &mut Vec::new())
-        .unwrap();
+    setup::apply(
+        &setup::plan(&p, Options::default(), "/opt/my apps/poe2-pricer").unwrap(),
+        &p,
+        false,
+        &mut Vec::new(),
+    )
+    .unwrap();
     assert!(read(&p.desktop_file).contains("\nExec=\"/opt/my apps/poe2-pricer\" app\n"));
 }
 
@@ -344,7 +371,10 @@ fn details_hotkey_works_inside_the_submap() {
     install(&p, false);
     let snip = read(&p.snippet);
     let submap = snip.split("submap = poe2-pricer\n").nth(1).unwrap().split("submap = reset").next().unwrap();
-    assert!(submap.contains("bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'\n"), "{submap}");
+    assert!(
+        submap.contains("bind = CTRL ALT, D, exec, poe2-pricer trigger details --forward 'CTRL ALT, D'\n"),
+        "{submap}"
+    );
 
     let (_home, p) = with_hyprland_lua("");
     install(&p, false);
@@ -386,7 +416,9 @@ fn invalid_config_is_an_error() {
 #[test]
 fn exec_lines_use_the_given_command() {
     let (_home, p) = with_hyprland_conf("");
-    let changes = setup::plan(&p, Options { autostart: true, ..Options::default() }, "/opt/my apps/poe2-pricer").unwrap();
+    let changes =
+        setup::plan(&p, Options { autostart: true, ..Options::default() }, "/opt/my apps/poe2-pricer")
+            .unwrap();
     let snip = changes
         .iter()
         .find_map(|c| match c {

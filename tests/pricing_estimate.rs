@@ -123,7 +123,8 @@ fn captured_listings_convert_and_keep_the_cheap_regal() {
 #[test]
 fn low_confidence_note_counts_the_listings_used() {
     // 5 listings, one dropped as an outlier: the estimate comes from 4.
-    let fetched: Vec<FetchResult> = [1.0, 30.0, 31.0, 32.0, 33.0].iter().map(|a| listing(*a, "exalted")).collect();
+    let fetched: Vec<FetchResult> =
+        [1.0, 30.0, 31.0, 32.0, 33.0].iter().map(|a| listing(*a, "exalted")).collect();
     let mut notes = Vec::new();
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
     assert_eq!(p.listings.len(), 5);
@@ -152,7 +153,8 @@ fn listings_are_sorted_by_converted_price() {
 
 #[test]
 fn display_currency_and_divine_threshold() {
-    let fetched: Vec<FetchResult> = [300.0, 310.0, 320.0, 330.0, 340.0].iter().map(|a| listing(*a, "exalted")).collect();
+    let fetched: Vec<FetchResult> =
+        [300.0, 310.0, 320.0, 330.0, 340.0].iter().map(|a| listing(*a, "exalted")).collect();
 
     let cfg = Config { display_currency: "chaos".into(), ..Config::default() };
     let p = build_listings(&fetched, &rates(), &cfg, &mut Vec::new());

@@ -27,8 +27,11 @@ fn read(rel: &str) -> String {
 fn ctx() -> &'static ParseContext {
     static CTX: OnceLock<ParseContext> = OnceLock::new();
     CTX.get_or_init(|| {
-        ParseContext::from_trade_json(&read("tests/data/trade_data_stats.json"), &read("tests/data/trade_data_items.json"))
-            .unwrap()
+        ParseContext::from_trade_json(
+            &read("tests/data/trade_data_stats.json"),
+            &read("tests/data/trade_data_items.json"),
+        )
+        .unwrap()
     })
 }
 
@@ -503,7 +506,12 @@ Fractured Item
     let ids: Vec<&str> = p.filters.iter().map(|f| f.stat_id.as_str()).collect();
     assert_eq!(
         ids,
-        vec!["prop.ar", "explicit.stat_3484657501", "desecrated.stat_3484657501", "fractured.stat_3484657501"],
+        vec![
+            "prop.ar",
+            "explicit.stat_3484657501",
+            "desecrated.stat_3484657501",
+            "fractured.stat_3484657501"
+        ],
         "{:?}",
         p.filters
     );
@@ -593,7 +601,14 @@ fn count_clamped_and_disabled_filters_left_out() {
 
 #[test]
 fn default_count_rule() {
-    let f = |enabled: bool| StatFilter { stat_id: "x".into(), label: "x".into(), enabled, min: None, max: None, value: None };
+    let f = |enabled: bool| StatFilter {
+        stat_id: "x".into(),
+        label: "x".into(),
+        enabled,
+        min: None,
+        max: None,
+        value: None,
+    };
     assert_eq!(query::default_count(&[f(true), f(true)]), None);
     assert_eq!(query::default_count(&[f(true), f(true), f(false)]), None);
     assert_eq!(query::default_count(&[f(true), f(true), f(true)]), Some(2));

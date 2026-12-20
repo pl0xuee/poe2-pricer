@@ -108,7 +108,11 @@ fn stat_coverage_at_least_95_percent() {
     }
     assert!(total > 100, "too few mods in corpus: {total}");
     let ratio = matched as f64 / total as f64;
-    assert!(ratio >= 0.95, "stat coverage {matched}/{total} = {ratio:.3} < 0.95; unmatched:\n{}", unmatched.join("\n"));
+    assert!(
+        ratio >= 0.95,
+        "stat coverage {matched}/{total} = {ratio:.3} < 0.95; unmatched:\n{}",
+        unmatched.join("\n")
+    );
 }
 
 #[test]

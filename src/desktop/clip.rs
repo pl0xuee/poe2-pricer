@@ -30,20 +30,15 @@ pub enum ClipError {
 }
 
 fn read_text_blocking() -> Result<Option<String>, ClipError> {
-    let res = paste::get_contents(
-        paste::ClipboardType::Regular,
-        paste::Seat::Unspecified,
-        paste::MimeType::Text,
-    );
+    let res =
+        paste::get_contents(paste::ClipboardType::Regular, paste::Seat::Unspecified, paste::MimeType::Text);
     match res {
         Ok((mut pipe, _mime)) => {
             let mut buf = Vec::new();
             pipe.read_to_end(&mut buf).map_err(|e| ClipError::Paste(e.to_string()))?;
             Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
         }
-        Err(paste::Error::NoSeats | paste::Error::ClipboardEmpty | paste::Error::NoMimeType) => {
-            Ok(None)
-        }
+        Err(paste::Error::NoSeats | paste::Error::ClipboardEmpty | paste::Error::NoMimeType) => Ok(None),
         Err(e) => Err(ClipError::Paste(e.to_string())),
     }
 }
@@ -60,12 +55,11 @@ pub async fn read_text() -> Result<Option<String>, ClipError> {
 
 /// Clear the regular clipboard (all seats).
 pub async fn clear() -> Result<(), ClipError> {
-    let task = tokio::task::spawn_blocking(|| {
-        match copy::clear(copy::ClipboardType::Regular, copy::Seat::All) {
+    let task =
+        tokio::task::spawn_blocking(|| match copy::clear(copy::ClipboardType::Regular, copy::Seat::All) {
             Ok(()) | Err(copy::Error::NoSeats) => Ok(()),
             Err(e) => Err(ClipError::Copy(e.to_string())),
-        }
-    });
+        });
     task.await.map_err(|e| ClipError::Join(e.to_string()))?
 }
 
@@ -218,9 +212,7 @@ mod tests {
         let n2 = n.clone();
         let read = move || {
             let i = n2.fetch_add(1, Ordering::SeqCst);
-            async move {
-                if i == 0 { Err(ClipError::Paste("busy".into())) } else { Ok(None) }
-            }
+            async move { if i == 0 { Err(ClipError::Paste("busy".into())) } else { Ok(None) } }
         };
         let r = wait_for_item_with(read, "Item Class:", ITEM_TIMEOUT, ITEM_POLL).await.unwrap();
         assert_eq!(r, None);

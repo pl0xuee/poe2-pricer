@@ -25,9 +25,9 @@ mod overlay;
 // Display smoke test, compiled only with `RUSTFLAGS="--cfg poe2_pricer_display_tests"` so the
 // normal test binary does not link GTK at all (see smoke.rs).
 #[cfg(all(test, poe2_pricer_display_tests))]
-mod smoke;
-#[cfg(all(test, poe2_pricer_display_tests))]
 mod showcase;
+#[cfg(all(test, poe2_pricer_display_tests))]
+mod smoke;
 mod window;
 
 use std::cell::RefCell;
@@ -208,12 +208,7 @@ pub fn run_window(
         let w = window::PasteWindow::new(app, requests);
         let handler = w.clone();
         let window = w.window.clone();
-        spawn_event_loop(
-            app,
-            events,
-            move |ev| handler.handle(ev),
-            move || window.destroy(),
-        );
+        spawn_event_loop(app, events, move |ev| handler.handle(ev), move || window.destroy());
         w.window.present();
         *built.borrow_mut() = Some(w);
     });

@@ -71,8 +71,12 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let s = s.trim();
     let b = s.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b't' || b[10] == b' ')
-        || b[13] != b':' || b[16] != b':'
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !(b[10] == b'T' || b[10] == b't' || b[10] == b' ')
+        || b[13] != b':'
+        || b[16] != b':'
     {
         return None;
     }
@@ -220,11 +224,8 @@ pub fn render_check(item: &Item, r: &PriceResult, now_unix: i64) -> String {
             .listings
             .iter()
             .map(|l| {
-                let age = l
-                    .indexed
-                    .as_deref()
-                    .and_then(|i| format_age(i, now_unix))
-                    .unwrap_or_else(|| "?".into());
+                let age =
+                    l.indexed.as_deref().and_then(|i| format_age(i, now_unix)).unwrap_or_else(|| "?".into());
                 (listing_price(l), age, l.account.as_str())
             })
             .collect();

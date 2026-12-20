@@ -21,9 +21,11 @@ fn read(rel: &str) -> String {
 }
 
 fn item(fixture: &str) -> Item {
-    let ctx =
-        ParseContext::from_trade_json(&read("tests/data/trade_data_stats.json"), &read("tests/data/trade_data_items.json"))
-            .unwrap();
+    let ctx = ParseContext::from_trade_json(
+        &read("tests/data/trade_data_stats.json"),
+        &read("tests/data/trade_data_items.json"),
+    )
+    .unwrap();
     let mut it = parse_item(&read(&format!("tests/fixtures/{fixture}.txt"))).unwrap();
     ctx.enrich(&mut it);
     it
@@ -56,12 +58,16 @@ async fn exalted_orb_is_priced_and_one_request_serves_many_lookups() {
     let server = MockServer::start().await;
     overview_mock("Currency", 200, currency_body()).expect(1).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
 
     let exalted = item("own_stackable_currency");
     assert_eq!(cache.candidate_types(&exalted), vec!["Currency"]);
     let p = cache.lookup(LEAGUE, &exalted).await.unwrap();
-    assert_eq!((p.id.as_str(), p.name.as_str(), p.ninja_type.as_str()), ("exalted", "Exalted Orb", "Currency"));
+    assert_eq!(
+        (p.id.as_str(), p.name.as_str(), p.ninja_type.as_str()),
+        ("exalted", "Exalted Orb", "Currency")
+    );
     assert_eq!(p.rates.primary(), Some("divine"));
     assert!((p.value_in_primary - 0.006638).abs() < 1e-12);
     // 1 exalted is 1 exalted; in divine it is the raw primary value; in chaos 0.006638 * 26.26.
@@ -94,7 +100,8 @@ async fn uncut_gem_found_in_its_static_group() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
 
     let gem = item("uncut_skill_gem");
     assert_eq!(cache.candidate_types(&gem), vec!["UncutGems"]);
@@ -109,7 +116,8 @@ async fn rares_and_uniques_never_hit_poe_ninja() {
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(500)).expect(0).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
     for f in ["rare_item", "unique_item", "magic_item", "own_unidentified_unique"] {
         let it = item(f);
         assert!(cache.candidate_types(&it).is_empty(), "{f}");
@@ -155,9 +163,11 @@ async fn retry_after_failure_succeeds() {
 }
 
 fn text_item(text: &str) -> Item {
-    let ctx =
-        ParseContext::from_trade_json(&read("tests/data/trade_data_stats.json"), &read("tests/data/trade_data_items.json"))
-            .unwrap();
+    let ctx = ParseContext::from_trade_json(
+        &read("tests/data/trade_data_stats.json"),
+        &read("tests/data/trade_data_items.json"),
+    )
+    .unwrap();
     let mut it = parse_item(text).unwrap();
     ctx.enrich(&mut it);
     it
@@ -171,8 +181,11 @@ async fn soul_cores_are_priced_from_the_soulcores_type() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
-    let core = text_item("Item Class: Socketable\nRarity: Currency\nSoul Core of Tacati\n--------\nStack Size: 1/10\n");
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let core = text_item(
+        "Item Class: Socketable\nRarity: Currency\nSoul Core of Tacati\n--------\nStack Size: 1/10\n",
+    );
     assert_eq!(cache.candidate_types(&core), vec!["SoulCores", "Currency"]);
     assert!(cache.expects_price(&core));
     let p = cache.lookup(LEAGUE, &core).await.unwrap();
@@ -188,9 +201,13 @@ async fn idols_are_priced_from_the_idols_type() {
         let empty = r#"{"core":{"primary":"divine","rates":{"exalted":150.3}},"lines":[],"items":[]}"#;
         overview_mock(kind, 200, empty.into()).expect(1).mount(&server).await;
     }
-    overview_mock("Idols", 200, read("src/pricing/testdata/ninja_exchange_idols.json")).expect(1).mount(&server).await;
+    overview_mock("Idols", 200, read("src/pricing/testdata/ninja_exchange_idols.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
     let idol = text_item("Item Class: Socketable\nRarity: Currency\nBear Idol\n--------\nStack Size: 1/10\n");
     assert_eq!(cache.candidate_types(&idol), vec!["Ritual", "Fragments", "Idols", "SoulCores"]);
     let p = cache.lookup(LEAGUE, &idol).await.unwrap();
@@ -200,7 +217,8 @@ async fn idols_are_priced_from_the_idols_type() {
 #[test]
 fn ordinary_support_gems_are_not_expected_on_poe_ninja() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config("http://127.0.0.1:9"), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache = NinjaCache::new(&config("http://127.0.0.1:9"), dir.path().to_path_buf(), Some(static_data()))
+        .unwrap();
     let gem = text_item("Item Class: Support Gems\nRarity: Gem\nFaster Projectiles\n--------\nLevel: 1\n");
     // Still looked up (it could be a lineage gem), but a miss is not worth a note.
     assert_eq!(cache.candidate_types(&gem), vec!["LineageSupportGems"]);
@@ -213,7 +231,8 @@ async fn invalid_json_counts_as_a_failure() {
     let server = MockServer::start().await;
     overview_mock("Currency", 200, "<html>maintenance</html>".into()).expect(1).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
     assert_eq!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await, None);
     assert!(!cache.cache_path(LEAGUE, "Currency").exists());
 }
@@ -224,11 +243,13 @@ async fn fresh_disk_copy_needs_no_request() {
     overview_mock("Currency", 200, currency_body()).expect(1).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
     {
-        let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+        let cache =
+            NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
         assert!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await.is_some());
     }
     // A new cache (new process) reads the disk copy instead of downloading again.
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
     let p = cache.lookup(LEAGUE, &item("own_stackable_currency")).await.unwrap();
     assert_eq!(p.id, "exalted");
 }
@@ -239,7 +260,8 @@ async fn stale_copy_is_used_when_refresh_fails() {
     {
         let server = MockServer::start().await;
         overview_mock("Currency", 200, currency_body()).expect(1).mount(&server).await;
-        let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+        let cache =
+            NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
         assert!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await.is_some());
     }
     // TTL zero: the disk copy is stale, so one refresh is attempted; it fails and the stale copy
@@ -269,12 +291,10 @@ async fn expired_copy_is_refreshed() {
 #[tokio::test]
 async fn concurrent_lookups_share_one_request() {
     let server = MockServer::start().await;
-    overview_mock("Currency", 200, currency_body())
-        .expect(1)
-        .mount(&server)
-        .await;
+    overview_mock("Currency", 200, currency_body()).expect(1).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
     let it = item("own_stackable_currency");
     let (a, b, c) = tokio::join!(cache.lookup(LEAGUE, &it), cache.lookup(LEAGUE, &it), cache.rates(LEAGUE));
     assert!(a.is_some() && b.is_some() && !c.is_empty());

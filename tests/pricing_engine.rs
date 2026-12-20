@@ -56,7 +56,8 @@ async fn server_with(leagues: String, ninja_status: u16) -> MockServer {
         .respond_with(json_resp(200, leagues))
         .mount(&server)
         .await;
-    let ninja_body = if ninja_status == 200 { read("tests/data/ninja_exchange_currency.json") } else { String::new() };
+    let ninja_body =
+        if ninja_status == 200 { read("tests/data/ninja_exchange_currency.json") } else { String::new() };
     Mock::given(method("GET"))
         .and(path("/poe2/api/economy/exchange/current/overview"))
         .and(query_param("league", LEAGUE))
@@ -151,7 +152,10 @@ async fn currency_is_priced_from_poe_ninja_without_trade_requests() {
     assert!((est.amount - 1.0).abs() < 0.01, "{est:?}");
     assert!(r.listings.is_empty());
     assert_eq!(r.plan, None);
-    assert_eq!(r.notes, vec!["stack of 3: ≈ 3 exalted".to_string(), "poe.ninja exchange (Currency)".to_string()]);
+    assert_eq!(
+        r.notes,
+        vec!["stack of 3: ≈ 3 exalted".to_string(), "poe.ninja exchange (Currency)".to_string()]
+    );
     let url = r.trade_url.unwrap();
     assert!(url.starts_with(&format!("{}/trade2/search/poe2/{LEAGUE_PATH}?q=", server.uri())), "{url}");
 
@@ -229,7 +233,11 @@ async fn zero_results_widen_once() {
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(r.plan.as_ref(), Some(&wider));
     assert_eq!(r.total_listed, Some(686));
-    assert!(r.notes.contains(&format!("widened search (no results with all filters): {desc}")), "{:?}", r.notes);
+    assert!(
+        r.notes.contains(&format!("widened search (no results with all filters): {desc}")),
+        "{:?}",
+        r.notes
+    );
     assert!(r.estimate.is_some());
 }
 
@@ -249,7 +257,10 @@ async fn zero_results_after_widening_is_an_empty_result() {
     mount_fetch(&server, 0).await;
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!((r.total_listed, r.estimate.clone(), r.listings.len()), (Some(0), None, 0));
-    assert_eq!(r.trade_url.as_deref(), Some(format!("{}/trade2/search/poe2/{LEAGUE_PATH}/nothing", server.uri()).as_str()));
+    assert_eq!(
+        r.trade_url.as_deref(),
+        Some(format!("{}/trade2/search/poe2/{LEAGUE_PATH}/nothing", server.uri()).as_str())
+    );
 }
 
 #[tokio::test]
@@ -267,7 +278,11 @@ async fn api_error_gives_ok_with_a_query_link() {
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(r.source, PriceSource::Trade);
     assert_eq!(r.estimate, None);
-    assert!(r.notes.iter().any(|n| n.starts_with("trade search failed:") && n.contains("Invalid query")), "{:?}", r.notes);
+    assert!(
+        r.notes.iter().any(|n| n.starts_with("trade search failed:") && n.contains("Invalid query")),
+        "{:?}",
+        r.notes
+    );
     let url = r.trade_url.unwrap();
     let expected = e.trade_client().site_url_for_query(LEAGUE, &to_search_json(&plan));
     assert_eq!(url, expected);
@@ -391,14 +406,19 @@ async fn currency_without_ninja_price_uses_trade() {
     assert_eq!(r.listings.len(), 3);
     assert_eq!(r.estimate.as_ref().map(|p| (p.amount, p.currency.as_str())), Some((1.0, "exalted")));
     assert!(r.listings[2].normalized.is_none() && r.listings[2].price.currency == "regal");
-    assert!(r.notes.iter().any(|n| n.starts_with("1 listing(s) in a currency without a known rate")), "{:?}", r.notes);
+    assert!(
+        r.notes.iter().any(|n| n.starts_with("1 listing(s) in a currency without a known rate")),
+        "{:?}",
+        r.notes
+    );
 }
 
 #[tokio::test]
 async fn ordinary_support_gem_gets_no_poe_ninja_note() {
     let server = server().await;
     let (e, _d) = engine(&server, config(&server.uri())).await;
-    let item = e.parse("Item Class: Support Gems\nRarity: Gem\nFaster Projectiles\n--------\nLevel: 1\n").unwrap();
+    let item =
+        e.parse("Item Class: Support Gems\nRarity: Gem\nFaster Projectiles\n--------\nLevel: 1\n").unwrap();
     let plan = e.plan(&item);
     Mock::given(method("POST"))
         .and(path(search_path()))

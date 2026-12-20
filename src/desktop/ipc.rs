@@ -21,7 +21,11 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Answer to `Command::Ping`.
 pub fn ping_reply() -> Reply {
-    Reply { ok: true, message: Some(format!("poe2-pricer {}", env!("CARGO_PKG_VERSION"))), not_an_item: false }
+    Reply {
+        ok: true,
+        message: Some(format!("poe2-pricer {}", env!("CARGO_PKG_VERSION"))),
+        not_an_item: false,
+    }
 }
 
 /// Does a Ping result mean a daemon owns the socket? A timeout or garbled answer counts as
@@ -244,10 +248,7 @@ fn failure(message: impl Into<String>) -> Reply {
     Reply { ok: false, message: Some(message.into()), not_an_item: false }
 }
 
-async fn write_reply(
-    wr: &mut tokio::net::unix::OwnedWriteHalf,
-    reply: &Reply,
-) -> std::io::Result<()> {
+async fn write_reply(wr: &mut tokio::net::unix::OwnedWriteHalf, reply: &Reply) -> std::io::Result<()> {
     let mut s = serde_json::to_string(reply).map_err(std::io::Error::other)?;
     s.push('\n');
     wr.write_all(s.as_bytes()).await
@@ -285,12 +286,11 @@ mod tests {
         });
         let r = send(&path, &Command::Ping, TRIGGER_TIMEOUT).await.unwrap();
         assert_eq!(r, ping_reply());
-        let r = send(&path, &Command::Check { forward: Some("CTRL, E".into()) }, TRIGGER_TIMEOUT).await.unwrap();
+        let r =
+            send(&path, &Command::Check { forward: Some("CTRL, E".into()) }, TRIGGER_TIMEOUT).await.unwrap();
         assert_eq!(r.message.as_deref(), Some(r#"Check { forward: Some("CTRL, E") }"#));
         let text = "Item Class: Rings\n".repeat(200);
-        let r = send(&path, &Command::CheckText { text: text.clone() }, TRIGGER_TIMEOUT)
-            .await
-            .unwrap();
+        let r = send(&path, &Command::CheckText { text: text.clone() }, TRIGGER_TIMEOUT).await.unwrap();
         assert_eq!(r.message, Some(format!("len {}", text.len())));
 
         // A second server must refuse while the first answers.
@@ -413,7 +413,10 @@ mod tests {
             Command::Details { forward: Some("SUPER, P".into()) }
         );
         let no_item = Reply { ok: false, message: None, not_an_item: true };
-        assert_eq!(serde_json::to_string(&no_item).unwrap(), r#"{"ok":false,"message":null,"not_an_item":true}"#);
+        assert_eq!(
+            serde_json::to_string(&no_item).unwrap(),
+            r#"{"ok":false,"message":null,"not_an_item":true}"#
+        );
         assert_eq!(
             serde_json::from_str::<Command>(r#"{"cmd":"check_text","text":"x"}"#).unwrap(),
             Command::CheckText { text: "x".into() }
