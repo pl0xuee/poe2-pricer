@@ -434,7 +434,9 @@ impl AppWindow {
                 self.recent.show_result(&item, &plan, &result);
                 self.record(Entry { item, plan, result, checked_unix: now_unix() });
             }
-            UiEvent::Error { message, retry_after_s, .. } => self.recent.show_error(&message, retry_after_s),
+            UiEvent::Error { message, retry_after_s, kind, detail, .. } => {
+                self.recent.show_error(kind, &message, detail.as_deref(), retry_after_s)
+            }
             _ => {}
         }
     }

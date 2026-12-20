@@ -9,11 +9,11 @@ use gtk::prelude::*;
 
 use super::label;
 use super::state::{self, Entry, Recent};
-use crate::model::{Item, PriceResult, QueryPlan};
+use crate::model::{ErrorKind, Item, PriceResult, QueryPlan};
 use crate::protocol::{Origin, UiRequest};
 use crate::ui::card::{Card, CardCallbacks};
 use crate::ui::logic::{self, now_unix};
-use crate::ui::send_request;
+use crate::ui::{retry_in_window, send_request};
 
 const NO_ITEM_TEXT: &str =
     "The clipboard has no item text. In the game, hover an item and press Ctrl+Alt+C, then try again.";
@@ -132,14 +132,17 @@ impl RecentPage {
 
         let weak_req = requests.clone();
         let req_search = requests.clone();
+        let req_open = requests.clone();
         let card = Card::new(CardCallbacks {
             on_details: Box::new(|card: &Card| {
                 card.set_details(true);
             }),
             on_open_url: Box::new(move |url| send_request(&weak_req, UiRequest::OpenUrl { url })),
+            on_open_search: Box::new(move |plan| send_request(&req_open, UiRequest::OpenSearch { plan })),
             on_search: Box::new(move |item, plan| {
                 send_request(&req_search, UiRequest::Search { item, plan, origin: Origin::Window })
             }),
+            on_retry: retry_in_window(requests.clone()),
         });
         card.set_filters_scroll(false);
         card.root.set_halign(gtk::Align::Center);
@@ -320,9 +323,15 @@ impl RecentPage {
         self.root.set_visible_child_name("detail");
     }
 
-    pub fn show_error(&self, message: &str, retry_after_s: Option<u64>) {
+    pub fn show_error(
+        &self,
+        kind: ErrorKind,
+        message: &str,
+        detail: Option<&str>,
+        retry_after_s: Option<u64>,
+    ) {
         self.pending.set(false);
-        self.card.show_error(message, retry_after_s);
+        self.card.show_error(kind, message, detail, retry_after_s);
         self.age.set_text("");
         self.search_again.set_sensitive(self.shown.borrow().is_some());
         self.root.set_visible_child_name("detail");

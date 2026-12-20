@@ -795,11 +795,11 @@ async fn check_text_command_and_window_request() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn window_checks_leave_the_overlay_alone() {
+async fn window_searches_leave_details_to_the_hovered_item() {
     // App window on Hyprland: no submap (it would swallow Esc and every other bind while
     // nothing is shown), no card state.
     let d = FakeDesktop::with(Some(game()), None, None);
-    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), PriceMode::Ok, 0);
     core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into(), origin: Origin::Window }).await;
     core.pump().await;
     let ev = drain(&rx);
@@ -832,7 +832,7 @@ async fn window_checks_leave_the_overlay_alone() {
 #[tokio::test(start_paused = true)]
 async fn window_check_keeps_the_open_card_closable() {
     let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
-    let (mut core, rx) = setup(Config::default(), Some(d.clone()), Mode::Ok, 0);
+    let (mut core, rx) = setup(Config::default(), Some(d.clone()), PriceMode::Ok, 0);
     command(&mut core, check()).await;
     let seq = match drain(&rx).as_slice() {
         [UiEvent::Loading { seq, .. }] => *seq,
@@ -849,7 +849,7 @@ async fn window_check_keeps_the_open_card_closable() {
 async fn window_check_failures_go_to_the_window() {
     let d = FakeDesktop::with(Some(game()), None, None);
     let (tx, rx) = async_channel::unbounded();
-    let mut core: TestCore = Core::new(Config::default(), Some(d.clone()), tx);
+    let mut core = core(Config::default(), Some(&d), tx);
     core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into(), origin: Origin::Window }).await;
     match drain(&rx).as_slice() {
         [UiEvent::Error { message, kind: ErrorKind::NotReady, origin: Origin::Window, .. }] => {
@@ -858,7 +858,7 @@ async fn window_check_failures_go_to_the_window() {
         other => panic!("{other:?}"),
     }
 
-    core.on_engine(EngineStatus::Ready(FakePricer { delay: Duration::ZERO, mode: Mode::Ok }));
+    core.on_engine(EngineStatus::Ready(FakePricer::new(Duration::ZERO, PriceMode::Ok)));
     core.handle_request(UiRequest::CheckText { text: "hello".into(), origin: Origin::Window }).await;
     assert!(matches!(
         drain(&rx).as_slice(),

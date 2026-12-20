@@ -268,6 +268,10 @@ pub fn describe_change(change: &Change, home: &Path) -> Option<String> {
         Change::Write { path, created: false, summary, .. } => format!("Update {} ({summary})", t(path)),
         Change::Backup { from, to } => format!("Back up {} to {}", t(from), t(to)),
         Change::Remove { path } => format!("Remove {}", t(path)),
+        Change::Run { summary, .. } => {
+            let mut chars = summary.chars();
+            chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+        }
         Change::Notice(_) => return None,
     })
 }
@@ -793,6 +797,10 @@ mod tests {
                 summary: "append `x`".into(),
             },
             Change::Remove { path: "/etc/elsewhere".into() },
+            Change::Run {
+                argv: vec!["gsettings".into(), "reset".into()],
+                summary: "clear an old poe2-pricer GNOME shortcut".into(),
+            },
             Change::Notice("kept existing ~/.config/poe2-pricer/config.toml".into()),
         ];
         let words: Vec<String> = changes.iter().filter_map(|c| describe_change(c, home)).collect();
@@ -803,6 +811,7 @@ mod tests {
                 "Back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe2-pricer.bak",
                 "Update ~/.config/hypr/hyprland.lua (append `x`)",
                 "Remove /etc/elsewhere",
+                "Clear an old poe2-pricer GNOME shortcut",
             ]
         );
         let extra = vec!["reloaded Hyprland".to_string(), "[dry-run] would reload Hyprland".to_string()];

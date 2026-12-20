@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use super::card::{Card, CardCallbacks};
-use super::send_request;
+use super::{retry_in_window, send_request};
 use crate::protocol::{Origin, UiEvent, UiRequest};
 
 pub(crate) struct PasteWindow {
@@ -32,18 +32,7 @@ impl PasteWindow {
             on_search: Box::new(move |item, plan| {
                 send_request(&r2, UiRequest::Search { item, plan, origin: Origin::Window })
             }),
-            // `Retry` carries no origin, so ask again for this window's own item.
-            on_retry: Box::new(move |item, plan| {
-                let request = match plan {
-                    Some(plan) => UiRequest::Search {
-                        item: Box::new(item.clone()),
-                        plan: Box::new(plan.clone()),
-                        origin: Origin::Window,
-                    },
-                    None => UiRequest::CheckText { text: item.raw.clone(), origin: Origin::Window },
-                };
-                send_request(&r4, request);
-            }),
+            on_retry: retry_in_window(r4),
         });
 
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 8);
