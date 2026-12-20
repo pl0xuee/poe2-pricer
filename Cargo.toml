@@ -2,7 +2,7 @@
 name = "poe2-pricer"
 version = "0.3.0"
 edition = "2024"
-description = "Native Path of Exile 2 price checker with a Hyprland overlay"
+description = "Native Path of Exile 2 price checker for Linux desktops"
 license = "MIT"
 repository = "https://github.com/pl0xuee/poe2-pricer"
 readme = "README.md"
