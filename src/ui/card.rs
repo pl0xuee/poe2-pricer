@@ -1281,11 +1281,11 @@ impl Card {
                 ed.map_rows.push(widgets);
             }
         }
-        let unrecognised = logic::unrecognised_mods(item);
+        let unrecognised = crate::parser::unrecognised_mods(item);
         if !unrecognised.is_empty() {
             self.filter_list
                 .append(&label("Not recognised, not searched", &["muted", "small", "list-heading"]));
-            for line in unrecognised {
+            for line in &unrecognised {
                 self.filter_list.append(&label(line, &["small", "unrecognised"]));
             }
         }

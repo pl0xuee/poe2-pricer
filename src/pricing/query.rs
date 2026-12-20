@@ -129,7 +129,6 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
         listing_status: status_option(&cfg.listing_status).to_string(),
         collapse: cfg.collapse_listings,
         item_level_enabled: item_level_matters(item),
-        alt_category: None,
         gem_sockets_min: None,
         unidentified_tier_min: None,
         misc: misc_flags(item),

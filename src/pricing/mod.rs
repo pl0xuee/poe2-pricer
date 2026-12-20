@@ -56,10 +56,10 @@ use tokio::sync::{Notify, watch};
 
 use crate::config::Config;
 use crate::model::{
-    Confidence, ConfidenceLevel, ErrorKind, Item, Listing, ModSource, Note, OnlineState, Price, PriceResult,
+    Confidence, ConfidenceLevel, ErrorKind, Item, Listing, Note, OnlineState, Price, PriceResult,
     PriceSource, QueryPlan,
 };
-use crate::parser::{ParseContext, ParseError};
+use crate::parser::{ParseContext, ParseError, unrecognised_mods};
 use crate::trade::client::MAX_FETCH_IDS;
 use crate::trade::ratelimit::RequestKind;
 use crate::trade::{DataKind, FetchResult, League, SearchResponse, TradeClient, TradeError};
@@ -389,7 +389,7 @@ impl Engine {
         let mut item = crate::parser::parse_item(text)?;
         let ctx = read(&self.inner.ctx).clone();
         ctx.enrich(&mut item);
-        if !unrecognised(&item).is_empty() {
+        if !unrecognised_mods(&item).is_empty() {
             self.inner.refresh_ctx();
         }
         Ok(item)
@@ -439,7 +439,7 @@ impl Engine {
         } else {
             plan
         };
-        let lines = unrecognised(item);
+        let lines = unrecognised_mods(item);
         if !lines.is_empty() {
             notes.push(Note::Unrecognised(lines));
         }
@@ -804,15 +804,6 @@ async fn league_loop(inner: Arc<Inner>) {
 /// Time until `deadline` (zero once it has passed).
 fn time_left(deadline: Instant) -> Duration {
     deadline.saturating_duration_since(Instant::now())
-}
-
-/// Text of every explicit or implicit mod line no trade stat matched.
-fn unrecognised(item: &Item) -> Vec<String> {
-    item.mods
-        .iter()
-        .filter(|m| matches!(m.source, ModSource::Explicit | ModSource::Implicit) && m.stat_id.is_none())
-        .map(|m| m.text.clone())
-        .collect()
 }
 
 /// Mod matches the search sends as required, and the number of enabled mod filters; None for

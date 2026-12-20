@@ -1105,10 +1105,7 @@ pub fn base_choice(plan: &QueryPlan, item: &Item) -> Option<BaseChoice> {
     if plan.name.is_some() {
         return None;
     }
-    let category = match plan.base_type {
-        Some(_) => plan.alt_category.as_deref().or(plan.category.as_deref())?,
-        None => plan.category.as_deref()?,
-    };
+    let category = plan.category.as_deref()?;
     let any_label = format!("Any {}", category_name(category)?);
     let base = plan.base_type.clone().or_else(|| Some(item.base_type.clone()).filter(|b| !b.is_empty()))?;
     Some(BaseChoice { base, any_label, any: plan.base_type.is_none() })
@@ -1205,7 +1202,7 @@ pub fn apply_edits(base: &QueryPlan, edits: &PlanEdits) -> Result<QueryPlan, Edi
     plan.item_level_enabled = edits.item_level_enabled;
     if edits.any_base {
         if base.base_type.is_some()
-            && let Some(category) = base.alt_category.clone().or_else(|| base.category.clone())
+            && let Some(category) = base.category.clone()
         {
             plan.base_type = None;
             plan.category = Some(category);
@@ -1249,11 +1246,6 @@ pub fn mod_source_tag(stat_id: &str) -> Option<&'static str> {
 /// Best (lowest) advanced-copy tier among the item's mods matched to `stat_id`.
 pub fn mod_tier(item: &Item, stat_id: &str) -> Option<u32> {
     item.mods.iter().filter(|m| m.stat_id.as_deref() == Some(stat_id)).filter_map(|m| m.tier).min()
-}
-
-/// Mod lines of the item that matched no trade stat.
-pub fn unrecognised_mods(item: &Item) -> Vec<&str> {
-    item.mods.iter().filter(|m| m.stat_id.is_none()).map(|m| m.text.as_str()).collect()
 }
 
 /// Trade site name of a category id (trade data `type_filters.category`), for the base
@@ -2029,7 +2021,6 @@ mod tests {
             listing_status: "online".into(),
             collapse: false,
             item_level_enabled: true,
-            alt_category: None,
             gem_sockets_min: None,
             unidentified_tier_min: None,
             misc: MiscFlags::default(),
@@ -2199,11 +2190,6 @@ mod tests {
         let out = apply_edits(&base, &e).expect("valid");
         assert_eq!((out.base_type, out.category.as_deref()), (None, Some("armour.chest")));
 
-        base.alt_category = Some("armour.shield".into());
-        assert_eq!(base_choice(&base, &item).map(|c| c.any_label), Some("Any Shield".to_string()));
-        let out = apply_edits(&base, &e).expect("valid");
-        assert_eq!(out.category.as_deref(), Some("armour.shield"));
-
         // A plan already searching the category offers the item's base back.
         let mut any = full_plan();
         any.base_type = None;
@@ -2269,7 +2255,6 @@ mod tests {
         item.mods[first].tier = Some(2);
         assert_eq!(mod_tier(&item, "explicit.inc"), Some(2));
         assert_eq!(mod_tier(&item, "missing"), None);
-        assert_eq!(unrecognised_mods(&item), vec![item.mods[0].text.as_str()]);
     }
 
     fn count_plan() -> QueryPlan {

@@ -388,6 +388,10 @@ fn unmatched_mods_are_kept() {
     assert_eq!(find(&item, "+10 to maximum Life").stat_id.as_deref(), Some("explicit.stat_3299347043"));
     assert_eq!(unrecognised_mods(&item), vec!["Your hair turns blue".to_string()]);
     assert!(unrecognised_mods(&enriched(&fixture("own_plain_rare_body_armour"))).is_empty());
+    // Any source counts, and a repeated line is listed once.
+    let runes = enriched(&plain_rare("Rings", "Ruby Ring", &["Your hair turns blue (rune)"; 2]));
+    assert_eq!(runes.mods[0].source, ModSource::Rune);
+    assert_eq!(unrecognised_mods(&runes), vec!["Your hair turns blue".to_string()]);
 }
 
 #[test]

@@ -201,9 +201,6 @@ pub struct QueryPlan {
     /// Whether `item_level_min` is sent. Off keeps the value so it can be switched back on.
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub item_level_enabled: bool,
-    /// Another trade category the item can be searched under instead of `category`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt_category: Option<String>,
     /// Minimum number of gem sockets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gem_sockets_min: Option<u32>,
@@ -573,7 +570,6 @@ mod tests {
             listing_status: "online".into(),
             collapse: false,
             item_level_enabled: true,
-            alt_category: None,
             gem_sockets_min: None,
             unidentified_tier_min: None,
             misc: MiscFlags::default(),
@@ -585,7 +581,7 @@ mod tests {
     #[test]
     fn new_plan_fields_default_when_missing_and_are_not_written_at_their_defaults() {
         let json = serde_json::to_value(plan()).unwrap();
-        for key in ["collapse", "item_level_enabled", "alt_category", "misc", "map", "edited"] {
+        for key in ["collapse", "item_level_enabled", "misc", "map", "edited"] {
             assert!(json.get(key).is_none(), "{key} written: {json}");
         }
         assert_eq!(serde_json::from_value::<QueryPlan>(json).unwrap(), plan());
@@ -593,7 +589,6 @@ mod tests {
         let mut p = plan();
         p.collapse = true;
         p.item_level_enabled = false;
-        p.alt_category = Some("armour.chest".into());
         p.gem_sockets_min = Some(2);
         p.unidentified_tier_min = Some(3);
         p.misc = MiscFlags { mirrored: Some(false), mutated: Some(true), ..MiscFlags::default() };

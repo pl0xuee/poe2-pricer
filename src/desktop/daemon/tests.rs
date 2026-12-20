@@ -309,7 +309,6 @@ fn plan_for(_item: &Item) -> QueryPlan {
         listing_status: "online".into(),
         collapse: false,
         item_level_enabled: true,
-        alt_category: None,
         gem_sockets_min: None,
         unidentified_tier_min: None,
         misc: MiscFlags::default(),
