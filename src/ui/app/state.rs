@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, TriggerMode};
 use crate::desktop::backend::{Capabilities, DesktopKind, OverlayKind};
-use crate::desktop::setup::{Change, SetupState};
+use crate::desktop::setup::{Change, DRY_RUN, SetupState, tilde};
 use crate::keycombo::KeyCombo;
-use crate::model::{Item, PriceResult, QueryPlan};
+use crate::model::{Item, PriceResult, QueryPlan, capitalize};
 use crate::protocol::{EngineState, Origin, StatusSnapshot, UiRequest};
 use crate::trade::League;
 
@@ -127,21 +127,9 @@ fn remaining(until_unix: Option<u64>, now: i64) -> Option<u64> {
     until_unix.filter(|&t| t > now).map(|t| t - now)
 }
 
-/// `s` with a capital first letter. The program's name stays in lower case.
-fn capitalized(s: &str) -> String {
-    if s.starts_with("poe2-pricer") {
-        return s.to_string();
-    }
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().chain(c).collect(),
-        None => String::new(),
-    }
-}
-
 /// A message as a sentence: capital first letter, closing punctuation.
 pub fn sentence(s: &str) -> String {
-    let mut out = capitalized(s.trim());
+    let mut out = capitalize(s.trim());
     if !out.is_empty() && !out.ends_with(['.', '!', '?', ':']) {
         out.push('.');
     }
@@ -167,7 +155,7 @@ fn hotkey_row(s: &StatusSnapshot, cfg: &Config) -> StatusRow {
             action: Some(Action::UpdateHotkeys),
             ..row("Hotkeys", Level::Warn, "Set up for other keys or another poe2-pricer binary")
         },
-        SetupState::Unsupported(why) => row("Hotkeys", Level::Warn, capitalized(why)),
+        SetupState::Unsupported(why) => row("Hotkeys", Level::Warn, capitalize(why)),
     }
 }
 
@@ -197,9 +185,7 @@ pub fn status_rows(s: &StatusSnapshot, cfg: &Config, now: i64) -> Vec<StatusRow>
             Some(league) => row("Price data", Level::Ok, format!("Ready for {league}")),
             None => row("Price data", Level::Ok, "Ready"),
         },
-        EngineState::Failed(why) => {
-            row("Price data", Level::Fail, format!("{} (retrying)", capitalized(why)))
-        }
+        EngineState::Failed(why) => row("Price data", Level::Fail, format!("{} (retrying)", capitalize(why))),
     };
     let searches = match remaining(s.rate_limited_until_unix, now) {
         Some(secs) => {
@@ -257,13 +243,6 @@ pub fn setup_banner(state: &SetupState, trigger: TriggerMode) -> Option<Banner> 
     }
 }
 
-fn tilde(home: &Path, p: &Path) -> String {
-    match p.strip_prefix(home) {
-        Ok(rel) if !home.as_os_str().is_empty() => format!("~/{}", rel.display()),
-        _ => p.display().to_string(),
-    }
-}
-
 /// A planned setup change in plain words; None for notices (shown as they are).
 pub fn describe_change(change: &Change, home: &Path) -> Option<String> {
     let t = |p: &Path| tilde(home, p);
@@ -272,7 +251,7 @@ pub fn describe_change(change: &Change, home: &Path) -> Option<String> {
         Change::Write { path, created: false, summary, .. } => format!("Update {}: {summary}", t(path)),
         Change::Backup { from, to } => format!("Back up {} to {}", t(from), t(to)),
         Change::Remove { path } => format!("Remove {}", t(path)),
-        Change::Run { summary, .. } => capitalized(summary),
+        Change::Run { summary, .. } => capitalize(summary),
         Change::Notice(_) => return None,
     })
 }
@@ -286,7 +265,7 @@ pub fn notices(changes: &[Change], extra: &[String]) -> Vec<String> {
             _ => None,
         })
         .chain(extra.iter().map(String::as_str))
-        .map(|n| match n.strip_prefix("[dry-run] would ") {
+        .map(|n| match n.strip_prefix(DRY_RUN) {
             Some(rest) => format!("Setup will {rest}"),
             None => n.to_string(),
         })

@@ -551,6 +551,19 @@ fn count(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// A lowercase note or message with a capital first letter, for showing it on its own line.
+/// The names "poe.ninja" and "poe2-pricer" keep their lowercase spelling.
+pub fn capitalize(text: &str) -> String {
+    if text.starts_with("poe.ninja") || text.starts_with("poe2-pricer") {
+        return text.to_string();
+    }
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// Amount for notes: up to 2 decimals, trailing zeros trimmed.
 fn fmt_amount(v: f64) -> String {
     let s = format!("{v:.2}");
@@ -566,6 +579,14 @@ mod tests {
     fn round_trip<T: Serialize + DeserializeOwned + PartialEq + fmt::Debug>(v: &T) {
         let json = serde_json::to_string(v).unwrap();
         assert_eq!(&serde_json::from_str::<T>(&json).unwrap(), v, "{json}");
+    }
+
+    #[test]
+    fn capitalize_keeps_lowercase_names() {
+        assert_eq!(capitalize(""), "");
+        assert_eq!(capitalize("élan"), "Élan");
+        assert_eq!(capitalize("poe.ninja has no price"), "poe.ninja has no price");
+        assert_eq!(capitalize("poe2-pricer is running"), "poe2-pricer is running");
     }
 
     fn plan() -> QueryPlan {

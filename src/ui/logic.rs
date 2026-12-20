@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::desktop::backend::Capabilities;
 use crate::model::{
     Confidence, ConfidenceLevel, ErrorKind, Item, Listing, MiscFlags, Note, OnlineState, Price, PriceResult,
-    PriceSource, QueryPlan, Rarity, StatFilter, Trend,
+    PriceSource, QueryPlan, Rarity, StatFilter, Trend, capitalize,
 };
 
 /// Distance between the cursor and the card's nearest corner, logical px.
@@ -162,19 +162,6 @@ pub fn format_normalized(listed: &Price, normalized: Option<&Price>) -> Option<S
         return None;
     }
     Some(format!("≈{}", format_price(n)))
-}
-
-/// "The text" for a lowercase note or error message shown on its own line. The site name
-/// "poe.ninja" keeps its lowercase spelling.
-pub fn capitalize(text: &str) -> String {
-    if text.starts_with("poe.ninja") {
-        return text.to_string();
-    }
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 /// Text and CSS class of the confidence chip. None for high confidence: nothing to flag.
@@ -1549,9 +1536,6 @@ mod tests {
         assert_eq!(widened_note(&result(None)), None);
         assert_eq!(stack_total(&r), Some((20, &p(60.0, "exalted"))));
         assert_eq!(stack_total(&result(None)), None);
-        assert_eq!(capitalize(""), "");
-        assert_eq!(capitalize("élan"), "Élan");
-        assert_eq!(capitalize("poe.ninja has no price"), "poe.ninja has no price");
     }
 
     #[test]

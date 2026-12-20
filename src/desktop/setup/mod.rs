@@ -137,7 +137,8 @@ pub fn backup_of(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-fn tilde(home: &Path, p: &Path) -> String {
+/// `p` with `home` written as `~`, for messages.
+pub fn tilde(home: &Path, p: &Path) -> String {
     match p.strip_prefix(home) {
         Ok(rel) if !home.as_os_str().is_empty() => format!("~/{}", rel.display()),
         _ => p.display().to_string(),
@@ -482,6 +483,9 @@ pub(crate) fn write_file(path: &Path, contents: &str) -> anyhow::Result<()> {
     res.with_context(|| format!("writing {}", target.display()))
 }
 
+/// Start of every line a dry run prints for a change or an action it would take.
+pub const DRY_RUN: &str = "[dry-run] would ";
+
 /// Print and (unless `dry_run`) perform the changes.
 pub fn apply(
     changes: &[Change],
@@ -490,7 +494,7 @@ pub fn apply(
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     let t = |p: &Path| tilde(&paths.home, p);
-    let would = if dry_run { "[dry-run] would " } else { "" };
+    let would = if dry_run { DRY_RUN } else { "" };
     for c in changes {
         match c {
             Change::Write { path, contents, created, summary } => {
@@ -677,7 +681,7 @@ async fn activate(desktop: DesktopKind, opts: Options, exe: &str) -> Vec<String>
     if desktop == DesktopKind::Sway {
         match &sway {
             None => out.push("sway is not running here; the changes apply at the next login.".into()),
-            Some(_) if opts.dry_run => out.push("[dry-run] would reload sway".into()),
+            Some(_) if opts.dry_run => out.push(format!("{DRY_RUN}reload sway")),
             Some(s) => match s.reload().await {
                 Ok(()) => out.push("reloaded sway".into()),
                 Err(e) => out.push(format!("could not reload sway ({e}); run `swaymsg reload`")),
@@ -697,7 +701,7 @@ async fn activate(desktop: DesktopKind, opts: Options, exe: &str) -> Vec<String>
     } else if let (true, Some(s)) = (opts.autostart, &sway) {
         let command = format!("exec {exe} daemon");
         if opts.dry_run {
-            out.push(format!("[dry-run] would start the daemon: {exe} daemon"));
+            out.push(format!("{DRY_RUN}start the daemon: {exe} daemon"));
         } else {
             match s.run(&command).await {
                 Ok(()) => out.push(format!("started the daemon ({exe} daemon)")),

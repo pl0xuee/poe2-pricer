@@ -23,7 +23,7 @@ use crate::desktop::clip::CopyFilter;
 use crate::desktop::setup::{self, SetupState};
 use crate::desktop::{clip, ipc, report};
 use crate::keycombo::KeyCombo;
-use crate::model::{ErrorKind, Item, PriceResult, QueryPlan};
+use crate::model::{ErrorKind, Item, PriceResult, QueryPlan, capitalize};
 use crate::parser::ParseError;
 use crate::pricing::{Engine, PriceError, query};
 use crate::protocol::{
@@ -1219,14 +1219,6 @@ async fn recv_bounded<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
     match rx {
         Some(rx) => rx.recv().await,
         None => None,
-    }
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().chain(c).collect(),
-        None => String::new(),
     }
 }
 

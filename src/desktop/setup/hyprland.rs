@@ -10,8 +10,8 @@
 //! (passed as `Options::flavor`), then an existing `hyprland.conf`; Lua by default.
 
 use super::{
-    Change, Options, Session, SetupPaths, SetupReport, SetupState, apply, backup_of, exec_program, read_opt,
-    shell_quote, tilde,
+    Change, DRY_RUN, Options, Session, SetupPaths, SetupReport, SetupState, apply, backup_of, exec_program,
+    read_opt, shell_quote, tilde,
 };
 use crate::config::Config;
 use crate::desktop::backend::DesktopKind;
@@ -601,7 +601,7 @@ async fn activate(h: Option<&hypr::Hypr>, opts: Options, cfg: &Config, exe: &str
         return out;
     };
     if opts.dry_run {
-        out.push("[dry-run] would reload Hyprland".into());
+        out.push(format!("{DRY_RUN}reload Hyprland"));
     } else {
         match h.reload().await {
             Ok(()) => {
@@ -630,7 +630,7 @@ async fn activate(h: Option<&hypr::Hypr>, opts: Options, cfg: &Config, exe: &str
     } else if !opts.autostart {
         // Started from the launcher only.
     } else if opts.dry_run {
-        out.push(format!("[dry-run] would start the daemon: {exe} daemon"));
+        out.push(format!("{DRY_RUN}start the daemon: {exe} daemon"));
     } else {
         match h.exec(&format!("{exe} daemon")).await {
             Ok(()) => out.push(format!("started the daemon ({exe} daemon)")),
