@@ -2,6 +2,7 @@
 //! Ignored by default: together they make 4 searches and 2 fetches through the app's own
 //! rate limiter. Run manually, once, and write what you learn into the comments below:
 //!   cargo test --test trade_live_checks -- --ignored --nocapture --test-threads=1
+//! Set LIVE_CHECK_OUT=<file> to also save the raw instant-buyout fetch.
 //!
 //! Last run 2026-12-20 ("Conquerors of Wraeclast"); results are in each test's comment.
 
@@ -88,11 +89,11 @@ async fn pdps_quality_collapse_and_listing_fields() {
         println!("extended: {}", item["extended"]);
         println!("listing: {}", r["listing"]);
     }
-    std::fs::write(
-        std::env::var("LIVE_CHECK_OUT").unwrap_or_else(|_| "live_check_fetch.json".into()),
-        serde_json::to_string_pretty(&body).unwrap(),
-    )
-    .unwrap();
+    // The raw fetch carries seller names, so it is only written on request.
+    if let Ok(path) = std::env::var("LIVE_CHECK_OUT") {
+        std::fs::write(&path, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+        println!("raw fetch written to {path}");
+    }
 }
 
 /// Rare waystones with `map_rare_monsters` set, with and without collapse.
