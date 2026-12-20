@@ -123,7 +123,7 @@ pub const PARTIAL_RATES_SHARE: f64 = 0.3;
 struct CachedSearch {
     at: Instant,
     search: SearchResponse,
-    /// None when the fetch failed: a repeat within the TTL only redoes the fetch.
+    /// None until the fetch succeeds: a repeat within the TTL only redoes the fetch.
     fetched: Option<Vec<FetchResult>>,
 }
 
@@ -393,9 +393,11 @@ impl Engine {
 
     /// Price an item. Currency-like items (stackables in poe.ninja) use poe.ninja unless `plan`
     /// was edited; everything else searches trade2 with `plan`, auto-widening once on 0
-    /// results. Takes at most [`PRICE_TIMEOUT`]; longer is [`TradeError::Timeout`].
+    /// results. Takes at most [`PRICE_TIMEOUT`]; longer is [`TradeError::Timeout`]. A rate
+    /// limit wait that does not fit in the time left is [`TradeError::RateLimited`].
     pub async fn price(&self, item: &Item, plan: &QueryPlan) -> Result<PriceResult, PriceError> {
-        match tokio::time::timeout(self.price_timeout, self.price_now(item, plan)).await {
+        let deadline = Instant::now() + self.price_timeout;
+        match tokio::time::timeout(self.price_timeout, self.price_now(item, plan, deadline)).await {
             Ok(r) => r,
             Err(_) => {
                 tracing::warn!("price check took longer than {:?}", self.price_timeout);
@@ -404,7 +406,12 @@ impl Engine {
         }
     }
 
-    async fn price_now(&self, item: &Item, plan: &QueryPlan) -> Result<PriceResult, PriceError> {
+    async fn price_now(
+        &self,
+        item: &Item,
+        plan: &QueryPlan,
+        deadline: Instant,
+    ) -> Result<PriceResult, PriceError> {
         let cfg = self.config();
         let (league, mut notes, follow) = {
             let st = read(&self.inner.league);
@@ -437,7 +444,7 @@ impl Engine {
         if plan.base_type.is_none() && plan.name.is_none() && plan.category.is_none() {
             return Err(PriceError::Unsupported("no base type, name or category to search for".into()));
         }
-        self.trade_price(&cfg, plan, notes).await
+        self.trade_price(&cfg, plan, notes, deadline).await
     }
 
     fn ninja_result(
@@ -493,6 +500,7 @@ impl Engine {
         cfg: &Config,
         plan: &QueryPlan,
         mut notes: Vec<Note>,
+        deadline: Instant,
     ) -> Result<PriceResult, PriceError> {
         let mut used = plan.clone();
         // Rates load while the search runs; the task keeps going (and fills the cache) when
@@ -503,7 +511,7 @@ impl Engine {
             tokio::spawn(async move { inner.ninja.rates(&league).await })
         };
         let body = query::to_search_json(&used);
-        let mut outcome = match self.search(&used.league, &body).await {
+        let mut outcome = match self.search(&used.league, &body, deadline).await {
             Ok(o) => o,
             Err(e @ (TradeError::RateLimited { .. } | TradeError::Network(_) | TradeError::Timeout)) => {
                 return Err(e.into());
@@ -537,7 +545,7 @@ impl Engine {
             && let Some((wider, desc)) = query::widen_with(&used, cfg.roll_tolerance)
         {
             let wider_body = query::to_search_json(&wider);
-            match self.search(&wider.league, &wider_body).await {
+            match self.search(&wider.league, &wider_body, deadline).await {
                 Ok(o) => {
                     notes.push(Note::Widened { dropped: desc });
                     used = wider;
@@ -595,8 +603,14 @@ impl Engine {
     /// [`SECOND_FETCH_TOTAL`]), served from memory for identical requests within
     /// [`SEARCH_CACHE_TTL`]. When the first fetch failed, the search response is still cached
     /// and a repeat only redoes the fetch (with the same search id), saving the scarcer search
-    /// budget. A failed second fetch only costs its listings.
-    async fn search(&self, league: &str, body: &serde_json::Value) -> Result<SearchOutcome, TradeError> {
+    /// budget. A failed second fetch only costs its listings. Rate limit waits that would end
+    /// after `deadline` are returned as `RateLimited`.
+    async fn search(
+        &self,
+        league: &str,
+        body: &serde_json::Value,
+        deadline: Instant,
+    ) -> Result<SearchOutcome, TradeError> {
         let key = format!("{league}\n{body}");
         let cached = {
             let mut cache = lock(&self.inner.searches);
@@ -608,19 +622,29 @@ impl Engine {
                 return Ok(SearchOutcome { search, fetched: Ok(fetched), age: Some(at.elapsed()) });
             }
             Some((at, search, None)) => (at, search),
-            None => (Instant::now(), self.inner.client.search(league, body).await?),
+            None => {
+                let search = self.inner.client.search_within(league, body, time_left(deadline)).await?;
+                let at = Instant::now();
+                // Cached before the fetch, so a check cut short by the time limit keeps its search.
+                let entry = CachedSearch { at, search: search.clone(), fetched: None };
+                lock(&self.inner.searches).insert(key.clone(), entry);
+                (at, search)
+            }
         };
         let client = &self.inner.client;
         let first: Vec<String> = search.result.iter().take(MAX_FETCH_IDS).cloned().collect();
-        let mut fetched =
-            if first.is_empty() { Ok(Vec::new()) } else { client.fetch(&first, &search.id).await };
+        let mut fetched = if first.is_empty() {
+            Ok(Vec::new())
+        } else {
+            client.fetch_within(&first, &search.id, time_left(deadline)).await
+        };
         if let Ok(listings) = &mut fetched
             && search.total >= SECOND_FETCH_TOTAL
         {
             let second: Vec<String> =
                 search.result.iter().skip(MAX_FETCH_IDS).take(MAX_FETCH_IDS).cloned().collect();
             if !second.is_empty() {
-                match client.fetch(&second, &search.id).await {
+                match client.fetch_within(&second, &search.id, time_left(deadline)).await {
                     Ok(more) => listings.extend(more),
                     Err(e) => tracing::warn!("second fetch failed: {e}"),
                 }
@@ -745,6 +769,11 @@ async fn league_loop(inner: Arc<Inner>) {
         }
         inner.refresh_league().await;
     }
+}
+
+/// Time until `deadline` (zero once it has passed).
+fn time_left(deadline: Instant) -> Duration {
+    deadline.saturating_duration_since(Instant::now())
 }
 
 /// Text of every explicit or implicit mod line no trade stat matched.

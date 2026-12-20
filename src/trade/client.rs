@@ -9,7 +9,7 @@ use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::ratelimit::{Clock, RateLimiters, RequestKind, SystemClock};
+use super::ratelimit::{Clock, MAX_SLEEP, RateLimiters, RequestKind, SystemClock};
 use super::{DataKind, FetchResponse, FetchResult, League, SearchResponse, TradeError, is_html};
 use crate::config::{Config, Endpoints};
 
@@ -130,7 +130,7 @@ impl TradeClient {
     pub async fn data_fresh(&self, kind: DataKind) -> Result<String, TradeError> {
         let path = self.data_cache_path(kind);
         let url = format!("{}/data/{}", self.api, kind.path());
-        let body = self.execute(RequestKind::Data, self.http.get(&url)).await?;
+        let body = self.execute(RequestKind::Data, self.http.get(&url), MAX_SLEEP).await?;
         if !is_json_object(&body) {
             tracing::warn!("data/{} is not a JSON object: {}", kind.path(), truncate(&body, 120));
             return Err(TradeError::Decode(format!("data/{} is not a JSON object", kind.path())));
@@ -160,13 +160,35 @@ impl TradeClient {
         league: &str,
         query: &serde_json::Value,
     ) -> Result<SearchResponse, TradeError> {
+        self.search_within(league, query, MAX_SLEEP).await
+    }
+
+    /// [`TradeClient::search`] that waits at most `max_wait` for the rate limiter; a longer
+    /// wait is returned as `RateLimited`.
+    pub async fn search_within(
+        &self,
+        league: &str,
+        query: &serde_json::Value,
+        max_wait: Duration,
+    ) -> Result<SearchResponse, TradeError> {
         let url = format!("{}/search/{}/{}", self.api, enc(&self.realm), enc(league));
-        let body = self.execute(RequestKind::Search, self.http.post(&url).json(query)).await?;
+        let body = self.execute(RequestKind::Search, self.http.post(&url).json(query), max_wait).await?;
         decode(&body)
     }
 
     /// Fetch listings for up to 10 ids (more → TradeError::Decode). Null entries skipped.
     pub async fn fetch(&self, ids: &[String], query_id: &str) -> Result<Vec<FetchResult>, TradeError> {
+        self.fetch_within(ids, query_id, MAX_SLEEP).await
+    }
+
+    /// [`TradeClient::fetch`] that waits at most `max_wait` for the rate limiter; a longer wait
+    /// is returned as `RateLimited`.
+    pub async fn fetch_within(
+        &self,
+        ids: &[String],
+        query_id: &str,
+        max_wait: Duration,
+    ) -> Result<Vec<FetchResult>, TradeError> {
         if ids.len() > MAX_FETCH_IDS {
             return Err(TradeError::Decode(format!(
                 "fetch accepts at most {MAX_FETCH_IDS} ids, got {}",
@@ -177,7 +199,7 @@ impl TradeClient {
             return Ok(Vec::new());
         }
         let url = self.fetch_url(ids, query_id);
-        let body = self.execute(RequestKind::Fetch, self.http.get(&url)).await?;
+        let body = self.execute(RequestKind::Fetch, self.http.get(&url), max_wait).await?;
         let raw: RawFetchResponse = decode(&body)?;
         let mut out = Vec::with_capacity(raw.result.len());
         for entry in raw.result {
@@ -199,7 +221,7 @@ impl TradeClient {
         body: &serde_json::Value,
     ) -> Result<serde_json::Value, TradeError> {
         let url = format!("{}/exchange/{}/{}", self.api, enc(&self.realm), enc(league));
-        let resp = self.execute(RequestKind::Exchange, self.http.post(&url).json(body)).await?;
+        let resp = self.execute(RequestKind::Exchange, self.http.post(&url).json(body), MAX_SLEEP).await?;
         decode(&resp)
     }
 
@@ -219,9 +241,15 @@ impl TradeClient {
         format!("{}/fetch/{}?query={}&realm={}", self.api, ids.join(","), enc(query_id), enc(&self.realm))
     }
 
-    /// Send one rate-limited request and return the body of a 2xx response.
-    async fn execute(&self, kind: RequestKind, req: reqwest::RequestBuilder) -> Result<String, TradeError> {
-        let permit = self.limiters.acquire(kind).await?;
+    /// Send one rate-limited request, waiting at most `max_wait` for the limiter, and return the
+    /// body of a 2xx response.
+    async fn execute(
+        &self,
+        kind: RequestKind,
+        req: reqwest::RequestBuilder,
+        max_wait: Duration,
+    ) -> Result<String, TradeError> {
+        let permit = self.limiters.acquire_within(kind, max_wait).await?;
         // On a network error the permit is dropped: the request stays counted (conservative).
         let resp = req.send().await.map_err(network)?;
         let status = resp.status();

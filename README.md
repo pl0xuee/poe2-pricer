@@ -326,14 +326,15 @@ browser tab titled "Path of Exile 2 …" does not count as the game.
 **"rate limited, retry in N s".**
 The trade API limits searches per IP address: at the time of writing 5 per 10 seconds, 15
 per minute, 30 per 5 minutes and 600 per 6 hours, shared with the trade website in your
-browser. Each check costs one search (two when nothing matches and the search is widened) and
-up to two fetches. poe2-pricer stays under the limits so you don't get locked out (unless the trade
-website in your browser uses them up at the same time): waits up to
-10 seconds happen automatically (the card says "Waiting for the trade site…"), longer ones
-show a countdown. Checking the same item again within 5 minutes costs nothing, and currency
-is priced from poe.ninja without the trade API. There is no way around GGG's limits; tools
-that try (several IPs or accounts) break the terms of service. The details view searches only
-when you press Search, and identical searches within 5 minutes come from a cache.
+browser. Each check costs one search (two when nothing matches and the search is widened)
+and up to two fetches. poe2-pricer stays under the limits so you don't get locked out
+(unless the trade website in your browser uses them up at the same time): waits up to 10
+seconds happen automatically (the card says "Waiting for the trade site…"), longer ones (or
+ones that would take a check past 20 seconds) show a countdown. Checking the same item again
+within 5 minutes costs nothing, and currency is priced from poe.ninja without the trade API.
+There is no way around GGG's limits; tools that try (several IPs or accounts) break the
+terms of service. The details view searches only when you press Search, and identical
+searches within 5 minutes come from a cache.
 
 **Esc or Enter stopped working in the game.**
 The overlay submap is still active (for example after the daemon crashed). Any

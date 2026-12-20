@@ -691,6 +691,32 @@ async fn listings_in_the_display_currency_do_not_wait_for_rates() {
 }
 
 #[tokio::test]
+async fn a_rate_limit_wait_longer_than_the_time_left_is_a_rate_limit() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let e = e.with_price_timeout(Duration::from_secs(2));
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(3)
+        .mount(&server)
+        .await;
+    // The built-in search rules allow 3 searches per 10 s; the check's search would wait ~10 s.
+    for _ in 0..3 {
+        e.trade_client().search(LEAGUE, &json!({"query": {}})).await.unwrap();
+    }
+    let start = Instant::now();
+    match e.price(&item, &e.plan(&item)).await {
+        Err(PriceError::Trade(TradeError::RateLimited { retry_after_s })) => {
+            assert!((9..=10).contains(&retry_after_s), "{retry_after_s}")
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+}
+
+#[tokio::test]
 async fn config_change_keeps_poe_ninja_for_an_unedited_plan() {
     let server = server().await;
     Mock::given(method("POST")).respond_with(ResponseTemplate::new(500)).expect(0).mount(&server).await;
