@@ -72,8 +72,9 @@ X11, on Xvfb without a window manager:
 ```sh
 cargo test --lib desktop::backend::x11 -- --ignored   # starts its own Xvfb
 Xvfb :5 &
-GDK_BACKEND=x11 DISPLAY=:5 RUSTFLAGS="--cfg poe2_pricer_display_tests" \
-  cargo test --lib ui::x11_popup ui::smoke::x11_popup_overlay -- --ignored
+export GDK_BACKEND=x11 DISPLAY=:5 RUSTFLAGS="--cfg poe2_pricer_display_tests"
+cargo test --lib ui::x11_popup -- --ignored
+cargo test --lib ui::smoke::x11_popup_overlay -- --ignored
 ```
 
 ## Style

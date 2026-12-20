@@ -28,6 +28,12 @@ On every desktop it then:
   another system directory, so a cargo install works even when `~/.cargo/bin` is not on the
   desktop's `PATH`.
 
+`--desktop-binds` (sway, GNOME, XFCE) binds the hotkeys for the whole desktop, where they
+take the keys in every app. Both hotkeys then need Alt or Super. The default Ctrl+D has
+neither, so set a pair like `hotkey_check = "Ctrl+Alt+D"` and
+`hotkey_details = "Ctrl+Alt+Shift+D"` in `config.toml` first. Otherwise setup binds nothing
+desktop-wide and says why.
+
 Before it changes one of your own config files the first time, setup keeps a copy next to it
 (`hyprland.lua.poe2-pricer.bak`, `config.poe2-pricer.bak`). If a file it would add a line to
 doesn't exist, it tells you the line to add instead of creating the file.

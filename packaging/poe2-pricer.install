@@ -1,5 +1,5 @@
 post_install() {
-  echo "Run 'poe2-pricer setup' as your user to add the hotkeys, then start poe2-pricer"
+  echo "Run 'poe2-pricer setup' as your user to set up this desktop, then start poe2-pricer"
   echo "from the app launcher. 'poe2-pricer doctor' checks the setup."
 }
 

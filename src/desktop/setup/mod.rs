@@ -813,7 +813,8 @@ fn plan_binds(
     if opts.desktop_binds && !(fits_desktop_wide(check) && fits_desktop_wide(details)) {
         changes.push(Change::Notice(format!(
             "not binding {check} and {details} for the whole desktop: without Alt or Super they would take \
-             keys other apps use. Pick hotkeys like Ctrl+Alt+D in config.toml and run setup again."
+             keys other apps use. Pick two with Alt or Super in config.toml, like Ctrl+Alt+D and \
+             Ctrl+Alt+Shift+D, and run setup again."
         )));
         opts.desktop_binds = false;
     }

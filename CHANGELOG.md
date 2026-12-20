@@ -22,8 +22,8 @@ All notable changes to poe2-pricer. The format follows
 - Searches use the item's states (sanctified, mirrored, twice corrupted, fractured and
   others), weapon DPS and defences at 20% quality, waystone properties, and energy shield and movement speed
   totals.
-- Unidentified uniques are searched by name; unique rolls and corrupted enchantments in the
-  top quarter of their range are searched for.
+- Unidentified uniques are searched by name when only one unique uses their base type; unique
+  rolls and corrupted enchantments in the top quarter of their range are searched for.
 - Listings from the same seller can be collapsed into one (`collapse_listings`), and up to 20
   listings are shown.
 - The card says how confident the estimate is and why, shows the 7-day trend and trade volume

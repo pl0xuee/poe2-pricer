@@ -54,7 +54,7 @@ enum Cmd {
         text: Option<PathBuf>,
         /// With `check`/`details`: the "MODS, KEY" hotkey that ran this trigger. It is sent
         /// on to the focused window when that is not the game (the binds written by
-        /// `poe2-pricer setup` pass it; default: the hotkey from config.toml).
+        /// `poe2-pricer setup` pass it). Without it nothing is passed on.
         #[arg(long, value_name = "HOTKEY")]
         forward: Option<String>,
     },
@@ -73,7 +73,8 @@ enum Cmd {
         #[arg(long, conflicts_with = "no_autostart")]
         autostart: bool,
         /// Also bind the hotkeys in the sway, GNOME or XFCE settings. They then take the keys
-        /// in every app, so they need Alt or Super (e.g. "Ctrl+Alt+D").
+        /// in every app, so both need Alt or Super; the default Ctrl+D has neither. Set e.g.
+        /// "Ctrl+Alt+D" and "Ctrl+Alt+Shift+D" in config.toml first.
         #[arg(long)]
         desktop_binds: bool,
         /// No autostart at login (the default; kept for older scripts).
