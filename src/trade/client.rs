@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use super::ratelimit::{Clock, RateLimiters, RequestKind, SystemClock};
-use super::{DataKind, FetchResponse, FetchResult, League, SearchResponse, TradeError};
+use super::{DataKind, FetchResponse, FetchResult, League, SearchResponse, TradeError, is_html};
 use crate::config::{Config, Endpoints};
 
 /// Maximum ids per fetch request (API limit).
@@ -93,6 +93,11 @@ impl TradeClient {
         &self.limiters
     }
 
+    /// Directory of the data table cache.
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
     /// Cache file for a data table.
     pub fn data_cache_path(&self, kind: DataKind) -> PathBuf {
         self.cache_dir.join(format!("trade_data_{}.json", kind.path()))
@@ -108,7 +113,7 @@ impl TradeClient {
         {
             return Ok(body.clone());
         }
-        match self.fetch_data(kind).await {
+        match self.data_fresh(kind).await {
             Ok(body) => Ok(body),
             Err(e) => match cached {
                 Some((body, _)) => {
@@ -122,16 +127,13 @@ impl TradeClient {
 
     /// Download a data table, bypassing the disk cache (the cache is updated on success and
     /// left alone on failure).
-    async fn fetch_data(&self, kind: DataKind) -> Result<String, TradeError> {
+    pub async fn data_fresh(&self, kind: DataKind) -> Result<String, TradeError> {
         let path = self.data_cache_path(kind);
         let url = format!("{}/data/{}", self.api, kind.path());
         let body = self.execute(RequestKind::Data, self.http.get(&url)).await?;
         if !is_json_object(&body) {
-            return Err(TradeError::Decode(format!(
-                "data/{} is not a JSON object: {}",
-                kind.path(),
-                truncate(&body, 120)
-            )));
+            tracing::warn!("data/{} is not a JSON object: {}", kind.path(), truncate(&body, 120));
+            return Err(TradeError::Decode(format!("data/{} is not a JSON object", kind.path())));
         }
         if let Err(e) = write_atomic(&path, body.as_bytes()) {
             tracing::warn!("cannot write cache {}: {e}", path.display());
@@ -147,7 +149,7 @@ impl TradeClient {
 
     /// The league list straight from the server (no cache, no stale fallback).
     pub async fn leagues_fresh(&self) -> Result<Vec<League>, TradeError> {
-        let body = self.fetch_data(DataKind::Leagues).await?;
+        let body = self.data_fresh(DataKind::Leagues).await?;
         let list: ResultList<League> = decode(&body)?;
         Ok(list.result)
     }
@@ -230,10 +232,14 @@ impl TradeClient {
             return Err(TradeError::RateLimited { retry_after_s });
         }
         let body = resp.text().await.map_err(network)?;
+        if is_html(&body) {
+            tracing::warn!("trade API ({kind:?}) sent a web page, HTTP {status}: {}", truncate(&body, 300));
+            return Err(TradeError::Html { status: status.as_u16() });
+        }
         if !status.is_success() {
-            return Err(api_error(&body).unwrap_or_else(|| TradeError::Http {
-                status: status.as_u16(),
-                body: truncate(&body, MAX_ERROR_BODY).to_owned(),
+            return Err(api_error(&body).unwrap_or_else(|| {
+                tracing::warn!("trade API ({kind:?}) HTTP {status}: {}", truncate(&body, 300));
+                TradeError::Http { status: status.as_u16(), body: truncate(&body, MAX_ERROR_BODY).to_owned() }
             }));
         }
         Ok(body)
@@ -248,7 +254,10 @@ fn enc(s: &str) -> std::borrow::Cow<'_, str> {
 
 fn decode<T: DeserializeOwned>(body: &str) -> Result<T, TradeError> {
     serde_json::from_str(body).map_err(|e| {
-        api_error(body).unwrap_or_else(|| TradeError::Decode(format!("{e}: {}", truncate(body, 120))))
+        api_error(body).unwrap_or_else(|| {
+            tracing::warn!("undecodable trade API response ({e}): {}", truncate(body, 300));
+            TradeError::Decode(e.to_string())
+        })
     })
 }
 
@@ -262,8 +271,12 @@ fn is_json_object(body: &str) -> bool {
     matches!(serde_json::from_str::<serde_json::Value>(body), Ok(serde_json::Value::Object(_)))
 }
 
+/// Timeouts apart; the URL is left out of the message (it is long and says nothing new).
 fn network(e: reqwest::Error) -> TradeError {
-    TradeError::Network(error_chain(&e))
+    if e.is_timeout() {
+        return TradeError::Timeout;
+    }
+    TradeError::Network(error_chain(&e.without_url()))
 }
 
 /// "outer: inner: root" (reqwest's Display omits the cause, e.g. "connection refused").
