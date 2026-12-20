@@ -928,3 +928,73 @@ fn display_smoke() {
     window_flow();
     window_retry_flow();
 }
+
+/// The overlay as an X11 popup: placed at the cursor without a window manager's help, given
+/// the keyboard for details and giving it back after. Needs an X server without a window
+/// manager and GTK's X11 backend: `GDK_BACKEND=x11 DISPLAY=:5 RUSTFLAGS="--cfg
+/// poe2_pricer_display_tests" cargo test --lib ui::smoke::x11_popup_overlay -- --ignored`.
+#[test]
+#[ignore = "needs an X server"]
+fn x11_popup_overlay() {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, InputFocus, WindowClass};
+    use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME};
+
+    gtk::init().expect("X display available");
+    super::load_css();
+    let (conn, screen) = x11rb::connect(None).unwrap();
+    let root = conn.setup().roots[screen].root;
+    let game = conn.generate_id().unwrap();
+    conn.create_window(
+        COPY_DEPTH_FROM_PARENT,
+        game,
+        root,
+        0,
+        0,
+        50,
+        50,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new(),
+    )
+    .unwrap();
+    conn.map_window(game).unwrap();
+    conn.set_input_focus(InputFocus::PARENT, game, CURRENT_TIME).unwrap().check().unwrap();
+    let focus = || conn.get_input_focus().unwrap().reply().unwrap().focus;
+
+    let app = gtk::Application::new(Some("dev.poe2-pricer.SmokeX11"), gtk::gio::ApplicationFlags::NON_UNIQUE);
+    app.register(None::<&gtk::gio::Cancellable>).expect("register app");
+    let (rq_tx, _rq_rx) = async_channel::unbounded::<UiRequest>();
+    let o = Overlay::new(&app, 0, rq_tx);
+    let win = o.window();
+    let caps = crate::desktop::backend::x11::XORG_CAPABILITIES;
+    o.handle(UiEvent::Capabilities(caps));
+    let anchor = Anchor { monitor: None, x: 300, y: 200, monitor_width: 1280, monitor_height: 800 };
+    let it = Box::new(item("raw-x11"));
+    o.handle(UiEvent::Loading { item: it.clone(), anchor: Some(anchor), seq: 1, origin: Origin::Overlay });
+    o.handle(UiEvent::Result {
+        item: it,
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+        origin: Origin::Overlay,
+    });
+    pump(400);
+
+    let xid = win.surface().unwrap().downcast::<gdk4_x11::X11Surface>().unwrap().xid() as u32;
+    assert!(conn.get_window_attributes(xid).unwrap().reply().unwrap().override_redirect);
+    let at = conn.translate_coordinates(xid, root, 0, 0).unwrap().reply().unwrap();
+    let pl = super::logic::place_card_on(300, 200, win.width(), win.height(), 1280, 800, None);
+    assert_eq!((i32::from(at.dst_x), i32::from(at.dst_y)), (pl.left, pl.top));
+    assert_eq!(focus(), game, "the compact card leaves the keyboard to the game");
+
+    o.handle(UiEvent::ShowDetails);
+    pump(300);
+    assert_eq!(focus(), xid, "details take the keyboard");
+    o.handle(UiEvent::Close);
+    pump(100);
+    assert!(!win.is_visible());
+    assert_eq!(focus(), game, "closing gives it back");
+    win.destroy();
+    pump(50);
+}

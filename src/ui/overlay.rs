@@ -1,6 +1,7 @@
 //! The overlay: one reused undecorated window, a wlr-layer-shell surface on the overlay
-//! layer when the backend asks for one and the compositor supports it, otherwise a plain
-//! window. The surface is chosen at the first showing, from the backend's `Capabilities`.
+//! layer when the backend asks for one and the compositor supports it, an X11 popup at the
+//! cursor when it asks for that and GTK runs on X11, otherwise a plain window. The surface is
+//! chosen at the first showing, from the backend's `Capabilities`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,6 +14,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use super::card::{Card, CardCallbacks, CardKind};
 use super::logic;
 use super::send_request;
+use super::x11_popup;
 use crate::desktop::backend::{Capabilities, OverlayKind};
 use crate::protocol::{Anchor, Origin, UiEvent, UiRequest};
 
@@ -27,6 +29,8 @@ pub(crate) struct Overlay {
     card: Rc<Card>,
     /// Window is a working layer surface; None until the first showing picks the surface.
     layer: Cell<Option<bool>>,
+    /// Window is an X11 popup (see `x11_popup`), placed by us rather than the window manager.
+    popup: Cell<bool>,
     /// What the desktop backend can do. Until it says, what Hyprland does.
     caps: RefCell<Capabilities>,
     requests: async_channel::Sender<UiRequest>,
@@ -118,6 +122,7 @@ impl Overlay {
                 window: window.clone(),
                 card,
                 layer: Cell::new(None),
+                popup: Cell::new(false),
                 caps: RefCell::new(Capabilities {
                     modal_keys: true,
                     click_outside: true,
@@ -338,8 +343,8 @@ impl Overlay {
         self.card.root.set_size_request(width, -1);
         let (min_w, _, _, _) = self.window.measure(gtk::Orientation::Horizontal, -1);
         let w = width.max(min_w).max(1);
-        let layer = self.is_layer();
-        let target = if layer { self.target() } else { None };
+        let placed = self.is_layer() || self.popup.get();
+        let target = if placed { self.target() } else { None };
         let mon_h = target.as_ref().map_or(0, |t| t.mon_h);
         let mut max = logic::FILTER_LIST_MAX_H;
         self.card.set_filter_max_height(max);
@@ -364,14 +369,17 @@ impl Overlay {
         // gtk4-layer-shell sizes the surface from the default size (it falls back to the
         // natural size only when it is 0), so setting it also lets the card shrink.
         self.window.set_default_size(w, h);
-        if layer {
+        if placed {
             self.position(target, w, h);
         }
     }
 
     /// Cursor anchor, its monitor and the monitor's logical size (0 = unknown).
     fn target(&self) -> Option<Target> {
-        let a = self.anchor.borrow().clone()?;
+        let mut a = self.anchor.borrow().clone()?;
+        if self.popup.get() {
+            a = x11_popup::logical_anchor(&WidgetExt::display(&self.window), a);
+        }
         let monitor = a.monitor.as_deref().and_then(find_monitor);
         if a.monitor.is_some() && monitor.is_none() {
             tracing::warn!(connector = ?a.monitor, "monitor not found; using the default");
@@ -383,6 +391,10 @@ impl Overlay {
     }
 
     fn position(&self, target: Option<Target>, w: i32, h: i32) {
+        if self.popup.get() {
+            self.place_popup(target, w, h);
+            return;
+        }
         let Some(t) = target else {
             // No cursor position known: centred on the compositor's choice of monitor.
             for edge in [Edge::Top, Edge::Left, Edge::Bottom, Edge::Right] {
@@ -397,6 +409,19 @@ impl Overlay {
         if self.window.monitor() != t.monitor {
             self.window.set_monitor(t.monitor.as_ref());
         }
+        let pl = self.placement(&t, w, h);
+        self.window.set_anchor(Edge::Top, true);
+        self.window.set_anchor(Edge::Left, true);
+        self.window.set_anchor(Edge::Bottom, false);
+        self.window.set_anchor(Edge::Right, false);
+        self.window.set_margin(Edge::Left, pl.left);
+        self.window.set_margin(Edge::Top, pl.top);
+        self.window.set_margin(Edge::Bottom, 0);
+        self.window.set_margin(Edge::Right, 0);
+    }
+
+    /// The card's place next to the cursor on the target's monitor.
+    fn placement(&self, t: &Target, w: i32, h: i32) -> logic::Placement {
         let a = &t.anchor;
         // The vertical side is chosen once per showing, for the height a loading card will
         // grow to; later refits keep it and only clamp.
@@ -409,15 +434,33 @@ impl Overlay {
                 f
             }
         };
-        let pl = logic::place_card_on(a.x, a.y, w, h, t.mon_w, t.mon_h, Some(flip_y));
-        self.window.set_anchor(Edge::Top, true);
-        self.window.set_anchor(Edge::Left, true);
-        self.window.set_anchor(Edge::Bottom, false);
-        self.window.set_anchor(Edge::Right, false);
-        self.window.set_margin(Edge::Left, pl.left);
-        self.window.set_margin(Edge::Top, pl.top);
-        self.window.set_margin(Edge::Bottom, 0);
-        self.window.set_margin(Edge::Right, 0);
+        logic::place_card_on(a.x, a.y, w, h, t.mon_w, t.mon_h, Some(flip_y))
+    }
+
+    /// Move the X11 popup next to the cursor; without a cursor position, centre it on the
+    /// first monitor.
+    fn place_popup(&self, target: Option<Target>, w: i32, h: i32) {
+        let placed = match target {
+            Some(t) => {
+                let pl = self.placement(&t, w, h);
+                x11_popup::place(&self.window, t.monitor.as_ref(), pl.left, pl.top)
+            }
+            None => {
+                let monitors = WidgetExt::display(&self.window).monitors();
+                let monitor = monitors.item(0).and_downcast::<gdk::Monitor>();
+                let (mon_w, mon_h) =
+                    monitor.as_ref().map_or((w, h), |m| (m.geometry().width(), m.geometry().height()));
+                x11_popup::place(
+                    &self.window,
+                    monitor.as_ref(),
+                    (mon_w - w).max(0) / 2,
+                    (mon_h - h).max(0) / 2,
+                )
+            }
+        };
+        if let Err(e) = placed {
+            tracing::warn!("cannot place the card: {e}");
+        }
     }
 
     fn is_layer(&self) -> bool {
@@ -461,6 +504,9 @@ impl Overlay {
                     "compositor does not support wlr-layer-shell; using a normal undecorated window"
                 );
             }
+            OverlayKind::X11Popup if x11_popup::is_x11(&WidgetExt::display(&self.window)) => {
+                self.popup.set(true);
+            }
             OverlayKind::X11Popup | OverlayKind::PlainWindow => {
                 tracing::debug!(?kind, "overlay is a normal undecorated window");
             }
@@ -483,7 +529,12 @@ impl Overlay {
         self.refit();
         if !self.visible.replace(true) {
             self.hovered.set(false);
-            self.window.present();
+            if self.popup.get() {
+                // Presenting asks for the keyboard focus; the popup takes it only for details.
+                self.window.set_visible(true);
+            } else {
+                self.window.present();
+            }
         }
     }
 
@@ -503,9 +554,11 @@ impl Overlay {
         self.cancel_timer();
         if self.is_layer() {
             self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+        } else if self.popup.get() {
+            x11_popup::take_focus(&self.window);
         }
         self.show();
-        if !self.is_layer() {
+        if !self.is_layer() && !self.popup.get() {
             self.window.present();
         }
         if !was {
@@ -521,6 +574,10 @@ impl Overlay {
             self.card.set_details(false);
             if self.is_layer() {
                 self.window.set_keyboard_mode(self.compact_keyboard());
+            } else if self.popup.get()
+                && let Err(e) = x11_popup::return_focus(&self.window)
+            {
+                tracing::warn!("cannot give the keyboard back: {e}");
             }
             self.update_hints();
         }
