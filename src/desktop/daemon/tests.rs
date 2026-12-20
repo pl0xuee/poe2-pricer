@@ -25,6 +25,8 @@ fn game() -> WindowInfo {
 struct FakeState {
     window: Option<WindowInfo>,
     clipboard: Option<String>,
+    /// The clipboard holds an image instead of `clipboard`, until something is written.
+    image: bool,
     /// What the game puts on the clipboard when it receives Ctrl+Alt+C.
     on_copy: Option<String>,
     calls: Vec<String>,
@@ -138,6 +140,7 @@ impl Keys for FakeDesktop {
                 && let Some(t) = st.on_copy.clone()
             {
                 st.clipboard = Some(t);
+                st.image = false;
             }
             Ok(())
         });
@@ -178,12 +181,25 @@ impl Clipboard for FakeDesktop {
             return ready(Err(BackendError::Failed("no seat".into())));
         }
         st.clipboard = Some(text);
+        st.image = false;
         ready(Ok(()))
     }
     fn clear(&self) -> BoxFuture<'_, BackendResult<()>> {
         self.log("clip clear".into());
-        self.0.lock().unwrap().clipboard = None;
+        let mut st = self.0.lock().unwrap();
+        st.clipboard = None;
+        st.image = false;
         ready(Ok(()))
+    }
+    fn content(&self) -> BoxFuture<'_, BackendResult<ClipContent>> {
+        self.log("clip read".into());
+        let st = self.0.lock().unwrap();
+        let content = match (st.image, &st.clipboard) {
+            (true, _) => ClipContent::Other,
+            (false, Some(text)) => ClipContent::Text(text.clone()),
+            (false, None) => ClipContent::Empty,
+        };
+        ready(Ok(content))
     }
     fn watch(&self) -> Option<mpsc::Receiver<String>> {
         let mut st = self.0.lock().unwrap();
@@ -566,6 +582,32 @@ async fn restore_clipboard() {
     let (mut core, _rx) = setup(Config::default(), Some(d.clone()), PriceMode::Ok, 0);
     command(&mut core, check()).await;
     assert_eq!(d.clipboard().as_deref(), Some(ITEM_TEXT));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_image_on_the_clipboard_is_not_cleared_or_faked() {
+    let cfg = Config { restore_clipboard: true, ..Config::default() };
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    d.0.lock().unwrap().image = true;
+    let (mut core, rx) = setup(cfg.clone(), Some(d.clone()), PriceMode::Ok, 0);
+    command(&mut core, check()).await;
+    // The item text stays: the image can't be put back.
+    assert_eq!(d.clipboard().as_deref(), Some(ITEM_TEXT));
+    assert!(!d.calls().contains(&"clip clear".to_string()), "{:?}", d.calls());
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }, ..]));
+
+    // Nothing copied: the placeholder goes, and the toast says the image is gone.
+    let d = FakeDesktop::with(Some(game()), None, None);
+    d.0.lock().unwrap().image = true;
+    let (mut core, rx) = setup(cfg, Some(d.clone()), PriceMode::Ok, 0);
+    command(&mut core, check()).await;
+    assert_eq!(d.clipboard(), None);
+    match drain(&rx).as_slice() {
+        [UiEvent::Toast { message, .. }] => {
+            assert_eq!(message, &format!("No item under cursor. {}", clip::NOT_RESTORED));
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[tokio::test(start_paused = true)]

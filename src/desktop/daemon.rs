@@ -13,7 +13,9 @@
 //! missing currency icons arrived.
 
 use crate::config::{Config, TriggerMode};
-use crate::desktop::backend::{self, Backend, BackendError, Capabilities, DesktopKind, Mode, WindowInfo};
+use crate::desktop::backend::{
+    self, Backend, BackendError, Capabilities, ClipContent, DesktopKind, Mode, WindowInfo,
+};
 use crate::desktop::setup::{self, SetupState};
 use crate::desktop::{clip, ipc, report};
 use crate::keycombo::KeyCombo;
@@ -753,10 +755,9 @@ impl<P: Pricer> Core<P> {
             return false;
         }
 
-        // `Some(prev)` = restore `prev` (None = clipboard was empty) afterwards.
-        let saved: Option<Option<String>> = if self.cfg.restore_clipboard {
-            match b.clipboard.read().await {
-                Ok(prev) => Some(prev),
+        let saved = if self.cfg.restore_clipboard {
+            match b.clipboard.content().await {
+                Ok(content) => Some(content),
                 Err(e) => {
                     tracing::warn!("cannot save clipboard: {e}");
                     None
@@ -778,48 +779,48 @@ impl<P: Pricer> Core<P> {
             Ok(()) => Ok(tokio::join!(b.clipboard.wait_for_item(&self.cfg.item_header), b.pointer.anchor())),
         };
         let got_item = matches!(copied, Ok((Ok(Some(_)), _)));
-        let restore = match saved {
-            Some(prev) => Some(prev),
-            // Don't leave the placeholder behind when nothing was copied.
-            None if !got_item => Some(None),
-            None => None,
-        };
         if self.copies_rx.is_some() {
             let item = match &copied {
                 Ok((Ok(Some(t)), _)) => Some(t.clone()),
                 _ => None,
             };
-            let texts = item.into_iter().chain(restore.clone().flatten()).collect();
+            let restored = match &saved {
+                Some(ClipContent::Text(t)) => Some(t.clone()),
+                _ => None,
+            };
+            let texts = item.into_iter().chain(restored).collect();
             self.own_copies = Some(OwnCopies { texts, until: Instant::now() + OWN_COPIES_WINDOW });
         }
-        if let Some(prev) = restore {
-            let r = match prev {
-                Some(t) => b.clipboard.write(t).await,
-                None => b.clipboard.clear().await,
-            };
-            if let Err(e) = r {
-                tracing::warn!("restoring clipboard failed: {e}");
-            }
-        }
+        let not_restored = clip::restore(&*b.clipboard, saved, got_item).await;
+        // The card of an item would hide a toast; without one it goes with the failure.
+        let failed = |msg: String| match not_restored {
+            Some(lost) => format!("{msg}. {lost}"),
+            None => msg,
+        };
         let (text, a) = match copied {
             Ok(v) => v,
             Err(msg) => {
                 tracing::warn!("{msg}");
                 let a = b.pointer.anchor().await;
-                self.toast(msg, a);
+                self.toast(failed(msg), a);
                 return false;
             }
         };
         match text {
-            Ok(Some(text)) => self.start_check(&text, a, Origin::Overlay).await.is_ok(),
+            Ok(Some(text)) => {
+                if let Some(lost) = not_restored {
+                    tracing::warn!("{lost}");
+                }
+                self.start_check(&text, a, Origin::Overlay).await.is_ok()
+            }
             Ok(None) => {
                 tracing::info!("no item under cursor");
-                self.no_item(a, "No item under cursor").await;
+                self.no_item(a, &failed("No item under cursor".into())).await;
                 false
             }
             Err(e) => {
                 tracing::warn!("clipboard unavailable: {e}");
-                self.no_item(a, &format!("Clipboard unavailable: {e}")).await;
+                self.no_item(a, &failed(format!("Clipboard unavailable: {e}"))).await;
                 false
             }
         }
