@@ -23,6 +23,7 @@ use crate::pricing::{Engine, PriceError, query};
 use crate::protocol::{
     Anchor, Command, EngineState, Origin, Reply, StatusSnapshot, UiConfig, UiEvent, UiRequest,
 };
+use crate::trade::ratelimit::RateLimiters;
 use crate::trade::{TradeClient, TradeError};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -1134,22 +1135,31 @@ where
 }
 
 /// Build the engine, then a new one for every config that arrives on `rebuild`. The trade
-/// client is made once (again only when the endpoints or the User-Agent change), so its rate
-/// limiters see every attempt and every engine.
+/// client is made once (again only when the endpoints or the User-Agent change), and its rate
+/// limiters are kept as long as the API stays the same, so they see every attempt and every
+/// engine.
 async fn build_engines(
     mut cfg: Config,
     mut rebuild: mpsc::UnboundedReceiver<Config>,
     tx: mpsc::Sender<EngineStatus<Engine>>,
 ) {
     let mut client: Option<Arc<TradeClient>> = None;
+    let mut limiters: Option<Arc<RateLimiters>> = None;
     loop {
         if client.is_none() {
             let cache_dir = Config::cache_dir();
             if let Err(e) = std::fs::create_dir_all(&cache_dir) {
                 tracing::warn!("cannot create cache dir {}: {e}", cache_dir.display());
             }
-            match TradeClient::new(&cfg, cache_dir) {
-                Ok(c) => client = Some(Arc::new(c)),
+            let made = match &limiters {
+                Some(l) => TradeClient::with_limiters(&cfg, cache_dir, l.clone()),
+                None => TradeClient::new(&cfg, cache_dir),
+            };
+            match made {
+                Ok(c) => {
+                    limiters = Some(c.limiters().clone());
+                    client = Some(Arc::new(c));
+                }
                 Err(e) => {
                     let msg = format!("cannot create the trade client: {e}");
                     if tx.send(EngineStatus::Failed(msg)).await.is_err() {
@@ -1183,6 +1193,9 @@ async fn build_engines(
         }
         if new.endpoints != cfg.endpoints || new.user_agent() != cfg.user_agent() {
             client = None;
+        }
+        if new.endpoints.trade_api != cfg.endpoints.trade_api {
+            limiters = None;
         }
         cfg = new;
     }
