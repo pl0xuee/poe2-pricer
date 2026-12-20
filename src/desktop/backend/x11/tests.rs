@@ -353,6 +353,27 @@ async fn new_hotkeys_replace_the_old_ones() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Xvfb"]
+async fn hotkeys_are_released_when_nobody_listens() {
+    let x = Xvfb::start();
+    let bridge = x.bridge();
+    let client = x.client();
+    let (tx, rx) = mpsc::unbounded_channel();
+    bridge.start(tx).unwrap();
+    let game = client.window(GAME_CLASS, "Path of Exile 2");
+    client.activate(game);
+    until("game focus", || bridge.inner.state().game_focused).await;
+
+    // The daemon switched to the copy trigger and dropped the receiver.
+    drop(rx);
+    bridge.set(Mode::Off).await.unwrap();
+    sync(&bridge);
+    client.tap(&combo("Ctrl+D"));
+    assert!(client.gets_key_press(game, client.keymap.keycode(0x64).unwrap()));
+    assert!(bridge.inner.state().grabs.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Xvfb"]
 async fn copy_keystroke_reaches_the_focused_window() {
     let x = Xvfb::start();
     let bridge = x.bridge();

@@ -503,8 +503,12 @@ impl Inner {
         self.conn.flush().map_err(failed)
     }
 
-    /// Grab the keys [`wanted_keys`] asks for and release the others.
+    /// Grab the keys [`wanted_keys`] asks for and release the others. Nothing is grabbed once
+    /// the receiver of the hotkey commands is gone (the daemon switched to the copy trigger).
     fn sync_grabs(&self, st: &mut State) {
+        if st.tx.as_ref().is_some_and(|tx| tx.is_closed()) {
+            st.tx = None;
+        }
         let wanted =
             if st.tx.is_some() { wanted_keys(st.mode, st.game_focused, &st.hotkeys) } else { Vec::new() };
         let mut grabs = Vec::new();
@@ -643,8 +647,8 @@ impl Inner {
         let mut st = self.state();
         if let Some(cmd) = st.presses.release(keycode, time) {
             tracing::debug!(?cmd, "X11 hotkey");
-            if let Some(tx) = &st.tx {
-                let _ = tx.send(cmd);
+            if st.tx.as_ref().is_some_and(|tx| tx.send(cmd).is_err()) {
+                self.sync_grabs(&mut st);
             }
         }
     }
