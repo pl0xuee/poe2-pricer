@@ -1,7 +1,8 @@
-//! Showcase render for the README: four result cards side by side, one per value tier.
-//! Display-only, like smoke.rs: needs a Wayland compositor and `--cfg poe2_pricer_display_tests`.
-//! `POE2_PRICER_SMOKE_SHOTS=<dir>` saves `showcase.png`. Currency icons appear when they are in
-//! the icon cache (`crate::icons`).
+//! Showcase render for the README: four result cards side by side, one per value tier, with
+//! sample data (the currency card's trend is the Orb of Alchemy line of the poe.ninja test
+//! fixture). Display-only, like smoke.rs: needs a Wayland compositor and
+//! `--cfg poe2_pricer_display_tests`. `POE2_PRICER_SMOKE_SHOTS=<dir>` saves `showcase.png`.
+//! Currency icons appear when they are in the icon cache (`crate::icons`).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -89,8 +90,22 @@ fn listing(amount: f64, currency: &str, normalized: Option<Price>, minutes: u64)
         normalized,
         indexed: Some(ago(minutes)),
         account: String::new(),
-        seller_online: None,
+        seller_online: Some(OnlineState::Online),
         negotiable: false,
+    }
+}
+
+fn explicit(text: &str, stat_id: &str, tier: u32) -> ItemMod {
+    ItemMod {
+        source: ModSource::Explicit,
+        affix: None,
+        name: None,
+        tier: Some(tier),
+        text: text.into(),
+        values: vec![],
+        ranges: vec![],
+        stat_id: Some(stat_id.into()),
+        stat_value: None,
     }
 }
 
@@ -117,7 +132,9 @@ fn card(it: &Item, p: &QueryPlan, r: &PriceResult, details: bool) -> Rc<Card> {
     let c = Card::new(CardCallbacks {
         on_details: Box::new(|_| {}),
         on_open_url: Box::new(|_| {}),
+        on_open_search: Box::new(|_| {}),
         on_search: Box::new(|_, _| {}),
+        on_retry: Box::new(|| {}),
     });
     c.show_result(it, p, r);
     if details {
@@ -133,7 +150,7 @@ fn cards() -> Vec<Rc<Card>> {
     let mut uniq = item(Rarity::Unique, Some("Astramentis"), "Stellar Amulet", "Amulets");
     uniq.item_level = Some(82);
     uniq.corrupted = true;
-    let uniq_r = trade(
+    let mut uniq_r = trade(
         price(3.2, "divine"),
         price(2.9, "divine"),
         price(3.6, "divine"),
@@ -145,13 +162,19 @@ fn cards() -> Vec<Rc<Card>> {
             listing(3.6, "divine", None, 2900),
         ],
     );
+    uniq_r.equivalent = Some(price(480.0, "exalted"));
+    uniq_r.value_in_exalted = Some(480.0);
+    uniq_r.listings[1].seller_online = Some(OnlineState::Afk);
+    uniq_r.listings[2].negotiable = true;
+    uniq_r.listings[3].seller_online = Some(OnlineState::Offline);
     let uniq_p = plan(None, vec![]);
 
     // Worth keeping: a good rare ring, with the editor open.
     let mut rare = item(Rarity::Rare, Some("Doom Loop"), "Prismatic Ring", "Rings");
     rare.item_level = Some(81);
     rare.quality = Some(20);
-    let rare_r = trade(
+    rare.mods = vec![explicit("+24% to Chaos Resistance", "explicit.stat_3", 2)];
+    let mut rare_r = trade(
         price(18.0, "exalted"),
         price(15.0, "exalted"),
         price(24.0, "exalted"),
@@ -163,7 +186,12 @@ fn cards() -> Vec<Rc<Card>> {
             listing(24.0, "exalted", None, 1500),
         ],
     );
-    let rare_p = plan(
+    let widened = Note::Widened { dropped: "2 of 3 mods required".into() };
+    rare_r.notes = vec![widened.clone(), Note::OutliersDropped(1)];
+    rare_r.confidence = Confidence { level: ConfidenceLevel::Medium, reasons: vec![widened] };
+    rare_r.equivalent = Some(price(0.12, "divine"));
+    rare_r.value_in_exalted = Some(18.0);
+    let mut rare_p = plan(
         Some("Prismatic Ring"),
         vec![
             filter("pseudo.pseudo_total_life", "+68 to maximum Life", true, Some(61.0)),
@@ -173,44 +201,64 @@ fn cards() -> Vec<Rc<Card>> {
                 true,
                 Some(84.0),
             ),
-            filter("explicit.stat_3", "+24% to Chaos Resistance", false, None),
+            filter("explicit.stat_3", "+24% to Chaos Resistance", true, Some(20.0)),
         ],
     );
+    rare_p.rarity = Some(Rarity::Rare);
+    rare_p.category = Some("accessory.ring".into());
+    rare_p.item_level_min = Some(75);
+    rare_p.count_min = Some(2);
 
-    // Common: a decent magic belt.
-    let mut belt = item(Rarity::Magic, None, "Plate Belt of the Lynx", "Belts");
-    belt.item_level = Some(76);
-    let belt_r = trade(
-        price(2.5, "exalted"),
-        price(2.0, "exalted"),
-        price(3.0, "exalted"),
-        8,
-        vec![
-            listing(2.0, "exalted", None, 8),
-            listing(2.5, "exalted", None, 60),
-            listing(3.0, "exalted", None, 720),
+    // Common: a stack of currency priced from poe.ninja, with its 7-day trend.
+    let mut alch = item(Rarity::Currency, None, "Orb of Alchemy", "Stackable Currency");
+    alch.stack_size = Some((10, 0));
+    let each = price(0.64, "exalted");
+    let alch_r = PriceResult {
+        source: PriceSource::Ninja,
+        estimate: Some(each.clone()),
+        low: None,
+        high: None,
+        total_listed: None,
+        listings: vec![],
+        trade_url: None,
+        notes: vec![
+            Note::NinjaSource { overview: "Currency".into() },
+            Note::StackTotal { n: 10, price: price(6.4, "exalted") },
         ],
-    );
+        plan: None,
+        confidence: Confidence::default(),
+        equivalent: None,
+        value_in_exalted: Some(each.amount),
+        trend: Some(Trend {
+            change_pct: 259.1,
+            points: vec![None, None, None, Some(0.0), Some(56.18), Some(202.2), Some(259.1)],
+            volume: Some(274.8),
+        }),
+        data_age_s: None,
+    };
 
     // Vendor material: a plain normal item.
     let mut junk = item(Rarity::Normal, None, "Rusted Greathelm", "Helmets");
     junk.item_level = Some(45);
-    let junk_r = trade(
+    let mut junk_r = trade(
         price(0.2, "exalted"),
         price(0.1, "exalted"),
         price(0.3, "exalted"),
-        120,
+        3,
         vec![
             listing(1.0, "transmute", Some(price(0.1, "exalted")), 30),
             listing(0.2, "exalted", None, 240),
             listing(1.0, "aug", Some(price(0.3, "exalted")), 900),
         ],
     );
+    junk_r.notes = vec![Note::FewListings(3)];
+    junk_r.confidence = Confidence { level: ConfidenceLevel::Low, reasons: vec![Note::FewListings(3)] };
+    junk_r.value_in_exalted = Some(0.2);
 
     vec![
         card(&uniq, &uniq_p, &uniq_r, false),
         card(&rare, &rare_p, &rare_r, true),
-        card(&belt, &plan(None, vec![]), &belt_r, false),
+        card(&alch, &plan(None, vec![]), &alch_r, false),
         card(&junk, &plan(None, vec![]), &junk_r, false),
     ]
 }
