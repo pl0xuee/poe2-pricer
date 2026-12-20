@@ -226,11 +226,19 @@ struct FakePricer {
     searches: Arc<Mutex<Vec<String>>>,
     /// `fetch_icons` reports new icons.
     icons: bool,
+    /// League of every config applied without a rebuild.
+    applied: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakePricer {
     fn new(delay: Duration, mode: PriceMode) -> Self {
-        Self { delay, mode: Arc::new(Mutex::new(mode)), searches: Arc::default(), icons: false }
+        Self {
+            delay,
+            mode: Arc::new(Mutex::new(mode)),
+            searches: Arc::default(),
+            icons: false,
+            applied: Arc::default(),
+        }
     }
 }
 
@@ -351,6 +359,17 @@ impl Pricer for FakePricer {
     }
     fn fetch_icons(&self, _result: &PriceResult) -> impl Future<Output = bool> + Send {
         std::future::ready(self.icons)
+    }
+    /// Like the engine: other endpoints need a new one.
+    fn apply_config(&self, cfg: &Config) -> bool {
+        if cfg.endpoints != Config::default().endpoints {
+            return false;
+        }
+        self.applied.lock().unwrap().push(cfg.league.clone());
+        true
+    }
+    fn warm(&self) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
     }
 }
 
@@ -1181,9 +1200,14 @@ async fn status_reports_engine_game_and_rate_limit() {
 
 #[tokio::test(start_paused = true)]
 async fn apply_config_updates_the_ui_and_reloads_price_data() {
-    let (mut core, rx) = setup(Config::default(), None, PriceMode::Ok, 0);
-    let (tx, mut rebuild) = mpsc::unbounded_channel();
-    core = core.with_rebuild(tx);
+    let (tx, rx) = async_channel::unbounded();
+    let (rebuild_tx, mut rebuild) = mpsc::unbounded_channel();
+    let mut core = core(Config::default(), None, tx).with_rebuild(rebuild_tx);
+    let pricer = FakePricer::new(Duration::ZERO, PriceMode::Ok);
+    let applied = pricer.applied.clone();
+    core.on_engine(EngineStatus::Ready(pricer));
+    drain(&rx);
+    applied.lock().unwrap().clear();
 
     let mut cfg = Config::default();
     cfg.overlay_timeout_s += 5;
@@ -1195,10 +1219,21 @@ async fn apply_config_updates_the_ui_and_reloads_price_data() {
     // Only the UI reads that one.
     assert!(rebuild.try_recv().is_err());
 
+    // The engine takes a league change itself.
     cfg.league = "Hardcore".into();
     core.handle_request(UiRequest::ApplyConfig(Box::new(cfg.clone()))).await;
     assert!(drain(&rx).is_empty());
-    assert_eq!(rebuild.try_recv().unwrap().league, "Hardcore");
+    assert!(rebuild.try_recv().is_err());
+    assert_eq!(*applied.lock().unwrap(), ["Hardcore"]);
+
+    // Other endpoints need a new engine, and so does every change until it is ready.
+    cfg.endpoints.trade_api = "https://trade.example/api".into();
+    core.handle_request(UiRequest::ApplyConfig(Box::new(cfg.clone()))).await;
+    assert_eq!(rebuild.try_recv().unwrap().endpoints, cfg.endpoints);
+    cfg.league = "Standard".into();
+    core.handle_request(UiRequest::ApplyConfig(Box::new(cfg.clone()))).await;
+    assert_eq!(rebuild.try_recv().unwrap().league, "Standard");
+    assert_eq!(*applied.lock().unwrap(), ["Hardcore"]);
     assert_eq!(core.cfg, cfg);
     // The old engine keeps pricing until the new one is ready.
     core.handle_request(UiRequest::CheckText { text: ITEM_TEXT.into(), origin: Origin::Window }).await;

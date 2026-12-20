@@ -102,6 +102,10 @@ pub(crate) trait Pricer: Send + Sync + 'static {
     /// Download the currency icons `result` shows that are not cached yet; true when any
     /// arrived.
     fn fetch_icons(&self, result: &PriceResult) -> impl Future<Output = bool> + Send;
+    /// Use the price settings of `cfg` without a rebuild; false when it needs a new engine.
+    fn apply_config(&self, cfg: &Config) -> bool;
+    /// Load what the first check would otherwise wait for.
+    fn warm(&self) -> impl Future<Output = ()> + Send;
 }
 
 impl Pricer for Engine {
@@ -122,6 +126,12 @@ impl Pricer for Engine {
     }
     fn league(&self) -> String {
         Engine::league(self)
+    }
+    fn apply_config(&self, cfg: &Config) -> bool {
+        Engine::apply_config(self, cfg)
+    }
+    async fn warm(&self) {
+        Engine::warm(self).await
     }
     async fn fetch_icons(&self, result: &PriceResult) -> bool {
         let Some(store) = crate::icons::global() else { return false };
@@ -304,6 +314,8 @@ pub(crate) struct Core<P: Pricer> {
     reported_league: Option<String>,
     /// Asks the engine builder for an engine built from a new config.
     rebuild: Option<mpsc::UnboundedSender<Config>>,
+    /// A new engine was asked for and has not arrived yet.
+    rebuilding: bool,
     /// Commands from a hotkey source the daemon runs itself (X11 grabs).
     hotkey_rx: Option<mpsc::UnboundedReceiver<Command>>,
     /// Clipboard texts, in the "copy" trigger mode.
@@ -365,6 +377,7 @@ impl<P: Pricer> Core<P> {
             rate_limited_until: None,
             reported_league: None,
             rebuild: None,
+            rebuilding: false,
             hotkey_rx: None,
             copies_rx: None,
             own_copies: None,
@@ -484,7 +497,12 @@ impl<P: Pricer> Core<P> {
         match st {
             EngineStatus::Ready(p) => {
                 tracing::info!("price engine ready");
-                self.pricer = PricerState::Ready(Arc::new(p));
+                let p = Arc::new(p);
+                // Settings applied while it was built. When it can't take them, the engine
+                // built from them is still to come.
+                self.rebuilding = !p.apply_config(&self.cfg);
+                self.pricer = PricerState::Ready(p.clone());
+                tokio::spawn(async move { p.warm().await });
             }
             EngineStatus::Failed(msg) => {
                 // A rebuild that fails keeps the engine that works.
@@ -953,9 +971,9 @@ impl<P: Pricer> Core<P> {
         }
     }
 
-    /// Use a new config: tell the UI what it reads, rebuild the engine when price settings
-    /// changed (the old engine keeps working until the new one is ready), switch the trigger
-    /// when its mode changed and check the hotkey binds again.
+    /// Use a new config: tell the UI what it reads, give changed price settings to the engine
+    /// (or rebuild it when it can't take them; the old engine keeps working until the new one
+    /// is ready), switch the trigger when its mode changed and check the hotkey binds again.
     fn apply_config(&mut self, cfg: Config) {
         let old = std::mem::replace(&mut self.cfg, cfg);
         if let Some(desktop) = self.backend.as_ref().map(|b| b.desktop)
@@ -968,11 +986,15 @@ impl<P: Pricer> Core<P> {
         if UiConfig::from(&old) != ui {
             self.send(UiEvent::Config(ui));
         }
-        if engine_settings(&old) != engine_settings(&self.cfg)
-            && let Some(tx) = &self.rebuild
-        {
-            tracing::info!("price settings changed; reloading price data");
-            let _ = tx.send(self.cfg.clone());
+        if engine_settings(&old) != engine_settings(&self.cfg) {
+            // While a rebuild is under way, the engine it brings must get these settings too.
+            let applied = !self.rebuilding
+                && matches!(&self.pricer, PricerState::Ready(p) if p.apply_config(&self.cfg));
+            if !applied && let Some(tx) = &self.rebuild {
+                tracing::info!("price settings changed; reloading price data");
+                let _ = tx.send(self.cfg.clone());
+                self.rebuilding = true;
+            }
         }
         self.hotkeys = None;
         self.send_status();
