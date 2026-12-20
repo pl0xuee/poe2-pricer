@@ -21,9 +21,10 @@
 //!   even count, the cheapest when fewer than 3 remain), low/high = their min/max. The dropped
 //!   listings stay in `listings` and a note says so.
 //! - Confidence ([`confidence`]) comes from the notes: few listings or sellers, low poe.ninja
-//!   volume or many unconvertible prices make it low; a widened or partial match, dropped
-//!   outliers, a wide price spread, unrecognised mods or old data make it medium, two of
-//!   those low.
+//!   volume or many unconvertible prices make it low; a widened search, fewer required mods
+//!   than the default N−1, dropped outliers, a wide price spread (in the middle half of the
+//!   prices), unrecognised mods or old data make it medium, two of those low. A trade result
+//!   without an estimate is low.
 //! - Identical searches (same league and body) within 5 min are served from memory. A failed
 //!   fetch keeps the search response cached, so a retry only redoes the fetch.
 //! - A price check never waits for a refresh: an "auto" league is re-resolved by a background
@@ -114,8 +115,7 @@ pub const TWO_OUTLIER_SAMPLE: usize = 8;
 pub const CLUSTER_FACTOR: f64 = 1.15;
 /// An estimate from fewer listings (or sellers) than this has low confidence.
 pub const FEW_LISTINGS: usize = 5;
-/// The dearest listing in the estimate costing more than this many times the cheapest is a
-/// wide spread.
+/// The middle half of the estimate's prices spanning more than this factor is a wide spread.
 pub const WIDE_SPREAD: f64 = 3.0;
 /// More than this share of listings without a rate makes the estimate unreliable.
 pub const PARTIAL_RATES_SHARE: f64 = 0.3;
@@ -323,23 +323,32 @@ impl Engine {
     /// Use the settings of `cfg` from the next check on: display currency, divine threshold,
     /// roll tolerance, listing status, collapse, league and the rest of the config. Returns
     /// false, changing nothing, when `cfg` needs a new engine (other endpoints or contact).
+    /// Switching to another fixed league reloads the trade data tables like a league change
+    /// found by the background task (at most once per [`CTX_REFRESH_MIN`]).
     pub fn apply_config(&self, cfg: &Config) -> bool {
         let mut current = write(&self.inner.cfg);
         if cfg.endpoints != current.endpoints || cfg.user_agent() != current.user_agent() {
             return false;
         }
+        let mut switched = false;
         if cfg.league.trim() != current.league.trim() {
             let mut st = write(&self.inner.league);
             st.auto = is_auto_league(&cfg.league);
             if st.auto {
                 st.checked = None;
             } else {
-                self.inner.switch_league(&mut st, cfg.league.trim().to_string());
+                let league = cfg.league.trim();
+                switched = st.id != league;
+                self.inner.switch_league(&mut st, league.to_string());
                 st.notes.clear();
             }
             self.inner.league_wake.notify_one();
         }
         *current = cfg.clone();
+        drop(current);
+        if switched {
+            self.inner.refresh_ctx();
+        }
         true
     }
 
@@ -529,7 +538,7 @@ impl Engine {
                     total_listed: None,
                     listings: Vec::new(),
                     trade_url: Some(self.inner.client.site_url_for_query(&used.league, &body)),
-                    confidence: confidence(&notes, 0),
+                    confidence: no_estimate(&notes),
                     notes,
                     plan: Some(used),
                     equivalent: None,
@@ -568,7 +577,7 @@ impl Engine {
             }
         };
         if !fetched.is_empty() {
-            notes.extend(partial_match(&used));
+            notes.extend(partial_match(plan, &used));
         }
         // Rates that are already loaded still give the equivalent and the value in exalted.
         let rates = if needs_rates(&fetched, cfg) || rates.is_finished() {
@@ -580,6 +589,8 @@ impl Engine {
             RateTable::empty()
         };
         let priced = build_listings(&fetched, &rates, cfg, &mut notes);
+        let confidence =
+            if priced.estimate.is_some() { confidence(&notes, priced.priced) } else { no_estimate(&notes) };
 
         Ok(PriceResult {
             source: PriceSource::Trade,
@@ -589,7 +600,7 @@ impl Engine {
             total_listed: Some(search.total),
             listings: priced.listings,
             trade_url: Some(self.inner.client.site_url(&used.league, &search.id)),
-            confidence: confidence(&notes, priced.priced),
+            confidence,
             notes,
             plan: Some(used),
             equivalent: priced.equivalent,
@@ -785,11 +796,24 @@ fn unrecognised(item: &Item) -> Vec<String> {
         .collect()
 }
 
-/// A note when the plan's count group needs fewer matches than it has enabled mod filters.
-fn partial_match(plan: &QueryPlan) -> Option<Note> {
-    let required = plan.count_min?;
+/// Mod matches the search sends as required, and the number of enabled mod filters; None for
+/// an "and" group. Clamped like [`query::to_search_json`].
+fn required_mods(plan: &QueryPlan) -> Option<(u32, u32)> {
     let enabled = plan.filters.iter().filter(|f| f.enabled && !f.is_property()).count() as u32;
-    (required < enabled).then_some(Note::PartialMatch { required, enabled })
+    let required = plan.count_min.filter(|_| enabled > 0)?;
+    Some((required.clamp(1, enabled), enabled))
+}
+
+/// A note when the requested plan needs fewer mod matches than the default
+/// ([`query::default_count`], N−1 of N). It describes the search that ran (`used`, after any
+/// widening); widening alone is reported by its own note.
+fn partial_match(requested: &QueryPlan, used: &QueryPlan) -> Option<Note> {
+    let (required, enabled) = required_mods(requested)?;
+    if required >= query::default_count(&requested.filters).unwrap_or(enabled) {
+        return None;
+    }
+    let (required, enabled) = required_mods(used)?;
+    Some(Note::PartialMatch { required, enabled })
 }
 
 /// Whether converting these listings for display needs exchange rates: always, unless the
@@ -875,6 +899,11 @@ pub fn confidence(notes: &[Note], priced: usize) -> Confidence {
         _ => ConfidenceLevel::Low,
     };
     Confidence { level, reasons }
+}
+
+/// Confidence of a trade result without an estimate: always low.
+fn no_estimate(notes: &[Note]) -> Confidence {
+    Confidence { level: ConfidenceLevel::Low, ..confidence(notes, 0) }
 }
 
 /// A trade API/HTTP error whose message is about the league (unknown or ended league).
@@ -999,6 +1028,13 @@ fn median(sorted: &[f64]) -> f64 {
     }
 }
 
+/// Whether the middle half of `sorted` prices (lower to upper quartile) spans more than
+/// [`WIDE_SPREAD`]. The cheapest and dearest listings alone do not make a wide spread.
+fn wide_spread(sorted: &[f64]) -> bool {
+    let n = sorted.len();
+    n > 0 && sorted[3 * (n - 1) / 4] > WIDE_SPREAD * sorted[(n - 1) / 4]
+}
+
 /// Listings and price summary for a fetch result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PricedListings {
@@ -1036,7 +1072,8 @@ pub fn build_listings(
                 return None;
             }
             let account = r.listing.account.as_ref();
-            // The trade site sends `online` (an object) only for sellers who are online.
+            // Captured listings of online sellers have `online: {"league": ...}`; what the trade
+            // site sends for offline or AFK sellers has not been captured.
             let online = account.and_then(|a| a.online.as_ref()).is_some_and(serde_json::Value::is_object);
             Some(Listing {
                 price: Price { amount, currency: currency.to_string() },
@@ -1125,7 +1162,8 @@ pub fn build_listings(
         if !sellers.is_empty() && sellers.len() < e.used && sellers.len() < FEW_LISTINGS {
             notes.push(Note::FewSellers(sellers.len() as u32));
         }
-        if e.used >= 2 && e.high > WIDE_SPREAD * e.low {
+        let prices: Vec<f64> = used.iter().filter_map(|l| l.normalized.as_ref().map(|p| p.amount)).collect();
+        if wide_spread(&prices) {
             notes.push(Note::WideSpread);
         }
     }
@@ -1214,6 +1252,23 @@ mod tests {
         assert_eq!(level(&[Note::WideSpread, Note::OutliersDropped(1)], 10), ConfidenceLevel::Low);
         let c = confidence(&[Note::PerUnit, Note::LowVolume], 0);
         assert_eq!(c.reasons, vec![Note::LowVolume]);
+    }
+
+    #[test]
+    fn wide_spread_looks_at_the_middle_half() {
+        assert!(!wide_spread(&[]));
+        assert!(!wide_spread(&[1.0, 100.0]));
+        assert!(!wide_spread(&[1.0, 10.0, 11.0, 12.0, 100.0]));
+        assert!(wide_spread(&[1.0, 2.0, 7.0, 8.0, 9.0]));
+        assert!(!wide_spread(&[1.0, 2.0, 6.0, 6.0, 9.0]));
+    }
+
+    #[test]
+    fn no_estimate_is_low_confidence() {
+        let c = no_estimate(&[Note::PerUnit]);
+        assert_eq!((c.level, c.reasons), (ConfidenceLevel::Low, vec![]));
+        let c = no_estimate(&[Note::WideSpread]);
+        assert_eq!((c.level, c.reasons), (ConfidenceLevel::Low, vec![Note::WideSpread]));
     }
 
     #[test]

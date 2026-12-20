@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use poe2_pricer::config::Config;
-use poe2_pricer::model::{ErrorKind, Note, PriceResult, PriceSource};
+use poe2_pricer::model::{ConfidenceLevel, ErrorKind, Note, PriceResult, PriceSource};
 use poe2_pricer::pricing::query::to_search_json;
 use poe2_pricer::pricing::{Engine, PriceError};
 use poe2_pricer::trade::{TradeClient, TradeError};
@@ -270,6 +270,8 @@ async fn zero_results_widen_once() {
         "{:?}",
         texts(&r.notes)
     );
+    // The widened mod count is part of the widening note.
+    assert!(!r.notes.iter().any(|n| matches!(n, Note::PartialMatch { .. })), "{:?}", texts(&r.notes));
     assert!(r.estimate.is_some());
 }
 
@@ -289,6 +291,7 @@ async fn zero_results_after_widening_is_an_empty_result() {
     mount_fetch(&server, 0).await;
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!((r.total_listed, r.estimate.clone(), r.listings.len()), (Some(0), None, 0));
+    assert_eq!(r.confidence.level, ConfidenceLevel::Low);
     assert_eq!(
         r.trade_url.as_deref(),
         Some(format!("{}/trade2/search/poe2/{LEAGUE_PATH}/nothing", server.uri()).as_str())
@@ -315,6 +318,7 @@ async fn api_error_gives_ok_with_a_query_link() {
         "{:?}",
         texts(&r.notes)
     );
+    assert_eq!(r.confidence.level, ConfidenceLevel::Low);
     let url = r.trade_url.unwrap();
     let expected = e.trade_client().site_url_for_query(LEAGUE, &to_search_json(&plan));
     assert_eq!(url, expected);
@@ -560,6 +564,69 @@ async fn twenty_or_more_matches_fetch_a_second_batch() {
     assert_eq!(r.listings.len(), 6);
 }
 
+/// A fetch response of synthetic exalted listings, each from its own seller.
+fn synthetic_fetch(prices: &[f64]) -> String {
+    let result: Vec<serde_json::Value> = prices
+        .iter()
+        .enumerate()
+        .map(|(i, amount)| {
+            json!({
+                "id": format!("synthetic{i}"),
+                "listing": {
+                    "indexed": "2026-12-14T10:00:00Z",
+                    "price": {"type": "~price", "amount": amount, "currency": "exalted"},
+                    "account": {"name": format!("Synthetic{i}#0000")}
+                },
+                "item": {}
+            })
+        })
+        .collect();
+    json!({ "result": result }).to_string()
+}
+
+#[tokio::test]
+async fn default_rare_plan_with_many_listings_is_not_low_confidence() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("high_damage_rare_item")).unwrap();
+    let plan = e.plan(&item);
+    // The default plan requires N−1 of its N mod filters.
+    assert!(plan.count_min.is_some(), "{plan:?}");
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetches(&server, 1, synthetic_fetch(&[2.0, 2.0, 3.0, 3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 6.0])).await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert_eq!(r.listings.len(), 13);
+    assert!(!r.notes.iter().any(|n| matches!(n, Note::PartialMatch { .. })), "{:?}", texts(&r.notes));
+    assert_ne!(r.confidence.level, ConfidenceLevel::Low, "{:?}", texts(&r.notes));
+}
+
+#[tokio::test]
+async fn fewer_required_mods_than_the_default_are_noted() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let item = e.parse(&fixture_text("high_damage_rare_item")).unwrap();
+    let mut plan = e.plan(&item);
+    let enabled = plan.filters.iter().filter(|f| f.enabled && !f.is_property()).count() as u32;
+    // Sent as "at least 1".
+    plan.count_min = Some(0);
+    plan.edited = true;
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .and(body_json(to_search_json(&plan)))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_fetch(&server, 1).await;
+    let r = e.price(&item, &plan).await.unwrap();
+    assert!(r.notes.contains(&Note::PartialMatch { required: 1, enabled }), "{:?}", texts(&r.notes));
+}
+
 #[tokio::test]
 async fn fewer_than_twenty_matches_fetch_once() {
     let server = server().await;
@@ -610,6 +677,32 @@ async fn a_slow_check_times_out() {
     assert!(matches!(err, PriceError::Trade(TradeError::Timeout)), "{err:?}");
     assert_eq!(err.kind(), ErrorKind::Timeout);
     assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn a_rate_limit_wait_longer_than_the_time_left_is_a_rate_limit() {
+    let server = server().await;
+    let (e, _d) = engine(&server, config(&server.uri())).await;
+    let e = e.with_price_timeout(Duration::from_secs(2));
+    let item = e.parse(&fixture_text("rare_item")).unwrap();
+    Mock::given(method("POST"))
+        .and(path(search_path()))
+        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
+        .expect(3)
+        .mount(&server)
+        .await;
+    // The built-in search rules allow 3 searches per 10 s; the check's search would wait ~10 s.
+    for _ in 0..3 {
+        e.trade_client().search(LEAGUE, &json!({"query": {}})).await.unwrap();
+    }
+    let start = Instant::now();
+    match e.price(&item, &e.plan(&item)).await {
+        Err(PriceError::Trade(TradeError::RateLimited { retry_after_s })) => {
+            assert!((9..=10).contains(&retry_after_s), "{retry_after_s}")
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
 }
 
 #[tokio::test]
@@ -691,32 +784,6 @@ async fn listings_in_the_display_currency_do_not_wait_for_rates() {
 }
 
 #[tokio::test]
-async fn a_rate_limit_wait_longer_than_the_time_left_is_a_rate_limit() {
-    let server = server().await;
-    let (e, _d) = engine(&server, config(&server.uri())).await;
-    let e = e.with_price_timeout(Duration::from_secs(2));
-    let item = e.parse(&fixture_text("rare_item")).unwrap();
-    Mock::given(method("POST"))
-        .and(path(search_path()))
-        .respond_with(json_resp(200, read("tests/data/trade_search_response.json")))
-        .expect(3)
-        .mount(&server)
-        .await;
-    // The built-in search rules allow 3 searches per 10 s; the check's search would wait ~10 s.
-    for _ in 0..3 {
-        e.trade_client().search(LEAGUE, &json!({"query": {}})).await.unwrap();
-    }
-    let start = Instant::now();
-    match e.price(&item, &e.plan(&item)).await {
-        Err(PriceError::Trade(TradeError::RateLimited { retry_after_s })) => {
-            assert!((9..=10).contains(&retry_after_s), "{retry_after_s}")
-        }
-        other => panic!("unexpected {other:?}"),
-    }
-    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
-}
-
-#[tokio::test]
 async fn config_change_keeps_poe_ninja_for_an_unedited_plan() {
     let server = server().await;
     Mock::given(method("POST")).respond_with(ResponseTemplate::new(500)).expect(0).mount(&server).await;
@@ -769,6 +836,37 @@ async fn rate_limit_while_loading_tables_downcasts() {
     match err.downcast_ref::<TradeError>() {
         Some(TradeError::RateLimited { retry_after_s }) => assert_eq!(*retry_after_s, 12),
         other => panic!("unexpected {other:?} ({err:#})"),
+    }
+}
+
+#[tokio::test]
+async fn switching_to_another_fixed_league_reloads_old_tables() {
+    let server = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cfg = config(&server.uri());
+    drop(Engine::new_with_cache_dir(cfg.clone(), cache.clone()).await.unwrap());
+    let two_hours_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+    for name in std::fs::read_dir(&cache).unwrap() {
+        let p = name.unwrap().path();
+        if p.is_file() {
+            std::fs::File::options().append(true).open(&p).unwrap().set_modified(two_hours_ago).unwrap();
+        }
+    }
+    let stats_requests = || async {
+        let reqs = server.received_requests().await.unwrap();
+        reqs.iter().filter(|r| r.url.path() == "/api/trade2/data/stats").count()
+    };
+    let e = Engine::new_with_cache_dir(cfg.clone(), cache).await.unwrap();
+    assert_eq!(stats_requests().await, 1);
+    let mut standard = cfg;
+    standard.league = "Standard".into();
+    assert!(e.apply_config(&standard));
+    assert_eq!(e.league(), "Standard");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while stats_requests().await < 2 {
+        assert!(Instant::now() < deadline, "data/stats was not reloaded");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 

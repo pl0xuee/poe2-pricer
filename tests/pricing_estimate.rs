@@ -253,11 +253,28 @@ fn few_sellers_and_wide_spread_are_noted() {
     assert_eq!(confidence(&notes, 6).level, ConfidenceLevel::Low);
 
     let fetched: Vec<FetchResult> =
-        [10.0, 11.0, 12.0, 13.0, 40.0].iter().map(|a| listing(*a, "exalted")).collect();
+        [10.0, 11.0, 35.0, 40.0, 45.0].iter().map(|a| listing(*a, "exalted")).collect();
     let mut notes = Vec::new();
     build_listings(&fetched, &rates(), &Config::default(), &mut notes);
     assert_eq!(texts(&notes), vec!["listed prices vary widely".to_string()]);
     assert_eq!(confidence(&notes, 5).level, ConfidenceLevel::Medium);
+
+    // One dear listing above a tight middle is not a wide spread.
+    let fetched: Vec<FetchResult> =
+        [10.0, 11.0, 12.0, 13.0, 40.0].iter().map(|a| listing(*a, "exalted")).collect();
+    let mut notes = Vec::new();
+    build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(notes, vec![]);
+}
+
+#[test]
+fn twenty_evenly_spread_listings_are_high_confidence() {
+    // 1.5 to 5.3 ex: the dearest is over 3 × the cheapest, the middle half (2.3 to 4.3) is not.
+    let fetched: Vec<FetchResult> = (0..20).map(|i| listing(1.5 + f64::from(i) * 0.2, "exalted")).collect();
+    let mut notes = Vec::new();
+    let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(notes, vec![]);
+    assert_eq!(confidence(&notes, p.priced).level, ConfidenceLevel::High);
 }
 
 #[test]

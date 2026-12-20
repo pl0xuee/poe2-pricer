@@ -69,7 +69,8 @@ pub struct ListingAccount {
     pub name: String,
     #[serde(rename = "lastCharacterName", default)]
     pub last_character_name: Option<String>,
-    /// Present (an object naming the league) when the seller is online.
+    /// An object naming the league in captured listings of online sellers; what offline or
+    /// AFK sellers get has not been captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub online: Option<serde_json::Value>,
 }
