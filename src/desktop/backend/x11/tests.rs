@@ -51,6 +51,49 @@ fn keycodes_from_the_mapping() {
 }
 
 #[test]
+fn keycodes_prefer_the_first_layout_group() {
+    // Layouts "us,de": keycode 29 is [y, Y, z, Z], keycode 52 is [z, Z, y, Y].
+    let (y, upper_y, z, upper_z) = (0x79, 0x59, 0x7a, 0x5a);
+    let mut keysyms = vec![0; 4 * (52 - 8 + 1)];
+    keysyms[4 * (29 - 8)..4 * (29 - 8) + 4].copy_from_slice(&[y, upper_y, z, upper_z]);
+    keysyms[4 * (52 - 8)..].copy_from_slice(&[z, upper_z, y, upper_y]);
+    let map = Keymap { min_keycode: 8, per_keycode: 4, keysyms };
+    assert_eq!(map.keycode(z), Some(52));
+    assert_eq!(map.keycode(y), Some(29));
+    // Only in the second group: still found.
+    let map = Keymap { min_keycode: 8, per_keycode: 4, keysyms: vec![0x61, 0x41, 0x7f0, 0x7d0] };
+    assert_eq!(map.keycode(0x7f0), Some(8));
+}
+
+#[test]
+fn a_held_hotkey_fires_once() {
+    let check = || Command::Check { forward: None };
+    // Detectable auto-repeat: more presses, one release.
+    let mut p = Presses { detectable_repeat: true, ..Presses::default() };
+    p.press(40, 2000, check());
+    p.press(40, 2600, check());
+    p.press(40, 2640, check());
+    assert_eq!(p.release(40, 2700), Some(check()));
+    // Two quick taps are two presses.
+    p.press(40, 2700, check());
+    assert_eq!(p.release(40, 2710), Some(check()));
+
+    // Without it: release + press pairs with the same time.
+    let mut p = Presses::default();
+    p.press(40, 3000, check());
+    assert_eq!(p.release(40, 3600), Some(check()));
+    p.press(40, 3600, check());
+    assert_eq!(p.release(40, 3640), None);
+    p.press(40, 3640, check());
+    assert_eq!(p.release(40, 3900), None);
+    // A real second press.
+    p.press(40, 4200, check());
+    assert_eq!(p.release(40, 4300), Some(check()));
+    // A key that is not down.
+    assert_eq!(p.release(41, 4400), None);
+}
+
+#[test]
 fn grabs_follow_focus_and_mode() {
     let hotkeys = Hotkeys { check: Some(combo("Ctrl+D")), details: Some(combo("Ctrl+Alt+D")) };
     let keys = |mode, focused| -> Vec<String> {
@@ -187,6 +230,19 @@ impl Client {
         self.conn.set_input_focus(InputFocus::POINTER_ROOT, w, CURRENT_TIME).unwrap().check().unwrap();
     }
 
+    /// Does `w` get a press of `keycode` soon?
+    fn gets_key_press(&self, w: Window, keycode: u8) -> bool {
+        let end = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < end {
+            match self.conn.poll_for_event().unwrap() {
+                Some(Event::KeyPress(e)) if e.event == w && e.detail == keycode => return true,
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        false
+    }
+
     /// Tap `combo` through XTEST.
     fn tap(&self, combo: &KeyCombo) {
         let code = |sym| self.keymap.keycode(sym).unwrap();
@@ -269,6 +325,34 @@ async fn focus_and_hotkeys() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Xvfb"]
+async fn new_hotkeys_replace_the_old_ones() {
+    let x = Xvfb::start();
+    let bridge = x.bridge();
+    let client = x.client();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    bridge.start(tx).unwrap();
+    let game = client.window(GAME_CLASS, "Path of Exile 2");
+    client.activate(game);
+    until("game focus", || bridge.inner.state().game_focused).await;
+
+    let cfg = Config { hotkey_check: "F5".into(), ..Config::default() };
+    bridge.reconfigure(&cfg).await.unwrap();
+    sync(&bridge);
+    client.tap(&combo("F5"));
+    assert_eq!(next(&mut rx).await, Some(Command::Check { forward: None }));
+    // The old hotkey reaches the game again.
+    client.tap(&combo("Ctrl+D"));
+    assert_eq!(next(&mut rx).await, None);
+    assert!(client.gets_key_press(game, client.keymap.keycode(0x64).unwrap()));
+
+    // Another game window match: the same window is no longer the game.
+    let cfg = Config { game_window_class: "other".into(), game_window_title: String::new(), ..cfg };
+    bridge.reconfigure(&cfg).await.unwrap();
+    assert!(!bridge.inner.state().game_focused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Xvfb"]
 async fn copy_keystroke_reaches_the_focused_window() {
     let x = Xvfb::start();
     let bridge = x.bridge();
@@ -338,6 +422,62 @@ async fn clipboard_between_clients() {
 
     theirs.clear().await.unwrap();
     assert_eq!(ours.content().await.unwrap(), ClipContent::Empty);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Xvfb"]
+async fn clipboard_without_text_is_other() {
+    let x = Xvfb::start();
+    let bridge = x.bridge();
+    // An owner that refuses every target, as one holding only an image does for text.
+    let client = x.client();
+    let owner = client.window(b"viewer\0Viewer\0", "picture");
+    let clipboard = client.atom("CLIPBOARD");
+    client.conn.set_selection_owner(owner, clipboard, CURRENT_TIME).unwrap().check().unwrap();
+    std::thread::spawn(move || {
+        while let Ok(event) = client.conn.wait_for_event() {
+            if let Event::SelectionRequest(e) = event {
+                let refused = SelectionNotifyEvent {
+                    response_type: SELECTION_NOTIFY_EVENT,
+                    sequence: 0,
+                    time: e.time,
+                    requestor: e.requestor,
+                    selection: e.selection,
+                    target: e.target,
+                    property: NONE,
+                };
+                client.conn.send_event(false, e.requestor, EventMask::NO_EVENT, refused).unwrap();
+                client.conn.flush().unwrap();
+            }
+        }
+    });
+    assert_eq!(bridge.content().await.unwrap(), ClipContent::Other);
+    assert_eq!(bridge.read().await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Xvfb"]
+async fn our_clipboard_lists_its_targets() {
+    let x = Xvfb::start();
+    let bridge = x.bridge();
+    bridge.write("Item Class: Rings\n".into()).await.unwrap();
+
+    let client = x.client();
+    let requestor = client.window(b"reader\0Reader\0", "reader");
+    let (clipboard, targets, prop) = (client.atom("CLIPBOARD"), client.atom("TARGETS"), client.atom("OUT"));
+    client.conn.convert_selection(requestor, clipboard, targets, prop, CURRENT_TIME).unwrap();
+    client.conn.flush().unwrap();
+    let notify = loop {
+        if let Event::SelectionNotify(e) = client.conn.wait_for_event().unwrap() {
+            break e;
+        }
+    };
+    assert_eq!((notify.target, notify.property), (targets, prop));
+    let reply =
+        client.conn.get_property(true, requestor, prop, AtomEnum::ATOM, 0, 64).unwrap().reply().unwrap();
+    let got: Vec<Atom> = reply.value32().unwrap().collect();
+    let want = [targets, client.atom("UTF8_STRING"), client.atom("text/plain;charset=utf-8")];
+    assert_eq!(got, want);
 }
 
 #[tokio::test(flavor = "multi_thread")]

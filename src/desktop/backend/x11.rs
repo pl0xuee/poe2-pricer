@@ -98,13 +98,17 @@ impl Keymap {
         Ok(Keymap { min_keycode: min, per_keycode: reply.keysyms_per_keycode, keysyms: reply.keysyms })
     }
 
-    /// The first keycode that produces `keysym`.
+    /// The keycode that produces `keysym`: preferably one whose first layout group has it (the
+    /// first two keysyms of a row), else any.
     fn keycode(&self, keysym: u32) -> Option<u8> {
         let per = usize::from(self.per_keycode);
         if per == 0 {
             return None;
         }
-        let i = self.keysyms.chunks(per).position(|syms| syms.contains(&keysym))?;
+        let rows = || self.keysyms.chunks(per);
+        let i = rows()
+            .position(|syms| syms.iter().take(2).any(|&s| s == keysym))
+            .or_else(|| rows().position(|syms| syms.contains(&keysym)))?;
         u8::try_from(usize::from(self.min_keycode) + i).ok()
     }
 }
@@ -212,6 +216,40 @@ impl Grab {
     }
 }
 
+/// Without detectable auto-repeat a held key repeats as a release and a press with the same
+/// time; a press this close (ms) after the release of the same key is taken as one of those.
+const REPEAT_GAP: u32 = 5;
+
+/// Grabbed keys that are down. Their commands go out on release.
+#[derive(Debug, Default)]
+struct Presses {
+    /// The server sends no release while a key repeats (XKB detectable auto-repeat).
+    detectable_repeat: bool,
+    /// Keycode and command; None for an auto-repeat press, which sends nothing.
+    down: Vec<(u8, Option<Command>)>,
+    /// Keycode and time of the last release.
+    last_release: Option<(u8, u32)>,
+}
+
+impl Presses {
+    /// `cmd` is what the grab for this key sends.
+    fn press(&mut self, keycode: u8, time: u32, cmd: Command) {
+        if self.down.iter().any(|(k, _)| *k == keycode) {
+            return; // auto-repeat without releases
+        }
+        let repeat = !self.detectable_repeat
+            && self.last_release.is_some_and(|(k, t)| k == keycode && time.wrapping_sub(t) <= REPEAT_GAP);
+        self.down.push((keycode, (!repeat).then_some(cmd)));
+    }
+
+    /// The command to send for this release, if any.
+    fn release(&mut self, keycode: u8, time: u32) -> Option<Command> {
+        let i = self.down.iter().position(|(k, _)| *k == keycode)?;
+        self.last_release = Some((keycode, time));
+        self.down.remove(i).1
+    }
+}
+
 /// A change of the `CLIPBOARD` owner.
 #[derive(Debug, Clone, Copy, Default)]
 struct OwnerChange {
@@ -220,6 +258,8 @@ struct OwnerChange {
 }
 
 struct State {
+    /// For the game window match and the hotkeys.
+    cfg: Config,
     hotkeys: Hotkeys,
     /// Set by [`HotkeySource::start`]; no keys are grabbed before.
     tx: Option<mpsc::UnboundedSender<Command>>,
@@ -228,8 +268,7 @@ struct State {
     game_focused: bool,
     keymap: Keymap,
     grabs: Vec<Grab>,
-    /// Grabbed keys that are down, with what they send when released.
-    pressed: Vec<(u8, Command)>,
+    presses: Presses,
     /// The text we own the `CLIPBOARD` selection with.
     owned: Option<Arc<[u8]>>,
     /// A read waiting for its `SelectionNotify`: the target asked for, and where the answer
@@ -246,7 +285,6 @@ struct Inner {
     window: Window,
     xwayland: bool,
     randr: bool,
-    cfg: Config,
     state: Mutex<State>,
     /// One selection read at a time (they share the transfer property).
     read_lock: Mutex<()>,
@@ -334,7 +372,7 @@ impl X11Bridge {
                     )
                     .ok()
                     .and_then(|c| c.reply().ok())
-                    .is_some();
+                    .is_some_and(|r| r.value.contains(repeat));
         if !detectable {
             tracing::warn!("XKB detectable auto-repeat is not available; holding a hotkey repeats it");
         }
@@ -348,8 +386,8 @@ impl X11Bridge {
                 window,
                 xwayland,
                 randr,
-                cfg: cfg.clone(),
                 state: Mutex::new(State {
+                    cfg: cfg.clone(),
                     hotkeys: Hotkeys::from_config(cfg),
                     tx: None,
                     mode: Mode::Off,
@@ -357,7 +395,7 @@ impl X11Bridge {
                     game_focused: false,
                     keymap,
                     grabs: Vec::new(),
-                    pressed: Vec::new(),
+                    presses: Presses { detectable_repeat: detectable, ..Presses::default() },
                     owned: None,
                     pending: None,
                 }),
@@ -372,6 +410,12 @@ impl X11Bridge {
             .spawn(move || inner.run_events())
             .map_err(|e| BackendError::Failed(format!("Cannot start the X11 event thread: {e}")))?;
         Ok(bridge)
+    }
+
+    /// Take up a changed config: the hotkeys and how the game window is recognised.
+    pub fn reconfigure(&self, cfg: &Config) -> BoxFuture<'static, BackendResult<()>> {
+        let cfg = cfg.clone();
+        self.blocking(move |inner| inner.reconfigure(&cfg))
     }
 
     /// The X server is Xwayland (a Wayland desktop), not an Xorg session.
@@ -435,8 +479,9 @@ impl Inner {
     fn refresh_focus(&self) -> BackendResult<()> {
         let active = self.active_window()?;
         // A window that is already gone is not the game.
-        let game = active.and_then(|w| self.window_info(w).ok()).is_some_and(|info| info.is_game(&self.cfg));
+        let info = active.and_then(|w| self.window_info(w).ok());
         let mut st = self.state();
+        let game = info.is_some_and(|info| info.is_game(&st.cfg));
         if st.active != active {
             let select = |w: Window, mask: EventMask| {
                 self.conn.change_window_attributes(w, &ChangeWindowAttributesAux::new().event_mask(mask))
@@ -490,7 +535,19 @@ impl Inner {
         if let Err(e) = sent.and(self.conn.flush()) {
             tracing::warn!("updating X11 key grabs failed: {e}");
         }
+        st.presses.down.retain(|(k, _)| grabs.iter().any(|g| g.keycode == *k));
         st.grabs = grabs;
+    }
+
+    fn reconfigure(&self, cfg: &Config) -> BackendResult<()> {
+        {
+            let mut st = self.state();
+            st.cfg = cfg.clone();
+            st.hotkeys = Hotkeys::from_config(cfg);
+            self.sync_grabs(&mut st);
+        }
+        // The game may be matched differently now.
+        self.refresh_focus()
     }
 
     fn set_mode(&self, mode: Mode) {
@@ -532,8 +589,8 @@ impl Inner {
                     tracing::debug!("reading the active window failed: {e}");
                 }
             }
-            Event::KeyPress(e) => self.key_pressed(e.detail, e.state.into()),
-            Event::KeyRelease(e) => self.key_released(e.detail),
+            Event::KeyPress(e) => self.key_pressed(e.detail, e.state.into(), e.time),
+            Event::KeyRelease(e) => self.key_released(e.detail, e.time),
             Event::MappingNotify(e) if e.request != Mapping::POINTER => match Keymap::fetch(&self.conn) {
                 Ok(keymap) => {
                     let mut st = self.state();
@@ -570,24 +627,20 @@ impl Inner {
         }
     }
 
-    fn key_pressed(&self, keycode: u8, state: u16) {
+    fn key_pressed(&self, keycode: u8, state: u16, time: u32) {
         let mut st = self.state();
-        if st.pressed.iter().any(|(k, _)| *k == keycode) {
-            return; // auto-repeat
-        }
         if let Some(g) = st.grabs.iter().find(|g| g.keycode == keycode && mods_match(g.mods, state)) {
             let cmd = g.cmd.clone();
-            st.pressed.push((keycode, cmd));
+            st.presses.press(keycode, time, cmd);
         }
     }
 
     /// Commands go out when the key is released: until then the X server keeps the keyboard
     /// grabbed for us, and the copy keystroke sent through XTEST would come back to us instead
     /// of reaching the game.
-    fn key_released(&self, keycode: u8) {
+    fn key_released(&self, keycode: u8, time: u32) {
         let mut st = self.state();
-        if let Some(i) = st.pressed.iter().position(|(k, _)| *k == keycode) {
-            let (_, cmd) = st.pressed.remove(i);
+        if let Some(cmd) = st.presses.release(keycode, time) {
             tracing::debug!(?cmd, "X11 hotkey");
             if let Some(tx) = &st.tx {
                 let _ = tx.send(cmd);
@@ -643,6 +696,8 @@ impl Inner {
         Ok(())
     }
 
+    /// The cursor in X pixels. GTK's logical pixels differ when it scales its UI
+    /// (`GDK_SCALE`); on Xorg the card converts with `ui::x11_popup::logical_anchor`.
     fn anchor(&self) -> BackendResult<Option<Anchor>> {
         if !self.randr {
             return Ok(None);
