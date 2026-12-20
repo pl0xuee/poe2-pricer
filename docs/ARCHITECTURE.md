@@ -164,7 +164,13 @@ change is a one-line fix):
   - other mods enabled only if high-tier or on a "valuable stats" list per item class
   - enabled mods in a `count` group with min = N−1; values `min = roll × 0.9`
   - 0 results → widen once automatically (drop to count N−2, tolerance 0.8) and say so
-- fetch up to 10 IDs (API maximum per request); show cheapest 5, median, total listed, age
+- fetch the first 10 IDs (API maximum per request), and IDs 10–19 when the search matched at
+  least 20; show cheapest 5, estimate, total listed, age
+- estimate: median of the cheapest 20 (the lower middle one for an even count), after dropping
+  a cheap outlier or two below half the median; the dropped listings stay visible
+- confidence from notes: few listings or sellers make it low; a widened search, fewer required
+  mods than N−1, dropped outliers or a wide spread in the middle half of the prices make it
+  medium (two of those: low); no estimate is low
 - `status: online` default, `securable` (instant buyout) option
 - prices normalized to exalted (divine above a threshold) with poe.ninja rates
 - **always** show "open on trade site" with the same query — it is the escape hatch if the API
@@ -179,7 +185,9 @@ change is a one-line fix):
 - 429 → honour `Retry-After`, show the countdown, no silent retries
 - details view uses an explicit **Search** button (or ≥ 1 s debounce with only one search in
   flight), never re-search on every checkbox
-- identical query within 60 s served from cache
+- identical query within 5 min served from cache
+- a whole check is limited to 20 s; a rate-limit wait that does not fit is shown as an error
+  with its countdown
 
 **User-Agent:** `poe2-pricer/<version> (contact: <user-configured>)`. No login/POESESSID for v1.
 
