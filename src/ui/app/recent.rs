@@ -41,7 +41,7 @@ fn checked_text(checked_unix: i64, now: i64) -> String {
     format!("Checked {}", state::ago(now - checked_unix))
 }
 
-/// Price of a result for the list: "12 [icon]", or "No price".
+/// Price of a result for the list: "12 [icon] Exalted Orb", or "No price".
 fn price_widget(result: &PriceResult) -> gtk::Widget {
     let Some(p) = &result.estimate else {
         let l = label("No price", &["muted", "row-price"]);
@@ -53,19 +53,14 @@ fn price_widget(result: &PriceResult) -> gtk::Widget {
     let amount = label(&logic::format_amount(p.amount), &["row-price"]);
     amount.set_wrap(false);
     b.append(&amount);
-    match crate::icons::cached(&p.currency) {
-        Some(path) => {
-            let img = gtk::Image::from_file(&path);
-            img.set_pixel_size(18);
-            img.set_tooltip_text(Some(logic::currency_name(&p.currency)));
-            b.append(&img);
-        }
-        None => {
-            let c = label(logic::currency_short(&p.currency), &["row-price"]);
-            c.set_wrap(false);
-            b.append(&c);
-        }
+    if let Some(path) = crate::icons::cached(&p.currency) {
+        let img = gtk::Image::from_file(&path);
+        img.set_pixel_size(18);
+        b.append(&img);
     }
+    let name = label(logic::currency_name(&p.currency), &["row-price"]);
+    name.set_wrap(false);
+    b.append(&name);
     b.upcast()
 }
 

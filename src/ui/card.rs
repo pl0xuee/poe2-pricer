@@ -233,47 +233,47 @@ fn ornament() -> gtk::Box {
     b
 }
 
-/// The currency as its icon (full name in the tooltip) when the icon is cached, else its
-/// short name.
-fn currency_widget(currency: &str, px: i32, classes: &[&str]) -> gtk::Widget {
-    match currency_texture(currency) {
-        Some(texture) => {
-            let img = gtk::Image::from_paintable(Some(&texture));
-            img.set_pixel_size(px);
-            img.add_css_class("currency-icon");
-            img.set_valign(gtk::Align::Center);
-            img.set_tooltip_text(Some(logic::currency_name(currency)));
-            img.upcast()
-        }
-        None => {
-            let l = word(logic::currency_short(currency), classes);
-            l.set_tooltip_text(Some(logic::currency_name(currency)));
-            l.upcast()
-        }
-    }
+/// The currency's icon (full name in the tooltip), when it is cached.
+fn currency_icon(currency: &str, px: i32) -> Option<gtk::Image> {
+    let img = gtk::Image::from_paintable(Some(&currency_texture(currency)?));
+    img.set_pixel_size(px);
+    img.add_css_class("currency-icon");
+    img.set_valign(gtk::Align::Center);
+    img.set_tooltip_text(Some(logic::currency_name(currency)));
+    Some(img)
 }
 
-/// "12 [icon]": an amount followed by its currency.
+/// "[icon] Exalted Orb": the currency's icon (when cached) and its full name.
+fn named_currency(currency: &str, px: i32, classes: &[&str]) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+    b.set_valign(gtk::Align::Center);
+    if let Some(icon) = currency_icon(currency, px) {
+        b.append(&icon);
+    }
+    b.append(&word(logic::currency_name(currency), classes));
+    b
+}
+
+/// The big estimate: "~12 [icon] Exalted Orb", the name smaller than the amount.
+fn hero_price(amount: &str, currency: &str) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+    b.add_css_class("price");
+    b.set_valign(gtk::Align::Center);
+    b.append(&word(amount, &["estimate"]));
+    if let Some(icon) = currency_icon(currency, 34) {
+        b.append(&icon);
+    }
+    b.append(&word(logic::currency_name(currency), &["currency-name"]));
+    b
+}
+
+/// "12 [icon] Exalted Orb": a price with the currency's full name after the icon.
 fn price_widget(amount: &str, currency: &str, px: i32, classes: &[&str]) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 3);
     b.add_css_class("price");
     b.set_valign(gtk::Align::Center);
     b.append(&word(amount, classes));
-    b.append(&currency_widget(currency, px, classes));
-    b
-}
-
-/// "12 [icon] Exalted Orb": a price with the currency's full name after the icon.
-fn named_price_widget(amount: &str, currency: &str, px: i32, classes: &[&str]) -> gtk::Box {
-    let b = gtk::Box::new(gtk::Orientation::Horizontal, 3);
-    b.add_css_class("price");
-    b.set_valign(gtk::Align::Center);
-    b.append(&word(amount, classes));
-    if currency_texture(currency).is_some() {
-        b.append(&currency_widget(currency, px, classes));
-    }
-    let name = word(logic::currency_name(currency), &["currency-name"]);
-    b.append(&name);
+    b.append(&named_currency(currency, px, classes));
     b
 }
 
@@ -1093,20 +1093,16 @@ impl Card {
         match (stack, &result.estimate) {
             (Some((n, total)), Some(each)) => {
                 let amount = format!("~{}", logic::format_amount(total.amount));
-                self.hero.append(&named_price_widget(&amount, &total.currency, 34, &["estimate"]));
+                self.hero.append(&hero_price(&amount, &total.currency));
                 let text = format!("Stack of {n} · {} each", logic::format_price(each));
                 self.hero_sub.append(&word(&text, &["muted", "small"]));
             }
             (_, Some(p)) => {
                 let amount = format!("~{}", logic::format_amount(p.amount));
-                self.hero.append(&named_price_widget(&amount, &p.currency, 34, &["estimate"]));
+                self.hero.append(&hero_price(&amount, &p.currency));
                 if let Some(eq) = &result.equivalent {
                     let amount = format!("≈ {}", logic::format_amount(eq.amount));
-                    self.hero_sub.append(&word(&amount, &["equivalent"]));
-                    if currency_texture(&eq.currency).is_some() {
-                        self.hero_sub.append(&currency_widget(&eq.currency, 16, &["equivalent"]));
-                    }
-                    self.hero_sub.append(&word(logic::currency_name(&eq.currency), &["equivalent"]));
+                    self.hero_sub.append(&price_widget(&amount, &eq.currency, 16, &["equivalent"]));
                 }
             }
             (_, None) => {
@@ -1220,7 +1216,7 @@ impl Card {
             }
             amounts.add_widget(&amount);
             row.append(&amount);
-            let currency = currency_widget(&l.price.currency, 18, &["listing-currency"]);
+            let currency = named_currency(&l.price.currency, 18, &["listing-currency"]);
             currency.set_halign(gtk::Align::Start);
             currencies.add_widget(&currency);
             row.append(&currency);

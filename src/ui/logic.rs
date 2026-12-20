@@ -107,24 +107,25 @@ pub fn format_amount(amount: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// "12 ex", "1.5 div", "3 regal".
+/// "12 Exalted Orb", "1.5 Divine Orb", "3 Regal Orb".
 pub fn format_price(p: &Price) -> String {
-    format!("{} {}", format_amount(p.amount), currency_short(&p.currency))
+    format!("{} {}", format_amount(p.amount), currency_name(&p.currency))
 }
 
-/// Big estimate text: "~12 ex".
+/// Big estimate text: "~12 Exalted Orb".
 pub fn format_estimate(p: &Price) -> String {
     format!("~{}", format_price(p))
 }
 
-/// Range text: "9–15 ex" for one currency, "9 ex – 1.2 div" across currencies. None when
+/// Range text: "9–15 Exalted Orb" for one currency, "9 Exalted Orb – 1.2 Divine Orb" across
+/// currencies. None when
 /// either end is missing or both ends format identically (the line would only repeat the
 /// estimate).
 pub fn format_range(low: Option<&Price>, high: Option<&Price>) -> Option<String> {
     let (low, high) = (low?, high?);
     if low.currency == high.currency {
         let (a, b) = (format_amount(low.amount), format_amount(high.amount));
-        if a == b { None } else { Some(format!("{a}–{b} {}", currency_short(&low.currency))) }
+        if a == b { None } else { Some(format!("{a}–{b} {}", currency_name(&low.currency))) }
     } else {
         Some(format!("{} – {}", format_price(low), format_price(high)))
     }
@@ -155,7 +156,7 @@ pub fn source_name(source: PriceSource) -> &'static str {
 }
 
 /// Normalized price shown next to a listing when it differs from the listed currency:
-/// "≈0.3 ex". None when there is no normalized price or it is in the same currency.
+/// "≈0.3 Exalted Orb". None when there is no normalized price or it is in the same currency.
 pub fn format_normalized(listed: &Price, normalized: Option<&Price>) -> Option<String> {
     let n = normalized?;
     if n.currency == listed.currency {
@@ -272,7 +273,7 @@ pub fn trend_class(trend: &Trend) -> &'static str {
     }
 }
 
-/// "41385 ex traded" for a trend with a known volume. The volume is the traded value in
+/// "41385 Exalted Orb traded" for a trend with a known volume. The volume is the traded value in
 /// `currency`, the currency of the estimate.
 pub fn volume_text(trend: &Trend, currency: &str) -> Option<String> {
     let v = trend.volume.filter(|v| v.is_finite() && *v >= 0.0)?;
@@ -1431,13 +1432,13 @@ mod tests {
 
     #[test]
     fn prices_estimates_and_ranges() {
-        assert_eq!(format_price(&p(12.0, "exalted")), "12 ex");
-        assert_eq!(format_price(&p(1.25, "divine")), "1.25 div");
-        assert_eq!(format_price(&p(3.0, "regal")), "3 regal");
-        assert_eq!(format_estimate(&p(12.0, "exalted")), "~12 ex");
+        assert_eq!(format_price(&p(12.0, "exalted")), "12 Exalted Orb");
+        assert_eq!(format_price(&p(1.25, "divine")), "1.25 Divine Orb");
+        assert_eq!(format_price(&p(3.0, "regal")), "3 Regal Orb");
+        assert_eq!(format_estimate(&p(12.0, "exalted")), "~12 Exalted Orb");
         assert_eq!(
             format_range(Some(&p(9.0, "exalted")), Some(&p(15.0, "exalted"))).as_deref(),
-            Some("9–15 ex")
+            Some("9–15 Exalted Orb")
         );
         // Both ends format the same: no range line (it would repeat the estimate).
         assert_eq!(format_range(Some(&p(9.0, "exalted")), Some(&p(9.001, "exalted"))), None);
@@ -1445,7 +1446,7 @@ mod tests {
         assert_eq!(format_range(Some(&p(0.996, "exalted")), Some(&p(1.004, "exalted"))), None);
         assert_eq!(
             format_range(Some(&p(90.0, "exalted")), Some(&p(1.2, "divine"))).as_deref(),
-            Some("90 ex – 1.2 div")
+            Some("90 Exalted Orb – 1.2 Divine Orb")
         );
         assert_eq!(format_range(None, Some(&p(1.0, "exalted"))), None);
         assert_eq!(format_range(Some(&p(1.0, "exalted")), None), None);
@@ -1461,7 +1462,7 @@ mod tests {
     #[test]
     fn normalized_price_only_when_currency_differs() {
         let listed = p(1.0, "regal");
-        assert_eq!(format_normalized(&listed, Some(&p(0.3, "exalted"))).as_deref(), Some("≈0.3 ex"));
+        assert_eq!(format_normalized(&listed, Some(&p(0.3, "exalted"))).as_deref(), Some("≈0.3 Exalted Orb"));
         assert_eq!(format_normalized(&listed, Some(&p(1.0, "regal"))), None);
         assert_eq!(format_normalized(&listed, None), None);
     }
@@ -1552,8 +1553,11 @@ mod tests {
         assert_eq!(trend_class(&t(259.1, None)), "trend-up");
         assert_eq!(trend_class(&t(-4.4, None)), "trend-down");
         assert_eq!(trend_class(&t(0.3, None)), "trend-flat");
-        assert_eq!(volume_text(&t(1.0, Some(41384.9)), "exalted").as_deref(), Some("41385 ex traded"));
-        assert_eq!(volume_text(&t(1.0, Some(2.75)), "divine").as_deref(), Some("2.75 div traded"));
+        assert_eq!(
+            volume_text(&t(1.0, Some(41384.9)), "exalted").as_deref(),
+            Some("41385 Exalted Orb traded")
+        );
+        assert_eq!(volume_text(&t(1.0, Some(2.75)), "divine").as_deref(), Some("2.75 Divine Orb traded"));
         assert_eq!(volume_text(&t(1.0, None), "exalted"), None);
 
         let pts = sparkline_points(&t(0.0, None).points, 60.0, 20.0);

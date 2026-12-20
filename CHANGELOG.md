@@ -6,6 +6,13 @@ All notable changes to poe2-pricer. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Prices on the card and in the Recent list spell out the currency ("2.9 Divine Orb"), with
+  the icon in front when it is cached. Listing rows, the range, the converted price, the
+  stack line and the traded volume showed only the icon or a short form ("div", "ex"), so
+  the name was only visible on hover.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added
