@@ -1571,6 +1571,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "bitflags",
  "clap",
  "dirs",
  "flate2",
