@@ -87,7 +87,7 @@ Each [release](https://github.com/pl0xuee/poe2-pricer/releases) has a
 `gtk4-layer-shell` installed, and a glibc at least as new as Arch's at release time.
 
 ```sh
-v=0.4.0
+v=0.4.1
 url=https://github.com/pl0xuee/poe2-pricer/releases/download/v$v/poe2-pricer-$v-x86_64-linux.tar.gz
 curl -LO "$url" -LO "$url.sha256"
 sha256sum -c "poe2-pricer-$v-x86_64-linux.tar.gz.sha256"

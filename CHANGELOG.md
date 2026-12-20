@@ -6,6 +6,8 @@ All notable changes to poe2-pricer. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-20
+
 ### Changed
 
 - Prices on the card and in the Recent list spell out the currency ("2.9 Divine Orb"), with
@@ -104,7 +106,8 @@ All notable changes to poe2-pricer. The format follows
 - `poe2-pricer setup` for Hyprland's hyprlang and Lua configs.
 - Arch Linux PKGBUILDs for the tagged release and the latest commit.
 
-[Unreleased]: https://github.com/pl0xuee/poe2-pricer/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/pl0xuee/poe2-pricer/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/pl0xuee/poe2-pricer/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/pl0xuee/poe2-pricer/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pl0xuee/poe2-pricer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pl0xuee/poe2-pricer/compare/v0.1.0...v0.2.0

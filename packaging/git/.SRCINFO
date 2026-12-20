@@ -1,6 +1,6 @@
 pkgbase = poe2-pricer-git
 	pkgdesc = Native Path of Exile 2 price checker for Linux desktops
-	pkgver = 0.4.0
+	pkgver = 0.4.1
 	pkgrel = 1
 	url = https://github.com/pl0xuee/poe2-pricer
 	install = poe2-pricer.install

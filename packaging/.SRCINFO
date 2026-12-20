@@ -1,6 +1,6 @@
 pkgbase = poe2-pricer
 	pkgdesc = Native Path of Exile 2 price checker for Linux desktops
-	pkgver = 0.4.0
+	pkgver = 0.4.1
 	pkgrel = 1
 	url = https://github.com/pl0xuee/poe2-pricer
 	install = poe2-pricer.install
@@ -21,7 +21,7 @@ pkgbase = poe2-pricer
 	optdepends = libnotify: "not running" and start-up error notifications (notify-send)
 	optdepends = xdg-utils: open trade site links in the browser (xdg-open)
 	options = !lto
-	source = poe2-pricer-0.4.0.tar.gz::https://github.com/pl0xuee/poe2-pricer/archive/refs/tags/v0.4.0.tar.gz
-	sha256sums = cc93f4788f84f13596d1bf9ba72e702a778074f35dae4fc1e4dd80b696364ff9
+	source = poe2-pricer-0.4.1.tar.gz::https://github.com/pl0xuee/poe2-pricer/archive/refs/tags/v0.4.1.tar.gz
+	sha256sums = SKIP
 
 pkgname = poe2-pricer

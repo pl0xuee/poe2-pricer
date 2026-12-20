@@ -5,7 +5,7 @@
 
 pkgname=poe2-pricer-git
 _name=poe2-pricer
-pkgver=0.4.0
+pkgver=0.4.1
 pkgrel=1
 pkgdesc="Native Path of Exile 2 price checker for Linux desktops"
 arch=('x86_64' 'aarch64')
