@@ -77,14 +77,6 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "min": 30.0,
         "max": null,
         "value": 34.0
-      },
-      {
-        "stat_id": "map_rare_monsters",
-        "label": "Rare Monsters: +28%",
-        "enabled": false,
-        "min": 25.0,
-        "max": null,
-        "value": 28.0
       }
     ]
   },

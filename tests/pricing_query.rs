@@ -633,17 +633,11 @@ fn waystone_keeps_its_tier_and_ignores_difficulty_mods() {
     let types = &body["query"]["filters"]["type_filters"]["filters"];
     assert_eq!(types["rarity"]["option"], "rare");
     assert!(types.get("ilvl").is_none());
-    // Drop chance is checked; pack size and rare monsters are offered.
+    // Drop chance is checked and pack size offered. "Rare Monsters" has no trade filter
+    // (`map_rare_monsters` is "Monster Rarity").
     let map: Vec<(&str, Option<f64>, bool)> =
         p.map.iter().map(|f| (f.stat_id.as_str(), f.min, f.enabled)).collect();
-    assert_eq!(
-        map,
-        [
-            ("map_bonus", Some(67.0), true),
-            ("map_packsize", Some(30.0), false),
-            ("map_rare_monsters", Some(25.0), false)
-        ]
-    );
+    assert_eq!(map, [("map_bonus", Some(67.0), true), ("map_packsize", Some(30.0), false)]);
     assert_eq!(p.map[0].label, "Waystone Drop Chance: +75%");
     assert_eq!(body["query"]["filters"]["map_filters"], json!({"filters": {"map_bonus": {"min": 67}}}));
     // Widening lowers the drop chance and keeps the tier.

@@ -839,21 +839,17 @@ fn property_filters(item: &Item, tol: f64) -> Vec<StatFilter> {
 /// drop chance and item rarity checked, pack size and monster rarity offered unchecked.
 /// Which of them buyers pay for most is not verified, so all stay editable.
 fn map_filters(item: &Item, tol: f64) -> Vec<StatFilter> {
-    // "Monster Rarity" is what trade compares for `map_rare_monsters` (checked live); older
-    // copies call the property "Rare Monsters".
-    const MAP_PROPERTIES: &[(&str, &[&str], bool)] = &[
-        ("map_bonus", &["Waystone Drop Chance"], true),
-        ("map_iir", &["Item Rarity"], true),
-        ("map_packsize", &["Pack Size"], false),
-        ("map_rare_monsters", &["Monster Rarity", "Rare Monsters"], false),
+    // `map_rare_monsters` compares "Monster Rarity" (checked live), not "Rare Monsters".
+    const MAP_PROPERTIES: &[(&str, &str, bool)] = &[
+        ("map_bonus", "Waystone Drop Chance", true),
+        ("map_iir", "Item Rarity", true),
+        ("map_packsize", "Pack Size", false),
+        ("map_rare_monsters", "Monster Rarity", false),
     ];
     let mut out = Vec::new();
-    for (key, names, enabled) in MAP_PROPERTIES {
-        let found = names.iter().find_map(|n| {
-            let p = item.properties.iter().find(|p| p.name == *n)?;
-            Some((p, percent(&p.value)?))
-        });
-        let Some((prop, v)) = found.filter(|(_, v)| *v > 0.0) else { continue };
+    for (key, name, enabled) in MAP_PROPERTIES {
+        let Some(prop) = item.properties.iter().find(|p| p.name == *name) else { continue };
+        let Some(v) = percent(&prop.value).filter(|v| *v > 0.0) else { continue };
         let (min, max) = bounds(v, tol);
         out.push(StatFilter {
             stat_id: (*key).to_string(),
