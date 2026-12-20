@@ -5,7 +5,9 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use poe2_pricer::config::Config;
-use poe2_pricer::desktop::{daemon, doctor, hypr, ipc, report, setup};
+use poe2_pricer::desktop::backend::{Backend, Mode};
+use poe2_pricer::desktop::{daemon, doctor, ipc, report, setup};
+use poe2_pricer::keycombo::KeyCombo;
 use poe2_pricer::parser::ParseError;
 use poe2_pricer::pricing::Engine;
 use poe2_pricer::protocol::Command;
@@ -250,8 +252,10 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
         if !matches!(action, TriggerAction::Check | TriggerAction::Details) {
             anyhow::bail!("--forward can only be used with `trigger check` or `trigger details`");
         }
-        if hypr::split_hotkey(hk).is_none() {
-            anyhow::bail!("--forward {hk:?} is not in Hyprland \"MODS, KEY\" form (e.g. \"CTRL, D\")");
+        if let Err(e) = hk.parse::<KeyCombo>() {
+            anyhow::bail!(
+                "--forward {hk:?} is not a hotkey ({e}); use the \"MODS, KEY\" form, e.g. \"CTRL, D\""
+            );
         }
     }
     let cmd = match (action, text) {
@@ -282,16 +286,17 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
             Ok(ExitCode::from(code))
         }
         Err(e) => {
+            let cfg = Config::load().unwrap_or_default();
             if let ipc::IpcError::NotRunning { .. } = e
-                && let Ok(h) = hypr::Hypr::from_env()
+                && let Some(b) = daemon::session_backend(&cfg)
             {
-                // The overlay submap may still be active from a daemon that died; leave it so
+                // The card's key mode may still be active from a daemon that died; leave it so
                 // Esc/Enter and the user's binds work again.
-                let _ = rt.block_on(h.submap("reset"));
+                let _ = rt.block_on(b.modal.set(Mode::Off));
                 // Without a daemon the hotkey must still reach other windows (Ctrl+D in a
                 // terminal or browser); only complain when it was pressed in the game.
                 if let Some(hk) = forward.as_deref()
-                    && rt.block_on(forward_unless_game(&h, hk))
+                    && rt.block_on(forward_unless_game(&b, &cfg, hk))
                 {
                     return Ok(ExitCode::from(EXIT_ERROR));
                 }
@@ -308,17 +313,14 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
 }
 
 /// Send `hotkey` on to the focused window unless it is the game. True when forwarded.
-async fn forward_unless_game(h: &hypr::Hypr, hotkey: &str) -> bool {
-    let cfg = Config::load().unwrap_or_default();
-    let Ok(Some(w)) = h.active_window().await else {
-        return false;
-    };
-    if daemon::is_game_window(&cfg, &w) {
+async fn forward_unless_game(b: &Backend, cfg: &Config, hotkey: &str) -> bool {
+    let Ok(combo) = hotkey.parse::<KeyCombo>() else { return false };
+    if !b.caps.can_forward {
         return false;
     }
-    match hypr::split_hotkey(hotkey) {
-        Some((mods, key)) => h.send_shortcut(&mods, &key, &w.address).await.is_ok(),
-        None => false,
+    match b.focus.focused().await {
+        Ok(Some(w)) if !w.is_game(cfg) => b.keys.send(&combo, &w.id).await.is_ok(),
+        _ => false,
     }
 }
 

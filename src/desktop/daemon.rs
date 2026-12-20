@@ -1,43 +1,47 @@
 //! Daemon: tokio runtime on a background thread, GTK on the main thread.
 //!
-//! The core loop owns all state (pricing engine, shown item, in-flight pricing task) and
+//! The core loop owns all state (pricing engine, shown item, in-flight pricing tasks) and
 //! handles socket `Command`s, `UiRequest`s from the UI and pricing results. It never panics on
-//! bad input: parse/plan run under `catch_unwind`, pricing runs in its own task.
+//! bad input: parse/plan run under `catch_unwind`, pricing runs in its own task. Everything it
+//! needs from the desktop goes through a [`Backend`].
 //!
-//! Check flow (docs/ARCHITECTURE.md "Check flow"): active window must be the game (class match
-//! or title contains), otherwise the hotkey is forwarded with `sendshortcut`. Then: save
-//! clipboard (optional) → write a placeholder → `sendshortcut CTRL ALT, C` to the game → wait
-//! for item text → restore → parse → `UiEvent::Loading` (+ submap "poe2-pricer" when a UI shows
-//! the card) → price → `Result`/`Error`.
+//! Check flow (docs/ARCHITECTURE.md "Check flow"): the focused window must be the game (class
+//! or title match); otherwise the hotkey the bind passed with `--forward` is sent on to that
+//! window, and nothing else happens. Then: save clipboard (optional) → write a placeholder →
+//! Ctrl+Alt+C to the game → wait for item text → restore → parse → `UiEvent::Loading` (+ the
+//! card's modal keys when a UI shows it) → price → `Result`/`Error` → `IconsReady` when
+//! missing currency icons arrived.
 
-use crate::config::Config;
-use crate::desktop::hypr::{self, ActiveWindow, CursorPos, Hypr, Monitor};
-use crate::desktop::{backend, clip, ipc, report, setup};
+use crate::config::{Config, TriggerMode};
+use crate::desktop::backend::{self, Backend, BackendError, Capabilities, DesktopKind, Mode, WindowInfo};
+use crate::desktop::setup::{self, SetupState};
+use crate::desktop::{clip, ipc, report};
+use crate::keycombo::KeyCombo;
 use crate::model::{ErrorKind, Item, PriceResult, QueryPlan};
 use crate::parser::ParseError;
-use crate::pricing::{Engine, PriceError};
-use crate::protocol::{Anchor, Command, Origin, Reply, UiEvent, UiRequest};
-use crate::trade::TradeError;
+use crate::pricing::{Engine, PriceError, query};
+use crate::protocol::{
+    Anchor, Command, EngineState, Origin, Reply, StatusSnapshot, UiConfig, UiEvent, UiRequest,
+};
+use crate::trade::{TradeClient, TradeError};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
-/// Name of the Hyprland submap written by `poe2-pricer setup`.
-pub const SUBMAP: &str = "poe2-pricer";
-/// Submap while the details view has the keyboard: only the mouse-click and hotkey binds.
-pub const SUBMAP_DETAILS: &str = "poe2-pricer-details";
-/// POE2 "advanced copy" shortcut.
-const COPY_MODS: &str = "CTRL ALT";
-const COPY_KEY: &str = "C";
 /// Engine construction retry backoff.
 const BACKOFF_START: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// How often an engine's league is compared with the one last reported.
+const LEAGUE_POLL: Duration = Duration::from_secs(60);
 /// Prefix of the clipboard placeholder written before the copy keystroke.
 pub const CLIPBOARD_SENTINEL: &str = "__POE2_PRICER_EMPTY_";
+/// Toast when the placeholder can't be written: the copy round-trip would read stale text.
+const CLIPBOARD_NOT_WRITABLE: &str = "Clipboard not writable";
 
 /// User-facing message for text that is not Path of Exile 2 item text.
 pub fn not_an_item_message(item_header: &str) -> String {
@@ -48,14 +52,27 @@ pub fn not_an_item_message(item_header: &str) -> String {
 /// their copy to the Wayland clipboard after it was cleared (awakened-poe-trade#1846), so the
 /// clipboard is overwritten with this instead. It never starts with the item header.
 fn clipboard_sentinel() -> String {
-    let nanos =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{CLIPBOARD_SENTINEL}{nanos}")
 }
 
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The desktop backend for this session: the `backend` config key, else Hyprland when its
+/// instance signature is set. None when neither names a desktop.
+pub fn session_backend(cfg: &Config) -> Option<Backend> {
+    let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty());
+    let kind = cfg.backend_kind().or(hyprland.then_some(DesktopKind::Hyprland))?;
+    Some(match kind {
+        DesktopKind::Hyprland => backend::hyprland::backend(),
+        other => Backend::unsupported(other),
+    })
+}
+
 // ---------------------------------------------------------------------------------------------
-// Abstractions over the engine and the desktop, so the core loop is testable without network,
-// Hyprland or a Wayland clipboard.
+// The engine behind a trait, so the core loop is testable without network.
 
 /// Why item text could not be parsed.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +92,13 @@ pub(crate) trait Pricer: Send + Sync + 'static {
         item: &Item,
         plan: &QueryPlan,
     ) -> impl Future<Output = Result<PriceResult, PriceError>> + Send;
+    /// Trade site link that runs the search of `plan`.
+    fn search_url(&self, plan: &QueryPlan) -> String;
+    /// Trade league in use.
+    fn league(&self) -> String;
+    /// Download the currency icons `result` shows that are not cached yet; true when any
+    /// arrived.
+    fn fetch_icons(&self, result: &PriceResult) -> impl Future<Output = bool> + Send;
 }
 
 impl Pricer for Engine {
@@ -88,15 +112,26 @@ impl Pricer for Engine {
         Engine::plan(self, item)
     }
     async fn price(&self, item: &Item, plan: &QueryPlan) -> Result<PriceResult, PriceError> {
-        let result = Engine::price(self, item, plan).await?;
-        // Fetch any currency icon this result shows that isn't cached yet (normally none:
-        // the common ones are fetched at startup). Never hold the price up for long.
-        if let Some(store) = crate::icons::global() {
-            let ids = crate::icons::result_currencies(&result);
-            let wait = std::time::Duration::from_millis(1500);
-            let _ = tokio::time::timeout(wait, store.ensure(ids)).await;
+        Engine::price(self, item, plan).await
+    }
+    fn search_url(&self, plan: &QueryPlan) -> String {
+        self.trade_client().site_url_for_query(&plan.league, &query::to_search_json(plan))
+    }
+    fn league(&self) -> String {
+        Engine::league(self)
+    }
+    async fn fetch_icons(&self, result: &PriceResult) -> bool {
+        let Some(store) = crate::icons::global() else { return false };
+        let missing: Vec<String> = crate::icons::result_currencies(result)
+            .into_iter()
+            .filter(|id| store.knows(id) && crate::icons::cached(id).is_none())
+            .map(str::to_owned)
+            .collect();
+        if missing.is_empty() {
+            return false;
         }
-        Ok(result)
+        store.ensure(missing.iter().map(String::as_str)).await;
+        missing.iter().any(|id| crate::icons::cached(id).is_some())
     }
 }
 
@@ -121,75 +156,6 @@ fn start_icons(engine: &Engine) {
     }
 }
 
-/// Hyprland + clipboard operations used by the check flow.
-pub(crate) trait Desktop: Send + Sync + 'static {
-    async fn active_window(&self) -> Result<Option<ActiveWindow>, String>;
-    async fn cursor_pos(&self) -> Result<CursorPos, String>;
-    async fn monitors(&self) -> Result<Vec<Monitor>, String>;
-    async fn send_shortcut(&self, mods: &str, key: &str, address: &str) -> Result<(), String>;
-    async fn submap(&self, name: &str) -> Result<(), String>;
-    /// Run a shell command through Hyprland (so it is not our child: a browser started from
-    /// the overlay must not live in the daemon's systemd cgroup).
-    async fn exec(&self, cmd: &str) -> Result<(), String>;
-    async fn clip_read(&self) -> Result<Option<String>, String>;
-    async fn clip_clear(&self) -> Result<(), String>;
-    async fn clip_write(&self, text: String) -> Result<(), String>;
-    /// Wait for copied text starting with `header`; `Ok(None)` on timeout.
-    async fn wait_for_item(&self, header: &str) -> Result<Option<String>, String>;
-}
-
-/// Real desktop: Hyprland IPC + wl-clipboard-rs.
-pub(crate) struct RealDesktop {
-    hypr: Result<Hypr, String>,
-}
-
-impl RealDesktop {
-    pub(crate) fn from_env() -> Self {
-        let hypr = Hypr::from_env().map_err(|e| e.to_string());
-        if let Err(e) = &hypr {
-            tracing::warn!("{e}; hotkey checks will not work");
-        }
-        Self { hypr }
-    }
-
-    fn hypr(&self) -> Result<&Hypr, String> {
-        self.hypr.as_ref().map_err(Clone::clone)
-    }
-}
-
-impl Desktop for RealDesktop {
-    async fn active_window(&self) -> Result<Option<ActiveWindow>, String> {
-        self.hypr()?.active_window().await.map_err(|e| e.to_string())
-    }
-    async fn cursor_pos(&self) -> Result<CursorPos, String> {
-        self.hypr()?.cursor_pos().await.map_err(|e| e.to_string())
-    }
-    async fn monitors(&self) -> Result<Vec<Monitor>, String> {
-        self.hypr()?.monitors().await.map_err(|e| e.to_string())
-    }
-    async fn send_shortcut(&self, mods: &str, key: &str, address: &str) -> Result<(), String> {
-        self.hypr()?.send_shortcut(mods, key, address).await.map_err(|e| e.to_string())
-    }
-    async fn submap(&self, name: &str) -> Result<(), String> {
-        self.hypr()?.submap(name).await.map_err(|e| e.to_string())
-    }
-    async fn exec(&self, cmd: &str) -> Result<(), String> {
-        self.hypr()?.exec(cmd).await.map_err(|e| e.to_string())
-    }
-    async fn clip_read(&self) -> Result<Option<String>, String> {
-        clip::read_text().await.map_err(|e| e.to_string())
-    }
-    async fn clip_clear(&self) -> Result<(), String> {
-        clip::clear().await.map_err(|e| e.to_string())
-    }
-    async fn clip_write(&self, text: String) -> Result<(), String> {
-        clip::write_text(text).await.map_err(|e| e.to_string())
-    }
-    async fn wait_for_item(&self, header: &str) -> Result<Option<String>, String> {
-        clip::wait_for_item(header, clip::ITEM_TIMEOUT, clip::ITEM_POLL).await.map_err(|e| e.to_string())
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 
 /// Engine construction progress, sent from the builder task to the core.
@@ -202,11 +168,6 @@ enum PricerState<P> {
     Loading,
     Failed(String),
     Ready(Arc<P>),
-}
-
-/// Is this the game window? See [`backend::is_game`].
-pub fn is_game_window(cfg: &Config, w: &ActiveWindow) -> bool {
-    backend::is_game(cfg, &w.class, &w.title)
 }
 
 /// UI event for a failed pricing run.
@@ -223,23 +184,41 @@ pub fn price_error_event(e: &PriceError, origin: Origin) -> UiEvent {
     UiEvent::Error { message: e.to_string(), retry_after_s, kind, detail: None, origin }
 }
 
-/// Monitor-local cursor anchor; None (default monitor) when Hyprland can't tell.
-async fn anchor<D: Desktop>(d: &D) -> Option<Anchor> {
-    let cursor = match d.cursor_pos().await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("cursorpos failed: {e}");
-            return None;
+/// Toast for a hotkey press when the focused window is unknown.
+fn focus_error_message(e: &BackendError) -> String {
+    match e {
+        BackendError::Unsupported => {
+            "poe2-pricer can't see the focused window on this desktop; run `poe2-pricer doctor`".into()
         }
-    };
-    let monitors = match d.monitors().await {
-        Ok(m) => m,
-        Err(e) => {
-            tracing::warn!("monitors failed: {e}");
-            return None;
-        }
-    };
-    hypr::anchor_for(cursor, &monitors)
+        BackendError::Failed(m) => format!("Could not get the focused window: {m}"),
+    }
+}
+
+/// Whether the installed hotkey binds match `cfg` (the real check reads the desktop config).
+type SetupCheck = fn(&Config, DesktopKind) -> SetupState;
+
+fn installed_binds(cfg: &Config, desktop: DesktopKind) -> SetupState {
+    match setup::SetupPaths::from_env() {
+        Ok(paths) => setup::setup_state(&paths, cfg, desktop),
+        Err(e) => SetupState::Unsupported(e.to_string()),
+    }
+}
+
+/// The settings the price engine is built from: everything but what only the daemon and the
+/// UI read.
+fn engine_settings(cfg: &Config) -> Config {
+    let d = Config::default();
+    Config {
+        game_window_class: d.game_window_class,
+        game_window_title: d.game_window_title,
+        restore_clipboard: d.restore_clipboard,
+        overlay_timeout_s: d.overlay_timeout_s,
+        hotkey_check: d.hotkey_check,
+        hotkey_details: d.hotkey_details,
+        backend: d.backend,
+        trigger_mode: d.trigger_mode,
+        ..cfg.clone()
+    }
 }
 
 /// Aborts the wrapped task when dropped (so aborting the outer pricing task also stops the
@@ -252,31 +231,74 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-pub(crate) struct Core<P: Pricer, D: Desktop> {
+/// A finished pricing run (or its icons), tagged with where it started.
+#[derive(Debug)]
+pub(crate) struct Done {
+    origin: Origin,
+    generation: u64,
+    event: UiEvent,
+}
+
+/// The pricing run of one origin: overlay checks and window checks don't cancel each other.
+#[derive(Default)]
+struct Slot {
+    /// Incremented whenever the run is superseded; results of an older generation are dropped.
+    generation: u64,
+    task: Option<JoinHandle<()>>,
+}
+
+fn slot_index(origin: Origin) -> usize {
+    match origin {
+        Origin::Overlay => 0,
+        Origin::Window => 1,
+    }
+}
+
+/// Last search started, for `UiRequest::Retry`.
+#[derive(Clone)]
+struct Search {
+    item: Box<Item>,
+    plan: Box<QueryPlan>,
+    origin: Origin,
+}
+
+pub(crate) struct Core<P: Pricer> {
     cfg: Config,
-    /// None in fallback-window mode (no Hyprland calls at all).
-    desktop: Option<D>,
+    /// None in the paste window (`poe2-pricer gui`): no desktop calls at all.
+    backend: Option<Backend>,
     pricer: PricerState<P>,
     ui: async_channel::Sender<UiEvent>,
-    /// Incremented whenever the current pricing run is superseded; results tagged with an
-    /// older generation are dropped.
-    generation: u64,
-    pricing: Option<JoinHandle<()>>,
-    done_tx: mpsc::UnboundedSender<(u64, UiEvent)>,
-    done_rx: mpsc::UnboundedReceiver<(u64, UiEvent)>,
+    slots: [Slot; 2],
+    done_tx: mpsc::UnboundedSender<Done>,
+    done_rx: mpsc::UnboundedReceiver<Done>,
     /// Item currently shown in the overlay.
     shown: Option<Box<Item>>,
-    /// Number of the last showing (`Loading`/`Toast`) sent to the UI; a `Closed` for an
-    /// older one is stale.
+    last_search: Option<Search>,
+    /// Number of the last overlay showing (`Loading`/`Toast`) sent to the UI; a `Closed` for
+    /// an older one is stale.
     showing: AtomicU64,
     reported_engine_failure: bool,
     /// False for `daemon --no-gui`: nothing is shown and nothing would ever close it, so the
-    /// Hyprland submap is never entered.
+    /// card's modal keys are never switched on.
     has_ui: bool,
     /// `poe2-pricer app`: the UI has a window that `Command::Show` brings to the front.
     has_window: bool,
     /// `Command::Quit` arrived; the run loop ends after answering it.
     quit: bool,
+    setup_check: SetupCheck,
+    /// State of the hotkey binds, checked again after a config change.
+    hotkeys: Option<SetupState>,
+    game_seen_unix: Option<u64>,
+    /// Searches are blocked by the rate limit until then.
+    rate_limited_until: Option<Instant>,
+    /// League in the last status sent.
+    reported_league: Option<String>,
+    /// Asks the engine builder for an engine built from a new config.
+    rebuild: Option<mpsc::UnboundedSender<Config>>,
+    /// Commands from a hotkey source the daemon runs itself (X11 grabs).
+    hotkey_rx: Option<mpsc::UnboundedReceiver<Command>>,
+    /// Clipboard texts, in the "copy" trigger mode.
+    copies_rx: Option<mpsc::Receiver<String>>,
 }
 
 /// A check that showed a toast instead of a card.
@@ -310,24 +332,32 @@ pub(crate) enum UiMode {
     App,
 }
 
-impl<P: Pricer, D: Desktop> Core<P, D> {
-    pub(crate) fn new(cfg: Config, desktop: Option<D>, ui: async_channel::Sender<UiEvent>) -> Self {
+impl<P: Pricer> Core<P> {
+    pub(crate) fn new(cfg: Config, backend: Option<Backend>, ui: async_channel::Sender<UiEvent>) -> Self {
         let (done_tx, done_rx) = mpsc::unbounded_channel();
         Self {
             cfg,
-            desktop,
+            backend,
             pricer: PricerState::Loading,
             ui,
-            generation: 0,
-            pricing: None,
+            slots: Default::default(),
             done_tx,
             done_rx,
             shown: None,
+            last_search: None,
             showing: AtomicU64::new(0),
             reported_engine_failure: false,
             has_ui: true,
             has_window: false,
             quit: false,
+            setup_check: installed_binds,
+            hotkeys: None,
+            game_seen_unix: None,
+            rate_limited_until: None,
+            reported_league: None,
+            rebuild: None,
+            hotkey_rx: None,
+            copies_rx: None,
         }
     }
 
@@ -343,6 +373,35 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         self
     }
 
+    /// Send configs that need a new engine to the engine builder.
+    pub(crate) fn with_rebuild(mut self, tx: mpsc::UnboundedSender<Config>) -> Self {
+        self.rebuild = Some(tx);
+        self
+    }
+
+    /// Start the backend's own trigger: its hotkey source in the hotkey mode, the clipboard
+    /// watch in the copy mode.
+    pub(crate) fn listen(&mut self) {
+        let Some(b) = &self.backend else { return };
+        match self.cfg.trigger_mode(b.desktop) {
+            TriggerMode::Hotkey => {
+                let (tx, rx) = mpsc::unbounded_channel();
+                match b.hotkeys.start(tx) {
+                    Ok(()) => self.hotkey_rx = Some(rx),
+                    Err(BackendError::Unsupported) => {}
+                    Err(e) => tracing::warn!("hotkeys unavailable: {e}"),
+                }
+            }
+            TriggerMode::Copy => match b.clipboard.watch() {
+                Some(rx) => self.copies_rx = Some(rx),
+                None => tracing::warn!(
+                    "trigger_mode \"copy\" needs a clipboard this desktop lets poe2-pricer watch; \
+                     use trigger_mode = \"hotkey\""
+                ),
+            },
+        }
+    }
+
     fn send(&self, ev: UiEvent) {
         // The UI may be gone during shutdown; nothing useful to do then.
         if self.ui.try_send(ev).is_err() {
@@ -350,7 +409,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         }
     }
 
-    /// Number a new showing.
+    /// Number a new overlay showing.
     fn next_showing(&self) -> u64 {
         self.showing.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -365,6 +424,49 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         self.send(UiEvent::Error { message, retry_after_s: None, kind, detail: None, origin });
     }
 
+    fn status(&mut self) -> StatusSnapshot {
+        let (desktop, capabilities) = match &self.backend {
+            Some(b) => (b.desktop, b.caps),
+            None => (DesktopKind::Unknown, Capabilities::default()),
+        };
+        let check = self.setup_check;
+        let hotkeys = self.hotkeys.get_or_insert_with(|| check(&self.cfg, desktop)).clone();
+        let (engine, league) = match &self.pricer {
+            PricerState::Loading => (EngineState::Loading, None),
+            PricerState::Failed(e) => (EngineState::Failed(e.clone()), None),
+            PricerState::Ready(p) => (EngineState::Ready, Some(p.league())),
+        };
+        let rate_limited_until_unix = self.rate_limited_until.map(|t| {
+            let left = t.saturating_duration_since(Instant::now());
+            unix_now() + left.as_secs() + u64::from(left.subsec_nanos() > 0)
+        });
+        StatusSnapshot {
+            desktop,
+            capabilities,
+            trigger_mode: self.cfg.trigger_mode(desktop),
+            hotkeys,
+            game_seen_unix: self.game_seen_unix,
+            engine,
+            league,
+            rate_limited_until_unix,
+        }
+    }
+
+    fn send_status(&mut self) {
+        let status = self.status();
+        self.reported_league = status.league.clone();
+        self.send(UiEvent::Status(Box::new(status)));
+    }
+
+    /// Report a league change (an "auto" league is re-resolved while running).
+    fn check_league(&mut self) {
+        if let PricerState::Ready(p) = &self.pricer
+            && self.reported_league.as_deref() != Some(p.league().as_str())
+        {
+            self.send_status();
+        }
+    }
+
     pub(crate) fn on_engine(&mut self, st: EngineStatus<P>) {
         match st {
             EngineStatus::Ready(p) => {
@@ -372,7 +474,9 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 self.pricer = PricerState::Ready(Arc::new(p));
             }
             EngineStatus::Failed(msg) => {
+                // A rebuild that fails keeps the engine that works.
                 if matches!(self.pricer, PricerState::Ready(_)) {
+                    tracing::warn!("reloading price data failed: {msg}");
                     return;
                 }
                 if !self.reported_engine_failure {
@@ -383,6 +487,7 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 self.pricer = PricerState::Failed(msg);
             }
         }
+        self.send_status();
     }
 
     /// The engine, or the user-facing reason it isn't available.
@@ -394,34 +499,50 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         }
     }
 
-    fn cancel_pricing(&mut self) {
-        if let Some(h) = self.pricing.take() {
-            h.abort();
-        }
-        self.generation = self.generation.wrapping_add(1);
+    fn generation(&self, origin: Origin) -> u64 {
+        self.slots[slot_index(origin)].generation
     }
 
-    /// Forward a finished pricing event if it belongs to the current generation.
-    pub(crate) fn on_done(&mut self, generation: u64, ev: UiEvent) {
-        if generation == self.generation {
-            self.pricing = None;
-            self.send(ev);
-        } else {
-            tracing::debug!("dropping stale pricing result");
+    fn cancel_pricing(&mut self, origin: Origin) {
+        let slot = &mut self.slots[slot_index(origin)];
+        if let Some(h) = slot.task.take() {
+            h.abort();
         }
+        slot.generation = slot.generation.wrapping_add(1);
+    }
+
+    /// Forward a finished pricing event if it belongs to the current run of its origin.
+    /// Icons are always welcome: they help whatever result is shown.
+    pub(crate) fn on_done(&mut self, done: Done) {
+        if matches!(done.event, UiEvent::IconsReady) {
+            self.send(done.event);
+            return;
+        }
+        let slot = &mut self.slots[slot_index(done.origin)];
+        if done.generation != slot.generation {
+            tracing::debug!("dropping stale pricing result");
+            return;
+        }
+        slot.task = None;
+        if let UiEvent::Error { kind: ErrorKind::RateLimited, retry_after_s: Some(s), .. } = &done.event {
+            self.rate_limited_until = Some(Instant::now() + Duration::from_secs(*s));
+        }
+        self.send(done.event);
+        self.send_status();
     }
 
     fn spawn_pricing(&mut self, pricer: Arc<P>, item: Box<Item>, plan: Box<QueryPlan>, origin: Origin) {
-        self.cancel_pricing();
-        let generation = self.generation;
+        self.cancel_pricing(origin);
+        self.last_search = Some(Search { item: item.clone(), plan: plan.clone(), origin });
+        let generation = self.generation(origin);
         let tx = self.done_tx.clone();
-        self.pricing = Some(tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let inner = {
-                let (item, plan) = (item.clone(), plan.clone());
+                let (pricer, item, plan) = (pricer.clone(), item.clone(), plan.clone());
                 tokio::spawn(async move { pricer.price(&item, &plan).await })
             };
             let mut inner = AbortOnDrop(inner);
-            let ev = match (&mut inner.0).await {
+            let event = match (&mut inner.0).await {
                 Ok(Ok(result)) => UiEvent::Result { item, plan, result: Box::new(result), origin },
                 Ok(Err(e)) => {
                     tracing::warn!("pricing failed: {e}");
@@ -439,78 +560,90 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 }
                 Err(_) => return, // cancelled
             };
-            let _ = tx.send((generation, ev));
-        }));
+            // The result goes out first; missing icons follow when they arrive.
+            let shown = match &event {
+                UiEvent::Result { result, .. } => Some(result.clone()),
+                _ => None,
+            };
+            let _ = tx.send(Done { origin, generation, event });
+            if let Some(result) = shown
+                && pricer.fetch_icons(&result).await
+            {
+                let _ = tx.send(Done { origin, generation, event: UiEvent::IconsReady });
+            }
+        });
+        self.slots[slot_index(origin)].task = Some(task);
     }
 
-    async fn enter_submap(&self) {
-        self.enter(SUBMAP).await;
-    }
-
-    async fn enter(&self, name: &str) {
-        if !self.has_ui {
+    /// Switch the card's key handling (Hyprland submaps); only while a UI shows the card.
+    async fn set_mode(&self, mode: Mode) {
+        if mode != Mode::Off && !self.has_ui {
             return;
         }
-        if let Some(d) = &self.desktop
-            && let Err(e) = d.submap(name).await
-        {
-            tracing::warn!("entering submap {name} failed (re-run `poe2-pricer setup`?): {e}");
-        }
-    }
-
-    async fn leave_submap(&self) {
-        if let Some(d) = &self.desktop
-            && let Err(e) = d.submap("reset").await
-        {
-            tracing::warn!("leaving submap failed: {e}");
+        let Some(b) = &self.backend else { return };
+        match b.modal.set(mode).await {
+            Ok(()) | Err(BackendError::Unsupported) => {}
+            Err(e) if mode == Mode::Off => tracing::warn!("leaving the card's key mode failed: {e}"),
+            Err(e) => tracing::warn!("switching to {mode:?} keys failed (re-run `poe2-pricer setup`?): {e}"),
         }
     }
 
     /// Parse `text`, show it with a spinner and start pricing. On failure the reason is shown
-    /// as a toast and returned.
+    /// (a toast for the overlay, an error in the window) and returned.
     async fn start_check(
         &mut self,
         text: &str,
         anchor: Option<Anchor>,
-        enter_submap: bool,
         origin: Origin,
     ) -> Result<(), CheckFailed> {
-        let had_card = self.shown.take().is_some();
-        self.cancel_pricing();
+        let had_card = origin == Origin::Overlay && self.shown.take().is_some();
+        self.cancel_pricing(origin);
+        let fail = |message: String, kind: ErrorKind| (message, kind, false);
         let pricer = match self.ready() {
             Ok(p) => p,
-            Err(msg) => return self.check_failed(msg, false, anchor, had_card).await,
+            Err(msg) => {
+                return self.check_failed(fail(msg, ErrorKind::NotReady), anchor, had_card, origin).await;
+            }
         };
         let item = match catch_unwind(AssertUnwindSafe(|| pricer.parse(text))) {
             Ok(Ok(item)) => item,
             Ok(Err(ParseFailure::NotAnItem)) => {
                 let msg = not_an_item_message(&self.cfg.item_header);
-                return self.check_failed(msg, true, anchor, had_card).await;
+                return self
+                    .check_failed((msg, ErrorKind::Unsupported, true), anchor, had_card, origin)
+                    .await;
             }
             Ok(Err(ParseFailure::Other(msg))) => {
-                return self.check_failed(capitalize(&msg), false, anchor, had_card).await;
+                let f = fail(capitalize(&msg), ErrorKind::Unsupported);
+                return self.check_failed(f, anchor, had_card, origin).await;
             }
             Err(_) => {
                 tracing::error!("item parser panicked");
-                let msg = "Could not read this item (internal parser error)".to_string();
-                return self.check_failed(msg, false, anchor, had_card).await;
+                let f = fail("Could not read this item (internal parser error)".into(), ErrorKind::Internal);
+                return self.check_failed(f, anchor, had_card, origin).await;
             }
         };
         let plan = match catch_unwind(AssertUnwindSafe(|| pricer.plan(&item))) {
             Ok(plan) => plan,
             Err(_) => {
                 tracing::error!("query planner panicked");
-                let msg = "Could not build a search for this item (internal error)".to_string();
-                return self.check_failed(msg, false, anchor, had_card).await;
+                let msg = "Could not build a search for this item (internal error)".into();
+                return self.check_failed(fail(msg, ErrorKind::Internal), anchor, had_card, origin).await;
             }
         };
         tracing::info!("checking {}", item.label());
         let item = Box::new(item);
-        self.shown = Some(item.clone());
-        let seq = self.next_showing();
-        self.send(UiEvent::Loading { item: item.clone(), anchor: anchor.clone(), seq, origin });
-        if enter_submap {
-            self.enter_submap().await;
+        // A window check leaves the overlay's card, showing number and keys alone.
+        let seq = match origin {
+            Origin::Overlay => {
+                self.shown = Some(item.clone());
+                self.next_showing()
+            }
+            Origin::Window => self.showing.load(Ordering::Relaxed),
+        };
+        self.send(UiEvent::Loading { item: item.clone(), anchor, seq, origin });
+        if origin == Origin::Overlay {
+            self.set_mode(Mode::Card).await;
         }
         self.spawn_pricing(pricer, item, Box::new(plan), origin);
         Ok(())
@@ -518,66 +651,80 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
 
     async fn check_failed(
         &self,
-        message: String,
-        not_an_item: bool,
+        (message, kind, not_an_item): (String, ErrorKind, bool),
         anchor: Option<Anchor>,
         had_card: bool,
+        origin: Origin,
     ) -> Result<(), CheckFailed> {
         tracing::info!("check failed: {message}");
-        self.toast(message.clone(), anchor);
-        if had_card {
-            self.leave_submap().await;
+        match origin {
+            Origin::Overlay => {
+                self.toast(message.clone(), anchor);
+                if had_card {
+                    self.set_mode(Mode::Off).await;
+                }
+            }
+            Origin::Window => self.error(kind, message.clone(), origin),
         }
         Err(CheckFailed { message, not_an_item })
     }
 
-    /// Hotkey check flow. `forward` is the hotkey to pass on when the game is not focused.
-    /// Returns true when an item is now shown.
+    /// Send `hotkey` (the bind's own key) on to `win`, when the desktop can.
+    async fn forward(&self, b: &Backend, hotkey: &str, win: &WindowInfo) {
+        if !b.caps.can_forward {
+            return;
+        }
+        match hotkey.parse::<KeyCombo>() {
+            Ok(combo) => {
+                if let Err(e) = b.keys.send(&combo, &win.id).await {
+                    tracing::warn!("forwarding {hotkey} failed: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("cannot forward {hotkey:?}: {e}"),
+        }
+    }
+
+    /// Hotkey check flow. Outside the game nothing happens besides passing `forward` (the
+    /// key that fired the bind) on to the focused window. Returns true when an item is now
+    /// shown.
     ///
     /// Failures here are shown as toasts, not `UiEvent::Error`: no card is open for them, and
     /// the overlay drops errors after a card was dismissed.
-    async fn hotkey_check(&mut self, forward: &str) -> bool {
-        let Some(d) = &self.desktop else {
-            tracing::warn!("hotkey check without Hyprland integration");
+    async fn hotkey_check(&mut self, forward: Option<&str>) -> bool {
+        let Some(b) = self.backend.clone() else {
+            tracing::warn!("hotkey check without desktop integration");
             return false;
         };
-        let win = match d.active_window().await {
-            Ok(w) => w,
+        let win = match b.focus.focused().await {
+            Ok(Some(w)) => w,
+            Ok(None) => {
+                tracing::debug!("no focused window");
+                return false;
+            }
             Err(e) => {
-                tracing::warn!("activewindow failed: {e}");
-                self.toast(format!("Hyprland IPC failed: {e}"), None);
+                tracing::warn!("focused window unknown: {e}");
+                self.toast(focus_error_message(&e), None);
                 return false;
             }
         };
-        let win = match win {
-            Some(w) if is_game_window(&self.cfg, &w) => w,
-            Some(w) => {
-                tracing::debug!("not the game ({} / {}), forwarding {forward}", w.class, w.title);
-                match hypr::split_hotkey(forward) {
-                    Some((mods, key)) => {
-                        if let Err(e) = d.send_shortcut(&mods, &key, &w.address).await {
-                            tracing::warn!("forwarding {forward} failed: {e}");
-                        }
-                    }
-                    None => tracing::warn!("cannot forward invalid hotkey {forward:?}"),
-                }
-                return false;
+        if !win.is_game(&self.cfg) {
+            tracing::debug!("not the game ({} / {})", win.class, win.title);
+            if let Some(hk) = forward {
+                self.forward(&b, hk, &win).await;
             }
-            None => {
-                tracing::debug!("no active window");
-                return false;
-            }
-        };
+            return false;
+        }
+        self.game_seen_unix = Some(unix_now());
 
         if let Err(msg) = self.ready() {
-            let a = anchor(d).await;
+            let a = b.pointer.anchor().await;
             self.toast(msg, a);
             return false;
         }
 
         // `Some(prev)` = restore `prev` (None = clipboard was empty) afterwards.
         let saved: Option<Option<String>> = if self.cfg.restore_clipboard {
-            match d.clip_read().await {
+            match b.clipboard.read().await {
                 Ok(prev) => Some(prev),
                 Err(e) => {
                     tracing::warn!("cannot save clipboard: {e}");
@@ -587,16 +734,17 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         } else {
             None
         };
-        // A placeholder instead of clearing: see `clipboard_sentinel`.
-        if let Err(e) = d.clip_write(clipboard_sentinel()).await {
-            tracing::warn!("resetting clipboard failed: {e}");
+        // A placeholder instead of clearing: see `clipboard_sentinel`. Without it the
+        // previous clipboard text could be taken for the copy.
+        if let Err(e) = b.clipboard.write(clipboard_sentinel()).await {
+            tracing::warn!("writing the clipboard placeholder failed: {e}");
+            let a = b.pointer.anchor().await;
+            self.no_item(a, CLIPBOARD_NOT_WRITABLE).await;
+            return false;
         }
-        let copied = match d.send_shortcut(COPY_MODS, COPY_KEY, &win.address).await {
+        let copied = match b.keys.send(&backend::copy_combo(), &win.id).await {
             Err(e) => Err(format!("Could not send the copy keystroke: {e}")),
-            Ok(()) => {
-                let (text, a) = tokio::join!(d.wait_for_item(&self.cfg.item_header), anchor(d));
-                Ok((text, a))
-            }
+            Ok(()) => Ok(tokio::join!(b.clipboard.wait_for_item(&self.cfg.item_header), b.pointer.anchor())),
         };
         let got_item = matches!(copied, Ok((Ok(Some(_)), _)));
         let restore = match saved {
@@ -607,8 +755,8 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         };
         if let Some(prev) = restore {
             let r = match prev {
-                Some(t) => d.clip_write(t).await,
-                None => d.clip_clear().await,
+                Some(t) => b.clipboard.write(t).await,
+                None => b.clipboard.clear().await,
             };
             if let Err(e) = r {
                 tracing::warn!("restoring clipboard failed: {e}");
@@ -618,13 +766,13 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             Ok(v) => v,
             Err(msg) => {
                 tracing::warn!("{msg}");
-                let a = anchor(d).await;
+                let a = b.pointer.anchor().await;
                 self.toast(msg, a);
                 return false;
             }
         };
         match text {
-            Ok(Some(text)) => self.start_check(&text, a, true, Origin::Overlay).await.is_ok(),
+            Ok(Some(text)) => self.start_check(&text, a, Origin::Overlay).await.is_ok(),
             Ok(None) => {
                 tracing::info!("no item under cursor");
                 self.no_item(a, "No item under cursor").await;
@@ -638,23 +786,43 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         }
     }
 
+    /// Item text seen on the clipboard (the "copy" trigger mode): priced when it is item
+    /// text and no other window than the game has focus.
+    async fn copied(&mut self, text: String) {
+        if clip::match_item_header(&text, &self.cfg.item_header).is_none() {
+            return;
+        }
+        let Some(b) = self.backend.clone() else { return };
+        match b.focus.focused().await {
+            Ok(Some(w)) if !w.is_game(&self.cfg) => {
+                tracing::debug!("item text copied outside the game ({} / {})", w.class, w.title);
+                return;
+            }
+            Ok(Some(_)) => self.game_seen_unix = Some(unix_now()),
+            Ok(None) | Err(_) => {}
+        }
+        let a = b.pointer.anchor().await;
+        let _ = self.start_check(&text, a, Origin::Overlay).await;
+        self.send_status();
+    }
+
     /// A check produced nothing: the old card is replaced by a toast.
     async fn no_item(&mut self, a: Option<Anchor>, msg: &str) {
         let had_card = self.shown.take().is_some();
-        self.cancel_pricing();
+        self.cancel_pricing(Origin::Overlay);
         self.toast(msg, a);
         if had_card {
-            self.leave_submap().await;
+            self.set_mode(Mode::Off).await;
         }
     }
 
     async fn close(&mut self, notify_ui: bool) {
-        self.cancel_pricing();
+        self.cancel_pricing(Origin::Overlay);
         self.shown = None;
         if notify_ui {
             self.send(UiEvent::Close);
         }
-        self.leave_submap().await;
+        self.set_mode(Mode::Off).await;
     }
 
     pub(crate) async fn handle_command(&mut self, cmd: Command, reply: oneshot::Sender<Reply>) {
@@ -666,21 +834,15 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             Command::Check { forward } => {
                 // Answer first: the trigger process should not wait for the copy round-trip.
                 let _ = reply.send(ok);
-                // The bind passes the key that fired it; the config may have changed since the
-                // daemon started.
-                let hk = forward.unwrap_or_else(|| self.cfg.hotkey_check.clone());
-                self.hotkey_check(&hk).await;
+                self.hotkey_check(forward.as_deref()).await;
+                self.send_status();
             }
             Command::Details { forward } => {
                 let _ = reply.send(ok);
-                if self.shown.is_some() {
+                if self.shown.is_some() || self.hotkey_check(forward.as_deref()).await {
                     self.send(UiEvent::ShowDetails);
-                } else {
-                    let hk = forward.unwrap_or_else(|| self.cfg.hotkey_details.clone());
-                    if self.hotkey_check(&hk).await {
-                        self.send(UiEvent::ShowDetails);
-                    }
                 }
+                self.send_status();
             }
             Command::Close => {
                 let _ = reply.send(ok);
@@ -709,12 +871,11 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                 self.quit = true;
             }
             Command::CheckText { text } => {
-                let a = match &self.desktop {
-                    Some(d) => anchor(d).await,
+                let a = match &self.backend {
+                    Some(b) => b.pointer.anchor().await,
                     None => None,
                 };
-                let enter = self.desktop.is_some();
-                let r = match self.start_check(&text, a, enter, Origin::Overlay).await {
+                let r = match self.start_check(&text, a, Origin::Overlay).await {
                     Ok(()) => ok,
                     Err(f) => Reply { ok: false, message: Some(f.message), not_an_item: f.not_an_item },
                 };
@@ -723,41 +884,84 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         }
     }
 
-    /// Open a web URL: through Hyprland's exec when available (the browser then belongs to
-    /// the session, not to the daemon's service), else `xdg-open` directly.
+    /// Open a web URL with the backend's opener (or `xdg-open` without one).
     async fn open_url(&self, url: &str) -> Result<(), String> {
         let u = web_url(url)?;
-        if let Some(d) = &self.desktop {
-            let cmd = format!("xdg-open {}", setup::shell_quote(u));
-            match d.exec(&cmd).await {
-                Ok(()) => return Ok(()),
-                Err(e) => tracing::debug!("exec through Hyprland failed ({e}); running xdg-open"),
-            }
+        let opened = match &self.backend {
+            Some(b) => b.opener.open_url(u).await,
+            None => backend::xdg_open(u),
+        };
+        opened.map_err(|e| e.to_string())
+    }
+
+    /// Price the last search again (after an error). It goes through the trade client's rate
+    /// limiter like any search, so a Retry while blocked answers with the time left.
+    fn retry(&mut self) {
+        let Some(s) = self.last_search.clone() else {
+            tracing::debug!("nothing to retry");
+            return;
+        };
+        if s.origin == Origin::Overlay && self.shown.is_none() {
+            tracing::debug!("the card to retry was closed");
+            return;
         }
-        open_url(u)
+        match self.ready() {
+            Ok(p) => self.spawn_pricing(p, s.item, s.plan, s.origin),
+            Err(msg) => self.error(ErrorKind::NotReady, msg, s.origin),
+        }
+    }
+
+    /// Use a new config: tell the UI what it reads, rebuild the engine when price settings
+    /// changed (the old engine keeps working until the new one is ready) and check the
+    /// hotkey binds again.
+    fn apply_config(&mut self, cfg: Config) {
+        let old = std::mem::replace(&mut self.cfg, cfg);
+        let ui = UiConfig::from(&self.cfg);
+        if UiConfig::from(&old) != ui {
+            self.send(UiEvent::Config(ui));
+        }
+        if engine_settings(&old) != engine_settings(&self.cfg)
+            && let Some(tx) = &self.rebuild
+        {
+            tracing::info!("price settings changed; reloading price data");
+            let _ = tx.send(self.cfg.clone());
+        }
+        self.hotkeys = None;
+        self.send_status();
     }
 
     pub(crate) async fn handle_request(&mut self, req: UiRequest) {
         match req {
             UiRequest::Search { item, plan, origin } => match self.ready() {
                 Ok(p) => {
-                    self.shown = Some(item.clone());
+                    if origin == Origin::Overlay {
+                        self.shown = Some(item.clone());
+                    }
                     self.spawn_pricing(p, item, plan, origin);
                 }
                 Err(msg) => self.error(ErrorKind::NotReady, msg, origin),
             },
             UiRequest::CheckText { text, origin } => {
-                let enter = self.desktop.is_some();
-                let _ = self.start_check(&text, None, enter, origin).await;
+                let _ = self.start_check(&text, None, origin).await;
+                self.send_status();
             }
+            UiRequest::Retry => self.retry(),
+            UiRequest::OpenSearch { plan } => {
+                let opened = match self.ready() {
+                    Ok(p) => self.open_url(&p.search_url(&plan)).await,
+                    Err(msg) => Err(msg),
+                };
+                if let Err(e) = opened {
+                    tracing::warn!("{e}");
+                    self.error(ErrorKind::Other, e, Origin::Overlay);
+                }
+            }
+            UiRequest::ApplyConfig(cfg) => self.apply_config(*cfg),
             UiRequest::OpenUrl { url } => {
                 if let Err(e) = self.open_url(&url).await {
                     tracing::warn!("{e}");
                     self.error(ErrorKind::Other, e, Origin::Overlay);
                 }
-            }
-            UiRequest::Retry | UiRequest::OpenSearch { .. } | UiRequest::ApplyConfig(_) => {
-                tracing::debug!("ignoring {req:?}")
             }
             UiRequest::Closed { seq } if seq == self.showing.load(Ordering::Relaxed) => {
                 self.close(false).await
@@ -772,15 +976,12 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             }
             UiRequest::DetailsOpened { .. } => {
                 if self.shown.is_some() {
-                    self.enter(SUBMAP_DETAILS).await;
+                    self.set_mode(Mode::Details).await;
                 }
             }
             UiRequest::DetailsClosed { .. } => {
-                if self.shown.is_some() {
-                    self.enter_submap().await;
-                } else {
-                    self.leave_submap().await;
-                }
+                let mode = if self.shown.is_some() { Mode::Card } else { Mode::Off };
+                self.set_mode(mode).await;
             }
         }
     }
@@ -788,8 +989,8 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
     /// Receive and forward the next pricing event (tests).
     #[cfg(test)]
     async fn pump(&mut self) {
-        if let Some((g, ev)) = self.done_rx.recv().await {
-            self.on_done(g, ev);
+        if let Some(done) = self.done_rx.recv().await {
+            self.on_done(done);
         }
     }
 
@@ -801,13 +1002,19 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         mut engine: mpsc::Receiver<EngineStatus<P>>,
         shutdown: impl Future<Output = Exit>,
     ) -> Exit {
-        if self.desktop.is_some() {
-            // A previous instance may have died inside the submap.
-            self.leave_submap().await;
+        if let Some(b) = &self.backend {
+            self.send(UiEvent::Capabilities(b.caps));
+            // A previous instance may have died while a card was shown.
+            self.set_mode(Mode::Off).await;
         }
+        self.send_status();
+        let mut hotkeys = self.hotkey_rx.take();
+        let mut copies = self.copies_rx.take();
+        let mut league_poll = tokio::time::interval_at(Instant::now() + LEAGUE_POLL, LEAGUE_POLL);
         tokio::pin!(shutdown);
         let (mut cmd_open, mut req_open, mut engine_open) = (true, true, true);
         let exit = loop {
+            let unblocked = self.rate_limited_until.unwrap_or_else(Instant::now);
             tokio::select! {
                 exit = &mut shutdown => break exit,
                 c = commands.recv(), if cmd_open => match c {
@@ -819,6 +1026,17 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                     }
                     None => cmd_open = false,
                 },
+                c = recv_unbounded(&mut hotkeys), if hotkeys.is_some() => match c {
+                    Some(cmd) => {
+                        let (reply, _) = oneshot::channel();
+                        self.handle_command(cmd, reply).await;
+                    }
+                    None => hotkeys = None,
+                },
+                t = recv_bounded(&mut copies), if copies.is_some() => match t {
+                    Some(text) => self.copied(text).await,
+                    None => copies = None,
+                },
                 r = requests.recv(), if req_open => match r {
                     Ok(req) => self.handle_request(req).await,
                     Err(_) => req_open = false,
@@ -827,17 +1045,37 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
                     Some(st) => self.on_engine(st),
                     None => engine_open = false,
                 },
-                Some((g, ev)) = self.done_rx.recv() => self.on_done(g, ev),
+                Some(done) = self.done_rx.recv() => self.on_done(done),
+                _ = tokio::time::sleep_until(unblocked), if self.rate_limited_until.is_some() => {
+                    self.rate_limited_until = None;
+                    self.send_status();
+                }
+                _ = league_poll.tick() => self.check_league(),
             }
         };
-        self.cancel_pricing();
+        self.cancel_pricing(Origin::Overlay);
+        self.cancel_pricing(Origin::Window);
         if self.shown.is_some() {
             self.send(UiEvent::Close);
         }
-        if self.desktop.is_some() {
-            self.leave_submap().await;
+        if self.backend.is_some() {
+            self.set_mode(Mode::Off).await;
         }
         exit
+    }
+}
+
+async fn recv_unbounded<T>(rx: &mut Option<mpsc::UnboundedReceiver<T>>) -> Option<T> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => None,
+    }
+}
+
+async fn recv_bounded<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => None,
     }
 }
 
@@ -859,33 +1097,94 @@ fn web_url(url: &str) -> Result<&str, String> {
     }
 }
 
-/// Open an http(s) URL with `xdg-open`, detached from the daemon's process group.
-fn open_url(url: &str) -> Result<(), String> {
-    backend::xdg_open(web_url(url)?).map_err(|e| e.to_string())
+/// How long a failed engine start asks to wait: the Retry-After of a rate limit.
+fn retry_after(e: &anyhow::Error) -> Option<Duration> {
+    e.chain().find_map(|cause| match cause.downcast_ref::<TradeError>() {
+        Some(TradeError::RateLimited { retry_after_s }) => Some(Duration::from_secs(*retry_after_s)),
+        _ => None,
+    })
 }
 
-/// Build the engine, retrying with exponential backoff until it works.
-async fn build_engine(cfg: Config, tx: mpsc::Sender<EngineStatus<Engine>>) {
+/// Run `attempt` until it succeeds, reporting each failure on `tx`. The waits between
+/// attempts grow from 2 s to 60 s and are never shorter than a rate limit's Retry-After.
+/// None when nobody listens any more.
+async fn retry_build<P, F, Fut>(mut attempt: F, tx: &mpsc::Sender<EngineStatus<P>>) -> Option<P>
+where
+    P: Send + 'static,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = anyhow::Result<P>> + Send + 'static,
+{
     let mut delay = BACKOFF_START;
     loop {
         // Own task so a panic inside the engine becomes a retryable failure.
-        let attempt = tokio::spawn(Engine::new(cfg.clone())).await;
-        let err = match attempt {
-            Ok(Ok(engine)) => {
-                start_icons(&engine);
-                let _ = tx.send(EngineStatus::Ready(engine)).await;
-                return;
-            }
-            Ok(Err(e)) => format!("{e:#}"),
-            Err(e) if e.is_panic() => "internal error while loading price data".to_string(),
-            Err(_) => return, // runtime shutting down
+        let mut task = AbortOnDrop(tokio::spawn(attempt()));
+        let (err, wait) = match (&mut task.0).await {
+            Ok(Ok(built)) => return Some(built),
+            Ok(Err(e)) => (format!("{e:#}"), retry_after(&e).map_or(delay, |r| r.max(delay))),
+            Err(e) if e.is_panic() => ("internal error while loading price data".to_string(), delay),
+            Err(_) => return None, // runtime shutting down
         };
-        tracing::warn!("loading price data failed: {err}; retrying in {}s", delay.as_secs());
+        tracing::warn!("loading price data failed: {err}; retrying in {}s", wait.as_secs());
         if tx.send(EngineStatus::Failed(err)).await.is_err() {
-            return;
+            return None;
         }
-        tokio::time::sleep(delay).await;
+        tokio::time::sleep(wait).await;
         delay = (delay * 2).min(BACKOFF_MAX);
+    }
+}
+
+/// Build the engine, then a new one for every config that arrives on `rebuild`. The trade
+/// client is made once (again only when the endpoints or the User-Agent change), so its rate
+/// limiters see every attempt and every engine.
+async fn build_engines(
+    mut cfg: Config,
+    mut rebuild: mpsc::UnboundedReceiver<Config>,
+    tx: mpsc::Sender<EngineStatus<Engine>>,
+) {
+    let mut client: Option<Arc<TradeClient>> = None;
+    loop {
+        if client.is_none() {
+            let cache_dir = Config::cache_dir();
+            if let Err(e) = std::fs::create_dir_all(&cache_dir) {
+                tracing::warn!("cannot create cache dir {}: {e}", cache_dir.display());
+            }
+            match TradeClient::new(&cfg, cache_dir) {
+                Ok(c) => client = Some(Arc::new(c)),
+                Err(e) => {
+                    let msg = format!("cannot create the trade client: {e}");
+                    if tx.send(EngineStatus::Failed(msg)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        let next = match client.clone() {
+            Some(c) => {
+                let attempt_cfg = cfg.clone();
+                let attempts = retry_build(move || Engine::with_client(attempt_cfg.clone(), c.clone()), &tx);
+                tokio::select! {
+                    built = attempts => {
+                        let Some(engine) = built else { return };
+                        start_icons(&engine);
+                        if tx.send(EngineStatus::Ready(engine)).await.is_err() {
+                            return;
+                        }
+                        rebuild.recv().await
+                    }
+                    // New settings while the start keeps failing: try those instead.
+                    new = rebuild.recv() => new,
+                }
+            }
+            None => rebuild.recv().await,
+        };
+        let Some(mut new) = next else { return };
+        while let Ok(newer) = rebuild.try_recv() {
+            new = newer;
+        }
+        if new.endpoints != cfg.endpoints || new.user_agent() != cfg.user_agent() {
+            client = None;
+        }
+        cfg = new;
     }
 }
 
@@ -925,18 +1224,20 @@ async fn shutdown_future(stop: oneshot::Receiver<()>) -> Exit {
 }
 
 /// Everything that runs on the tokio side of the daemon.
-async fn core_main<D: Desktop>(
+async fn core_main(
     cfg: Config,
-    desktop: Option<D>,
+    backend: Option<Backend>,
     server: Option<ipc::IpcServer>,
     (ui, mode): (async_channel::Sender<UiEvent>, UiMode),
     requests: async_channel::Receiver<UiRequest>,
     stop: oneshot::Receiver<()>,
 ) -> Exit {
     let (engine_tx, engine_rx) = mpsc::channel(4);
-    let builder = tokio::spawn(build_engine(cfg.clone(), engine_tx));
+    let (rebuild_tx, rebuild_rx) = mpsc::unbounded_channel();
+    let builder = tokio::spawn(build_engines(cfg.clone(), rebuild_rx, engine_tx));
     let (cmd_tx, cmd_rx) = mpsc::channel::<ipc::Request>(16);
-    let mut core: Core<Engine, D> = Core::new(cfg, desktop, ui);
+    let mut core: Core<Engine> = Core::new(cfg, backend, ui).with_rebuild(rebuild_tx);
+    core.listen();
     match mode {
         UiMode::Headless => core = core.without_ui(),
         UiMode::App => core = core.with_window(),
@@ -1016,7 +1317,7 @@ fn no_gui_feature(hint: &str) -> anyhow::Result<()> {
     }
 }
 
-/// `poe2-pricer daemon`: IPC socket + Hyprland + clipboard + core loop; GTK overlay on the calling
+/// `poe2-pricer daemon`: IPC socket + desktop backend + core loop; GTK overlay on the calling
 /// (main) thread when `gui`, else results are logged.
 pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
     if gui {
@@ -1029,7 +1330,7 @@ pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
         tracing::info!("poe2-pricer is already running; nothing to do");
         return Ok(());
     };
-    let desktop = RealDesktop::from_env();
+    let backend = session_backend(&cfg).unwrap_or_else(|| Backend::unsupported(DesktopKind::Unknown));
     if !gui {
         let (ev_tx, ev_rx) = async_channel::unbounded::<UiEvent>();
         let (req_tx, req_rx) = async_channel::unbounded::<UiRequest>();
@@ -1038,7 +1339,7 @@ pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
         rt.spawn(log_events(ev_rx));
         let exit = rt.block_on(core_main(
             cfg,
-            Some(desktop),
+            Some(backend),
             Some(server),
             (ev_tx, UiMode::Headless),
             req_rx,
@@ -1049,7 +1350,7 @@ pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
         rt.shutdown_timeout(Duration::from_secs(1));
         return Ok(());
     }
-    run_with_ui(rt, cfg, Some(desktop), Some(server), UiMode::Overlay)
+    run_with_ui(rt, cfg, Some(backend), Some(server), UiMode::Overlay)
 }
 
 /// Message of a failed `Command::Show`: the running instance has no window.
@@ -1115,23 +1416,23 @@ pub fn run_app(cfg: Config) -> anyhow::Result<AppOutcome> {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let desktop = RealDesktop::from_env();
-    run_with_ui(rt, cfg, Some(desktop), Some(server), UiMode::App)?;
+    let backend = session_backend(&cfg).unwrap_or_else(|| Backend::unsupported(DesktopKind::Unknown));
+    run_with_ui(rt, cfg, Some(backend), Some(server), UiMode::App)?;
     Ok(AppOutcome::Ran)
 }
 
-/// `poe2-pricer gui`: fallback paste window with the same core loop, no Hyprland, no socket.
+/// `poe2-pricer gui`: fallback paste window with the same core loop, no desktop calls, no socket.
 pub fn run_window(cfg: Config) -> anyhow::Result<()> {
     no_gui_feature("use `poe2-pricer check`")?;
     let rt = runtime()?;
-    run_with_ui::<RealDesktop>(rt, cfg, None, None, UiMode::Window)
+    run_with_ui(rt, cfg, None, None, UiMode::Window)
 }
 
 #[cfg_attr(not(feature = "gui"), allow(unused_variables))]
-fn run_with_ui<D: Desktop>(
+fn run_with_ui(
     rt: tokio::runtime::Runtime,
     cfg: Config,
-    desktop: Option<D>,
+    backend: Option<Backend>,
     server: Option<ipc::IpcServer>,
     mode: UiMode,
 ) -> anyhow::Result<()> {
@@ -1142,7 +1443,7 @@ fn run_with_ui<D: Desktop>(
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let core_cfg = cfg.clone();
         let core = std::thread::Builder::new().name("poe2-pricer-core".into()).spawn(move || {
-            let exit = rt.block_on(core_main(core_cfg, desktop, server, (ev_tx, mode), req_rx, stop_rx));
+            let exit = rt.block_on(core_main(core_cfg, backend, server, (ev_tx, mode), req_rx, stop_rx));
             rt.shutdown_timeout(Duration::from_secs(1));
             if matches!(exit, Exit::Signal | Exit::Quit) {
                 // The UI quits when the event channel closes; if it doesn't, don't hang.
@@ -1166,7 +1467,7 @@ fn run_with_ui<D: Desktop>(
     }
     #[cfg(not(feature = "gui"))]
     {
-        drop((rt, cfg, desktop, server, mode));
+        drop((rt, cfg, backend, server, mode));
         anyhow::bail!("this poe2-pricer was built without the \"gui\" feature")
     }
 }
