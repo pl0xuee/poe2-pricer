@@ -2,6 +2,7 @@
 //! with hotkey setup, the recent checks and the settings. Closing it, or pressing Quit,
 //! stops poe2-pricer.
 
+mod column;
 mod config_error;
 mod recent;
 mod settings;
@@ -174,7 +175,7 @@ impl AppWindow {
         footer.append(&about);
         footer.append(&quit);
         root.append(&footer);
-        window.set_child(Some(&root));
+        window.set_child(Some(&column::centred(&root)));
 
         let this = Rc::new(AppWindow {
             window,

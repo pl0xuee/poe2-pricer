@@ -887,14 +887,14 @@ fn plan_notes(
         }
         (_, true) => {
             note(format!(
-                "there is no X display, so {check} and {details} can't copy the item from the game. Run the \
+                "There is no X display, so {check} and {details} can't copy the item from the game. Run the \
                  game under Xwayland."
             ));
             false
         }
         (TriggerMode::Copy, false) => {
             note(format!(
-                "trigger mode is copy: press Ctrl+Alt+C over an item in the game and poe2-pricer prices it. \
+                "Trigger mode is copy: press Ctrl+Alt+C over an item in the game and poe2-pricer prices it. \
                  To use {check} instead, set trigger_mode = \"hotkey\" in config.toml."
             ));
             false
@@ -905,7 +905,7 @@ fn plan_notes(
         }
         (TriggerMode::Hotkey, false) => {
             note(format!(
-                "there is no X display, so poe2-pricer can't take {check} here. Run the game under Xwayland, \
+                "There is no X display, so poe2-pricer can't take {check} here. Run the game under Xwayland, \
                  or set trigger_mode = \"copy\" in config.toml."
             ));
             false

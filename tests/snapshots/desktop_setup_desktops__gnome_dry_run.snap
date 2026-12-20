@@ -6,5 +6,5 @@ expression: "&brief(&run(&p, dry_run(), &s, \"poe2-pricer\"))"
 [dry-run] would create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon
 kept existing ~/.config/poe2-pricer/config.toml
 On GNOME the price card opens as a normal window. Click it before using Esc or Enter. Esc closes it (a click outside does not).
-trigger mode is copy: press Ctrl+Alt+C over an item in the game and poe2-pricer prices it. To use Ctrl+Alt+D instead, set trigger_mode = "hotkey" in config.toml.
+Trigger mode is copy: press Ctrl+Alt+C over an item in the game and poe2-pricer prices it. To use Ctrl+Alt+D instead, set trigger_mode = "hotkey" in config.toml.
 GNOME has no overlay layer, so run the game in Windowed or Borderless mode to see the price card.
