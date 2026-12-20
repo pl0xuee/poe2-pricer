@@ -93,7 +93,7 @@ impl Overlay {
                 }),
                 on_open_url: Box::new(move |url| {
                     if let Some(o) = w2.upgrade() {
-                        send_request(&o.requests, UiRequest::OpenUrl { url });
+                        send_request(&o.requests, UiRequest::OpenUrl { url, origin: Origin::Overlay });
                         // Hand the keyboard (details grab, Enter/Esc submap binds) to the
                         // browser: close the card after the OpenUrl so the order is kept.
                         o.close(true);
@@ -101,7 +101,7 @@ impl Overlay {
                 }),
                 on_open_search: Box::new(move |plan| {
                     if let Some(o) = w4.upgrade() {
-                        send_request(&o.requests, UiRequest::OpenSearch { plan });
+                        send_request(&o.requests, UiRequest::OpenSearch { plan, origin: Origin::Overlay });
                         o.close(true);
                     }
                 }),

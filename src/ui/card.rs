@@ -162,6 +162,8 @@ pub(crate) struct Card {
     detail: gtk::Label,
     countdown: gtk::Label,
     result_box: gtk::Box,
+    /// Ornament above the listings and notes; hidden when there are none.
+    divider: gtk::Box,
     listings: gtk::Box,
     notes: gtk::Box,
     actions: gtk::Box,
@@ -428,7 +430,8 @@ impl Card {
         result_box.append(&hero_sub);
         result_box.append(&chips);
         result_box.append(&trend);
-        result_box.append(&ornament());
+        let divider = ornament();
+        result_box.append(&divider);
         result_box.append(&listings);
         result_box.append(&notes);
         root.append(&result_box);
@@ -522,6 +525,7 @@ impl Card {
             detail,
             countdown,
             result_box,
+            divider,
             listings,
             notes,
             actions,
@@ -734,6 +738,16 @@ impl Card {
 
     /// Notes box for the display smoke test.
     #[cfg(all(test, poe2_pricer_display_tests))]
+    pub(super) fn test_divider(&self) -> gtk::Box {
+        self.divider.clone()
+    }
+
+    #[cfg(all(test, poe2_pricer_display_tests))]
+    pub(super) fn test_header(&self) -> gtk::Box {
+        self.header.clone()
+    }
+
+    #[cfg(all(test, poe2_pricer_display_tests))]
     pub(super) fn test_notes(&self) -> gtk::Box {
         self.notes.clone()
     }
@@ -844,6 +858,16 @@ impl Card {
         // A new check always restarts the "slow" hint, even if the card was already loading.
         self.was_loading.set(false);
         self.sync();
+    }
+
+    /// Forget the item shown before new text is checked: when the check fails before it
+    /// starts (not an item, price data not loaded), the error must not appear under the old
+    /// item, and Retry must not price it again.
+    pub fn clear_item(&self) {
+        let mut st = self.state.borrow_mut();
+        st.item = None;
+        st.plan = None;
+        st.details = false;
     }
 
     pub fn show_result(&self, item: &Item, plan: &QueryPlan, result: &PriceResult) {
@@ -1033,6 +1057,7 @@ impl Card {
             minor = note.next_sibling();
         }
         self.notes.set_visible(any_note);
+        self.divider.set_visible(any_note || self.listings.first_child().is_some());
 
         let editor = st.details && st.plan.is_some() && kind != CardKind::Toast;
         let retry_btn = error && !st.details && st.retryable && st.item.is_some();

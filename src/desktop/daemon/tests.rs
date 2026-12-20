@@ -979,7 +979,8 @@ async fn closed_request_and_open_url_validation() {
     assert_eq!(d.calls().last().unwrap(), "submap reset");
     drain(&rx);
     // Non-web URLs are refused (and nothing is spawned).
-    core.handle_request(UiRequest::OpenUrl { url: "file:///etc/passwd".into() }).await;
+    core.handle_request(UiRequest::OpenUrl { url: "file:///etc/passwd".into(), origin: Origin::Overlay })
+        .await;
     assert!(matches!(drain(&rx).as_slice(), [UiEvent::Error { .. }]));
 }
 
@@ -1225,9 +1226,23 @@ async fn open_search_opens_the_trade_site() {
     let d = FakeDesktop::with(Some(game()), None, None);
     let (mut core, rx) = setup(Config::default(), Some(d.clone()), PriceMode::Ok, 0);
     let plan = Box::new(plan_for(&item_for(ITEM_TEXT)));
-    core.handle_request(UiRequest::OpenSearch { plan }).await;
+    core.handle_request(UiRequest::OpenSearch { plan, origin: Origin::Overlay }).await;
     assert_eq!(d.calls(), vec!["open https://trade.example/search/Test".to_string()]);
     assert!(drain(&rx).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_that_fails_to_open_is_reported_where_it_was_clicked() {
+    let (mut core, rx) = setup(Config::default(), None, PriceMode::Ok, 0);
+    for origin in [Origin::Window, Origin::Overlay] {
+        // Not a web URL, so it fails before anything is opened.
+        let url = "file:///etc/passwd".to_string();
+        core.handle_request(UiRequest::OpenUrl { url, origin }).await;
+        match drain(&rx).as_slice() {
+            [UiEvent::Error { origin: o, .. }] => assert_eq!(*o, origin),
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -342,6 +342,14 @@ window.poe2-pricer-overlay.background {
   outline: none;
 }
 
+/* Selected text in the card's gold instead of the theme's blue. */
+.poe-card entry selection,
+.poe-card entry text selection,
+.poe-card spinbutton text selection {
+  background-color: rgba(228, 192, 106, 0.35);
+  color: #fff3d6;
+}
+
 .poe-card entry.error {
   color: @poepc_error;
   border-color: @poepc_error;

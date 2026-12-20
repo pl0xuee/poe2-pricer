@@ -425,6 +425,21 @@ fn card_states_flow() {
     card.set_details(false);
     card.show_error(ErrorKind::Network, "no connection", None, None);
     assert!(card.has_plan() && !card.can_open_details(), "no details under an error");
+
+    // Nothing listed and nothing noted: no divider above an empty space.
+    let empty = PriceResult {
+        estimate: None,
+        low: None,
+        high: None,
+        total_listed: Some(0),
+        listings: Vec::new(),
+        notes: Vec::new(),
+        ..result()
+    };
+    card.show_result(&it, &plan(), &empty);
+    assert!(result_box.is_visible() && !card.test_divider().is_visible());
+    card.show_result(&it, &plan(), &result());
+    assert!(card.test_divider().is_visible());
     win.destroy();
     pump(50);
 }
@@ -609,7 +624,7 @@ fn overlay_direct_flow() {
     let mut r = result();
     r.notes = vec![
         Note::Other("widened search: 0 results with all mods".into()),
-        Note::Other("only 3 priced listing(s): low confidence".into()),
+        Note::Other("only 3 priced listings: low confidence".into()),
         Note::OutliersDropped(1),
     ];
     r.plan = Some(big.clone());
@@ -909,6 +924,20 @@ fn window_retry_flow() {
         other => panic!("expected a CheckText, got {other:?}"),
     }
     assert!(rq_rx.try_recv().is_err());
+
+    // New text that fails before its check starts: the error is not shown under the old
+    // item, and there is nothing to retry.
+    w.handle(UiEvent::Loading { item: it.clone(), anchor: None, seq: 3, origin: Origin::Window });
+    w.handle(UiEvent::Result {
+        item: it,
+        plan: Box::new(plan()),
+        result: Box::new(result()),
+        origin: Origin::Window,
+    });
+    w.test_card().clear_item();
+    w.handle(network());
+    assert!(!w.test_card().test_header().is_visible());
+    assert!(!retry.is_visible());
     w.window.destroy();
     pump(50);
 }

@@ -179,12 +179,12 @@ pub enum UiRequest {
     CheckText { text: String, origin: Origin },
     /// Price the last search of `origin` again with its plan (after an error).
     Retry { origin: Origin },
-    /// Open the trade site with this plan's search.
-    OpenSearch { plan: Box<QueryPlan> },
+    /// Open the trade site with this plan's search. A failure goes to `origin`.
+    OpenSearch { plan: Box<QueryPlan>, origin: Origin },
     /// Use this config from now on (settings were saved).
     ApplyConfig(Box<Config>),
-    /// Open a URL in the default browser (core runs `xdg-open`).
-    OpenUrl { url: String },
+    /// Open a URL in the default browser (core runs `xdg-open`). A failure goes to `origin`.
+    OpenUrl { url: String, origin: Origin },
     /// Overlay was closed by the user or timeout; core leaves the Hyprland submap. `seq` is
     /// the one of the last `Loading`/`Toast` the UI saw: a `Closed` that crossed a newer
     /// showing (sent before the UI got it) is stale and ignored by the core.

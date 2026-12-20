@@ -200,7 +200,8 @@ pub fn widened_note(result: &PriceResult) -> Option<&Note> {
 /// Meta chip: "24 listed · trade", "poe.ninja".
 pub fn meta_text(result: &PriceResult) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(listed) = format_listed(result.total_listed) {
+    // "0 listed" would only repeat "No listings found".
+    if let Some(listed) = format_listed(result.total_listed.filter(|n| *n > 0)) {
         parts.push(listed);
     }
     parts.push(source_name(result.source).to_string());
@@ -1503,6 +1504,7 @@ mod tests {
         assert_eq!(format_listed(None), None);
         assert_eq!(source_name(PriceSource::Ninja), "poe.ninja");
         assert_eq!(meta_text(&result(Some(24))), "24 listed · trade");
+        assert_eq!(meta_text(&result(Some(0))), "trade");
         let mut r = result(None);
         r.source = PriceSource::Ninja;
         r.notes = vec![Note::NinjaSource { overview: "Currency".into() }];

@@ -1091,21 +1091,21 @@ impl<P: Pricer> Core<P> {
                 self.send_status();
             }
             UiRequest::Retry { origin } => self.retry(origin),
-            UiRequest::OpenSearch { plan } => {
+            UiRequest::OpenSearch { plan, origin } => {
                 let opened = match self.ready() {
                     Ok(p) => self.open_url(&p.search_url(&plan)).await,
                     Err(msg) => Err(msg),
                 };
                 if let Err(e) = opened {
                     tracing::warn!("{e}");
-                    self.error(ErrorKind::Other, e, Origin::Overlay);
+                    self.error(ErrorKind::Other, e, origin);
                 }
             }
             UiRequest::ApplyConfig(cfg) => self.apply_config(*cfg),
-            UiRequest::OpenUrl { url } => {
+            UiRequest::OpenUrl { url, origin } => {
                 if let Err(e) = self.open_url(&url).await {
                     tracing::warn!("{e}");
-                    self.error(ErrorKind::Other, e, Origin::Overlay);
+                    self.error(ErrorKind::Other, e, origin);
                 }
             }
             UiRequest::Closed { seq } if seq == self.showing.load(Ordering::Relaxed) => {

@@ -6,6 +6,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use super::card::{Card, CardCallbacks};
+use super::logic;
 use super::{retry_in_window, send_request};
 use crate::protocol::{Origin, UiEvent, UiRequest};
 
@@ -27,8 +28,12 @@ impl PasteWindow {
             on_details: Box::new(|card: &Card| {
                 card.set_details(true);
             }),
-            on_open_url: Box::new(move |url| send_request(&r1, UiRequest::OpenUrl { url })),
-            on_open_search: Box::new(move |plan| send_request(&r3, UiRequest::OpenSearch { plan })),
+            on_open_url: Box::new(move |url| {
+                send_request(&r1, UiRequest::OpenUrl { url, origin: Origin::Window })
+            }),
+            on_open_search: Box::new(move |plan| {
+                send_request(&r3, UiRequest::OpenSearch { plan, origin: Origin::Window })
+            }),
             on_search: Box::new(move |item, plan| {
                 send_request(&r2, UiRequest::Search { item, plan, origin: Origin::Window })
             }),
@@ -73,6 +78,9 @@ impl PasteWindow {
         // One scroller for the whole card; the editor's own filter scroller is turned off,
         // since a nested one would only get its minimum height.
         card.set_filters_scroll(false);
+        card.root.set_halign(gtk::Align::Center);
+        card.root.set_valign(gtk::Align::Start);
+        card.root.set_size_request(logic::DETAILS_WIDTH, -1);
         let card_scroll = gtk::ScrolledWindow::new();
         card_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         card_scroll.set_vexpand(true);
@@ -93,6 +101,7 @@ impl PasteWindow {
                     card.show_toast("Paste item text first");
                     return;
                 }
+                card.clear_item();
                 send_request(&requests, UiRequest::CheckText { text: s, origin: Origin::Window });
             }
         };
