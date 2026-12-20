@@ -1,0 +1,18 @@
+---
+source: tests/desktop_setup_desktops.rs
+expression: "&brief(&run(&p, opts, &s, \"poe2-pricer\"))"
+---
+[dry-run] would add the poe2-pricer shortcuts to GNOME's custom shortcuts: gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-check/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-details/']"
+[dry-run] would set the name of the GNOME shortcut "poe2-pricer: price check": gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-check/ name "'poe2-pricer: price check'"
+[dry-run] would set the command of the GNOME shortcut "poe2-pricer: price check": gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-check/ command "'poe2-pricer trigger check'"
+[dry-run] would set the key of the GNOME shortcut "poe2-pricer: price check": gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-check/ binding "'<Control><Alt>d'"
+[dry-run] would set the name of the GNOME shortcut "poe2-pricer: details": gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-details/ name "'poe2-pricer: details'"
+[dry-run] would set the command of the GNOME shortcut "poe2-pricer: details": gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-details/ command "'poe2-pricer trigger details'"
+[dry-run] would set the key of the GNOME shortcut "poe2-pricer: details": gsettings set org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/poe2-pricer-details/ binding "'<Control><Alt><Shift>d'"
+[dry-run] would create ~/.local/share/applications/poe2-pricer.desktop: app launcher entry
+[dry-run] would create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon
+kept existing ~/.config/poe2-pricer/config.toml
+On GNOME the price card opens as a normal window. Click it before using Esc or Enter. Esc closes it (a click outside does not).
+Ctrl+Alt+D and Ctrl+Alt+Shift+D now run poe2-pricer in every app.
+GNOME may ask once per session to allow remote input: poe2-pricer needs it to send Ctrl+Alt+C to the game. To avoid the prompt, press Ctrl+Alt+C in the game instead of the shortcuts.
+GNOME has no overlay layer, so run the game in Windowed or Borderless mode to see the price card.

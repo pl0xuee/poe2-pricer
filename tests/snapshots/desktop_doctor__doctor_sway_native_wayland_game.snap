@@ -1,0 +1,17 @@
+---
+source: tests/desktop_doctor.rs
+expression: report(&f)
+---
+config     ok       ~/.config/poe2-pricer/config.toml
+desktop    ok       sway (Wayland session)
+x11        ok       X display found (hotkeys, keys and pointer go through it)
+hotkeys    ok       Ctrl+D and Ctrl+Alt+D, taken while the game is focused
+clipboard  ok       Wayland clipboard (data-control)
+overlay    ok       layer-shell
+card keys  ok       Esc and Enter work while the card is open
+cursor     ok       the card opens next to the item
+binds      FAILED   not installed: run `poe2-pricer setup`
+daemon     ok       running
+game       warning  "Path of Exile 2" runs as a native Wayland window, which poe2-pricer can't reach on sway; run the game under Xwayland
+trade      ok       league Foo
+poe.ninja  ok       currency prices for Foo

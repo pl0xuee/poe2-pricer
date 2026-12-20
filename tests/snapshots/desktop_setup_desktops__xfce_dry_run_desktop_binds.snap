@@ -1,0 +1,11 @@
+---
+source: tests/desktop_setup_desktops.rs
+expression: "&brief(&run(&p, opts, &s, \"poe2-pricer\"))"
+---
+[dry-run] would add the XFCE shortcut Ctrl+Alt+D: xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt>d' -n -t string -s 'poe2-pricer trigger check'
+[dry-run] would add the XFCE shortcut Ctrl+Alt+Shift+D: xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt><Shift>d' -n -t string -s 'poe2-pricer trigger details'
+[dry-run] would create ~/.local/share/applications/poe2-pricer.desktop: app launcher entry
+[dry-run] would create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon
+kept existing ~/.config/poe2-pricer/config.toml
+On XFCE the price card opens as an X11 popup. Esc closes it (a click outside does not).
+Ctrl+Alt+D and Ctrl+Alt+Shift+D now run poe2-pricer in every app.

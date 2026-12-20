@@ -33,6 +33,39 @@ fn git_pkgbuild_installs_only_existing_files() {
     check("packaging/git/PKGBUILD");
 }
 
+/// The package names in the PKGBUILD array `name=('pkg' 'pkg: why' ...)`.
+fn array(pkgbuild: &str, name: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join(pkgbuild)).unwrap();
+    let start = text.find(&format!("\n{name}=(")).unwrap() + name.len() + 3;
+    let (mut items, mut quoted, mut current) = (Vec::new(), false, String::new());
+    for c in text[start..].chars() {
+        match c {
+            '\'' if quoted => items.push(std::mem::take(&mut current)),
+            '\'' => {}
+            ')' if !quoted => break,
+            _ if quoted => current.push(c),
+            _ => {}
+        }
+        if c == '\'' {
+            quoted = !quoted;
+        }
+    }
+    items.into_iter().map(|i| i.split(':').next().unwrap().to_string()).collect()
+}
+
+#[test]
+fn hyprland_is_optional() {
+    for pkgbuild in ["packaging/PKGBUILD", "packaging/git/PKGBUILD"] {
+        let depends = array(pkgbuild, "depends");
+        assert!(depends.contains(&"gtk4".to_string()), "{pkgbuild}: {depends:?}");
+        assert!(!depends.contains(&"hyprland".to_string()), "{pkgbuild}: {depends:?}");
+        let optdepends = array(pkgbuild, "optdepends");
+        assert!(optdepends.contains(&"hyprland".to_string()), "{pkgbuild}: {optdepends:?}");
+        assert!(optdepends.contains(&"xdg-utils".to_string()), "{pkgbuild}: {optdepends:?}");
+    }
+}
+
 #[test]
 fn release_pkgbuild_version_matches_cargo() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

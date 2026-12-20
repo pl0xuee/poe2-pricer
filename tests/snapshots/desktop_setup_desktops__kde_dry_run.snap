@@ -1,0 +1,10 @@
+---
+source: tests/desktop_setup_desktops.rs
+expression: "&brief(&run(&p, dry_run(), &session(DesktopKind::Kde, true, &none),\n\"poe2-pricer\"))"
+---
+[dry-run] would create ~/.local/share/applications/poe2-pricer.desktop: app launcher entry
+[dry-run] would create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon
+kept existing ~/.config/poe2-pricer/config.toml
+On KDE Plasma the price card opens as an overlay. Esc closes it (a click outside does not).
+poe2-pricer takes Ctrl+D and Ctrl+Alt+D itself while the game is focused.
+KDE Plasma may ask once per session to allow remote input: poe2-pricer needs it to send Ctrl+Alt+C to the game. To avoid the prompt, set trigger_mode = "copy" in config.toml.

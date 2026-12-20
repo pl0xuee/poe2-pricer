@@ -5,15 +5,17 @@
 pkgname=poe2-pricer
 pkgver=0.3.0
 pkgrel=1
-pkgdesc="Native Path of Exile 2 price checker with a Hyprland overlay"
+pkgdesc="Native Path of Exile 2 price checker for Linux desktops"
 arch=('x86_64' 'aarch64')
 url="https://github.com/pl0xuee/poe2-pricer"
 license=('MIT' 'OFL-1.1')
-depends=('gtk4' 'gtk4-layer-shell' 'hyprland' 'gcc-libs' 'glibc')
+depends=('gtk4' 'gtk4-layer-shell' 'gcc-libs' 'glibc')
 makedepends=('rust' 'cargo')
 # makepkg's LTO flags turn aws-lc-sys (rustls crypto) objects into GCC bitcode the Rust linker can't read.
 options=('!lto')
-optdepends=('libnotify: "not running" and start-up error notifications (notify-send)'
+optdepends=('hyprland: binds and overlay set up by poe2-pricer setup'
+            'xorg-xwayland: hotkeys and the copy key on desktops other than Hyprland'
+            'libnotify: "not running" and start-up error notifications (notify-send)'
             'xdg-utils: open trade site links in the browser (xdg-open)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('8c983fadfa7dfcb05443bceffcf24c8e0d8b7031bd247c82372c2134ebf084ac')

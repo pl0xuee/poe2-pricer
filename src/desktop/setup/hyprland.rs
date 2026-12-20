@@ -10,10 +10,11 @@
 //! (passed as `Options::flavor`), then an existing `hyprland.conf`; Lua by default.
 
 use super::{
-    Change, Options, SetupPaths, SetupReport, SetupState, apply, backup_of, exec_program, read_opt,
+    Change, Options, Session, SetupPaths, SetupReport, SetupState, apply, backup_of, exec_program, read_opt,
     shell_quote, tilde,
 };
 use crate::config::Config;
+use crate::desktop::backend::DesktopKind;
 use crate::desktop::hypr::{self, Flavor};
 use crate::desktop::ipc;
 use crate::keycombo::{KeyCombo, Mods};
@@ -523,7 +524,7 @@ pub(super) async fn install(
     if let Some(h) = &h {
         opts.flavor = running_flavor(h).await;
     }
-    let changes = super::plan(paths, opts, &program)?;
+    let changes = super::plan(paths, opts, &Session::for_desktop(DesktopKind::Hyprland), &program)?;
     apply(&changes, paths, opts.dry_run, out)?;
     let cfg = Config::load_from(&paths.config_file).unwrap_or_default();
     let notices = activate(h.as_ref(), opts, &cfg, &shell_quote(&program)).await;

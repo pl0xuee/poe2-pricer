@@ -1,24 +1,42 @@
-//! `poe2-pricer setup [--uninstall] [--dry-run] [--autostart]`: writes the desktop's hotkey
-//! binds (Hyprland: `hyprland`), installs the app launcher entry and icon when no package
+//! `poe2-pricer setup [--uninstall] [--dry-run] [--autostart] [--desktop-binds]`: sets up the
+//! desktop's side of the hotkeys, installs the app launcher entry and icon when no package
 //! did, and writes a default `config.toml` if missing.
 //!
-//! Planning (`plan`) is pure apart from reading files; `apply` performs and prints the
-//! changes. All paths come from `SetupPaths`, so tests run against a temporary HOME.
+//! Per desktop:
+//! - Hyprland (`hyprland`): binds and submaps in a snippet the Hyprland config loads.
+//! - sway (`sway`): binding modes for the open card in a file the sway config includes.
+//! - GNOME (`gnome`) and XFCE (`xfce`): nothing by default, as poe2-pricer grabs the hotkeys
+//!   itself while the game is focused; `--desktop-binds` adds desktop shortcuts.
+//! - KDE Plasma, Xorg sessions and other compositors: nothing to write; setup explains what
+//!   works there.
+//!
+//! Planning (`plan`) is pure apart from reading files and desktop settings (through
+//! `Settings`); `apply` performs and prints the changes. All paths come from `SetupPaths`, so
+//! tests run against a temporary HOME.
 
+mod gnome;
 mod hyprland;
+mod sway;
+mod xfce;
 
 pub use hyprland::{REQUIRE_LINE, choose_flavor, is_our_require_line, is_our_source_line, snippet};
 
-use crate::config::{Config, Endpoints};
-use crate::desktop::backend::DesktopKind;
+use crate::config::{Config, Endpoints, TriggerMode};
+use crate::desktop::backend::detect::{self, Detection, Env, desktop_label, desktop_title};
+use crate::desktop::backend::sway::Sway;
+use crate::desktop::backend::{DesktopKind, OverlayKind};
 use crate::desktop::hypr::Flavor;
+use crate::desktop::ipc;
+use crate::keycombo::{KeyCombo, Mods};
+use crate::protocol::Command;
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// Suffix of the one-time backup of `hyprland.conf` / `hyprland.lua`.
+/// Suffix of the one-time backup of `hyprland.conf` / `hyprland.lua` / the sway config.
 pub const BACKUP_SUFFIX: &str = ".poe2-pricer.bak";
 
 /// Files that setup reads and writes.
@@ -33,6 +51,10 @@ pub struct SetupPaths {
     pub hyprland_lua: PathBuf,
     /// `~/.config/hypr/poe2-pricer.lua`
     pub snippet_lua: PathBuf,
+    /// `~/.config/sway/config`
+    pub sway_config: PathBuf,
+    /// `~/.config/sway/poe2-pricer`
+    pub sway_snippet: PathBuf,
     /// `~/.config/poe2-pricer/config.toml`
     pub config_file: PathBuf,
     /// `~/.local/share/applications/poe2-pricer.desktop`
@@ -54,6 +76,8 @@ impl SetupPaths {
             snippet: hypr.join("poe2-pricer.conf"),
             hyprland_lua: hypr.join("hyprland.lua"),
             snippet_lua: hypr.join("poe2-pricer.lua"),
+            sway_config: config_dir.join("sway/config"),
+            sway_snippet: config_dir.join("sway/poe2-pricer"),
             config_file: config_dir.join("poe2-pricer").join("config.toml"),
             desktop_file: Self::desktop_file_in(&home.join(".local/share")),
             icon_file: Self::icon_file_in(&home.join(".local/share")),
@@ -106,7 +130,7 @@ impl SetupPaths {
     }
 }
 
-/// One-time backup path of a Hyprland config file.
+/// One-time backup path of a desktop config file.
 pub fn backup_of(path: &Path) -> PathBuf {
     let mut s = path.to_path_buf().into_os_string();
     s.push(BACKUP_SUFFIX);
@@ -125,12 +149,15 @@ fn tilde(home: &Path, p: &Path) -> String {
 pub struct Options {
     pub uninstall: bool,
     pub dry_run: bool,
-    /// Also start the daemon at every Hyprland login. Off by default: poe2-pricer is started
-    /// from the app launcher (`poe2-pricer app`) and stops when its window is closed.
+    /// Also start the daemon at every Hyprland or sway login. Off by default: poe2-pricer is
+    /// started from the app launcher (`poe2-pricer app`) and stops when its window is closed.
     pub autostart: bool,
     /// Config language of the running Hyprland, when known. Used when no `hyprland.lua`
     /// exists.
     pub flavor: Option<Flavor>,
+    /// Also bind the hotkeys in the desktop's own settings (sway, GNOME, XFCE), where they
+    /// take the keys in every app. Only for hotkeys with Alt or Super.
+    pub desktop_binds: bool,
 }
 
 /// One planned change.
@@ -151,8 +178,61 @@ pub enum Change {
     Remove {
         path: PathBuf,
     },
+    /// Run a command that changes a desktop setting (gsettings, xfconf-query).
+    Run {
+        argv: Vec<String>,
+        summary: String,
+    },
     /// Nothing to do / manual action needed; printed only.
     Notice(String),
+}
+
+/// Reads desktop settings that live outside files. Tests answer from a table.
+pub trait Settings {
+    /// Output of the read-only command `argv`; None when it is missing or fails.
+    fn read(&self, argv: &[&str]) -> Option<String>;
+}
+
+/// Runs the commands.
+pub struct SystemSettings;
+
+impl Settings for SystemSettings {
+    fn read(&self, argv: &[&str]) -> Option<String> {
+        let (program, args) = argv.split_first()?;
+        let out = std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+/// The desktop setup works on.
+pub struct Session<'a> {
+    pub detection: Detection,
+    pub settings: &'a dyn Settings,
+}
+
+impl Session<'static> {
+    /// `desktop` as this process's environment runs it, with the real settings.
+    pub fn for_desktop(desktop: DesktopKind) -> Session<'static> {
+        Session { detection: detect::for_desktop(desktop, &Env::from_process()), settings: &SystemSettings }
+    }
+}
+
+/// A command line as a person would type it into a shell. GVariant values are shown in
+/// double quotes, as they are easier to read there than with escaped single quotes.
+pub fn display_command(argv: &[String]) -> String {
+    let word = |a: &String| {
+        if a.contains('\'') && !a.contains(['"', '$', '`', '\\']) {
+            format!("\"{a}\"")
+        } else {
+            shell_quote(a)
+        }
+    };
+    argv.iter().map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// Name of the launcher entry (`/usr/share/applications/` or `~/.local/share/applications/`).
@@ -263,7 +343,7 @@ pub fn default_config_toml() -> String {
 # League id, or "auto" = the current softcore trade league.
 league = {league}
 
-# Hyprland window class of the game (see `hyprctl activewindow` while the game is focused).
+# Window class of the game. Run `poe2-pricer doctor` while the game runs to check it is found.
 game_window_class = {class}
 # Alternative match: the game is also detected when its window title is exactly this.
 game_window_title = {title}
@@ -441,8 +521,28 @@ pub fn apply(
                     }
                 }
             }
+            Change::Run { argv, summary } => {
+                let shown = display_command(argv);
+                writeln!(out, "{would}{summary}: {shown}")?;
+                if !dry_run {
+                    run_command(argv).with_context(|| format!("running {shown}"))?;
+                }
+            }
             Change::Notice(msg) => writeln!(out, "{msg}")?,
         }
+    }
+    Ok(())
+}
+
+fn run_command(argv: &[String]) -> anyhow::Result<()> {
+    let (program, args) = argv.split_first().context("empty command")?;
+    let out = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output()?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        bail!(
+            "{}",
+            if stderr.trim().is_empty() { out.status.to_string() } else { stderr.trim().to_string() }
+        );
     }
     Ok(())
 }
@@ -469,18 +569,78 @@ pub struct SetupReport {
     pub notices: Vec<String>,
 }
 
-fn not_supported(desktop: DesktopKind) -> String {
-    match desktop {
-        DesktopKind::Unknown => "setup does not recognise this desktop".into(),
-        other => format!("setup does not support {other}"),
-    }
+/// The check and details hotkeys of `cfg`, or what's wrong with them.
+fn hotkeys(cfg: &Config) -> anyhow::Result<(KeyCombo, KeyCombo)> {
+    let parse = |name: &str, value: &str| {
+        value.parse::<KeyCombo>().map_err(|e| {
+            anyhow::anyhow!(
+                "config key {name} = {value:?} is not a hotkey ({e}); write it like \"Ctrl+Alt+D\""
+            )
+        })
+    };
+    Ok((parse("hotkey_check", &cfg.hotkey_check)?, parse("hotkey_details", &cfg.hotkey_details)?))
+}
+
+/// May `combo` be bound for the whole desktop? Without Alt or Super it would take a key that
+/// other apps use (Ctrl+D bookmarks a page).
+fn fits_desktop_wide(combo: &KeyCombo) -> bool {
+    combo.mods.intersects(Mods::ALT | Mods::SUPER)
+}
+
+fn unknown_desktop() -> String {
+    format!(
+        "setup does not recognise this desktop; set backend in config.toml to one of {}",
+        DesktopKind::NAMES.join(", ")
+    )
 }
 
 /// State of the binds on `desktop` for the hotkeys in `cfg`.
 pub fn setup_state(paths: &SetupPaths, cfg: &Config, desktop: DesktopKind) -> SetupState {
+    setup_state_in(paths, cfg, &Session::for_desktop(desktop))
+}
+
+/// `setup_state` for a given session.
+pub fn setup_state_in(paths: &SetupPaths, cfg: &Config, session: &Session) -> SetupState {
+    binds_state_in(paths, cfg, session).unwrap_or(SetupState::Current)
+}
+
+/// Like `setup_state`, but None where setup installs nothing and nothing is needed: KDE, Xorg
+/// sessions, other compositors, and GNOME and XFCE without `--desktop-binds`.
+pub fn binds_state(paths: &SetupPaths, cfg: &Config, desktop: DesktopKind) -> Option<SetupState> {
+    binds_state_in(paths, cfg, &Session::for_desktop(desktop))
+}
+
+/// `binds_state` for a given session.
+pub fn binds_state_in(paths: &SetupPaths, cfg: &Config, session: &Session) -> Option<SetupState> {
+    let desktop = session.detection.desktop;
     match desktop {
-        DesktopKind::Hyprland => hyprland::setup_state(paths, cfg),
-        other => SetupState::Unsupported(not_supported(other)),
+        DesktopKind::Hyprland => return Some(hyprland::setup_state(paths, cfg)),
+        DesktopKind::Unknown => return Some(SetupState::Unsupported(unknown_desktop())),
+        _ => {}
+    }
+    let (check, details) = match hotkeys(cfg) {
+        Ok(k) => k,
+        Err(e) => return Some(SetupState::Unsupported(e.to_string())),
+    };
+    let exe = shell_quote(&exec_program());
+    let installed = match desktop {
+        DesktopKind::Sway => sway::state(paths, (&check, &details), &exe),
+        DesktopKind::Gnome => gnome::state(session.settings, &gnome::shortcuts(&check, &details, &exe)),
+        DesktopKind::Xfce => xfce::state(session.settings, &xfce::shortcuts(&check, &details, &exe)),
+        _ => None,
+    };
+    match installed {
+        Some(true) => Some(SetupState::Current),
+        Some(false) => Some(SetupState::Outdated),
+        None if desktop == DesktopKind::Sway => Some(SetupState::Missing),
+        None if cfg.trigger_mode(desktop) == TriggerMode::Hotkey && !session.detection.x11 => {
+            Some(SetupState::Unsupported(
+                "there is no X display, so poe2-pricer can't take the hotkeys; set trigger_mode = \"copy\" \
+                 in config.toml"
+                    .into(),
+            ))
+        }
+        None => None,
     }
 }
 
@@ -494,18 +654,83 @@ pub async fn install(
 ) -> anyhow::Result<SetupReport> {
     match desktop {
         DesktopKind::Hyprland => hyprland::install(paths, opts, out).await,
-        other => bail!("{}", not_supported(other)),
+        DesktopKind::Unknown if !opts.uninstall => bail!("{}", unknown_desktop()),
+        other => {
+            let program = exec_program();
+            let changes = plan(paths, opts, &Session::for_desktop(other), &program)?;
+            apply(&changes, paths, opts.dry_run, out)?;
+            let notices = activate(other, opts, &shell_quote(&program)).await;
+            for n in &notices {
+                writeln!(out, "{n}")?;
+            }
+            Ok(SetupReport { changes, notices })
+        }
     }
 }
 
-/// Work out what install/uninstall would change. `program` is the executable for exec lines
-/// and the launcher entry (unquoted, see `exec_program`).
-pub fn plan(paths: &SetupPaths, opts: Options, program: &str) -> anyhow::Result<Vec<Change>> {
+/// After writing (desktops other than Hyprland): reload sway and, with `--autostart`, start
+/// the daemon there if none answers. Returns what happened, one message per line.
+async fn activate(desktop: DesktopKind, opts: Options, exe: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let sway =
+        (desktop == DesktopKind::Sway).then(Sway::from_env).flatten().filter(|s| s.socket_path().exists());
+    if desktop == DesktopKind::Sway {
+        match &sway {
+            None => out.push("sway is not running here; the changes apply at the next login.".into()),
+            Some(_) if opts.dry_run => out.push("[dry-run] would reload sway".into()),
+            Some(s) => match s.reload().await {
+                Ok(()) => out.push("reloaded sway".into()),
+                Err(e) => out.push(format!("could not reload sway ({e}); run `swaymsg reload`")),
+            },
+        }
+    }
+    let reply = ipc::send(&ipc::socket_path(), &Command::Ping, Duration::from_secs(1)).await;
+    let running = ipc::ping_means_running(&reply);
+    if opts.uninstall {
+        if running {
+            out.push(format!("poe2-pricer is still running; quit it (or run `{exe} trigger quit`)."));
+        }
+        return out;
+    }
+    if running {
+        out.push("poe2-pricer is already running".into());
+    } else if let (true, Some(s)) = (opts.autostart, &sway) {
+        let command = format!("exec {exe} daemon");
+        if opts.dry_run {
+            out.push(format!("[dry-run] would start the daemon: {exe} daemon"));
+        } else {
+            match s.run(&command).await {
+                Ok(()) => out.push(format!("started the daemon ({exe} daemon)")),
+                Err(e) => out.push(format!("could not start the daemon ({e}); run `{exe} daemon`")),
+            }
+        }
+    }
+    out
+}
+
+/// Work out what install/uninstall would change in `session`. `program` is the executable
+/// for exec lines and the launcher entry (unquoted, see `exec_program`).
+pub fn plan(
+    paths: &SetupPaths,
+    opts: Options,
+    session: &Session,
+    program: &str,
+) -> anyhow::Result<Vec<Change>> {
+    let desktop = session.detection.desktop;
+    let exe = shell_quote(program);
     let mut changes = Vec::new();
     let t = |p: &Path| tilde(&paths.home, p);
 
     if opts.uninstall {
-        hyprland::plan_uninstall(paths, &mut changes)?;
+        if desktop == DesktopKind::Hyprland || paths.snippet.exists() || paths.snippet_lua.exists() {
+            hyprland::plan_uninstall(paths, &mut changes)?;
+        }
+        sway::plan_uninstall(paths, &mut changes)?;
+        match desktop {
+            DesktopKind::Gnome => gnome::plan(session.settings, &[], false, &mut changes),
+            DesktopKind::Xfce => xfce::plan(session.settings, &[], false, &mut changes),
+            _ => {}
+        }
         if written_by_us(&paths.desktop_file, DESKTOP_MARK)? {
             changes.push(Change::Remove { path: paths.desktop_file.clone() });
         }
@@ -519,7 +744,18 @@ pub fn plan(paths: &SetupPaths, opts: Options, program: &str) -> anyhow::Result<
         return Ok(changes);
     }
 
-    let flavor = hyprland::plan_snippet(paths, opts, &shell_quote(program), &mut changes)?;
+    if desktop == DesktopKind::Unknown {
+        bail!("{}", unknown_desktop());
+    }
+    let cfg = Config::load_from(&paths.config_file)?;
+    let mut desktop_wide = false;
+    let flavor = if desktop == DesktopKind::Hyprland {
+        Some(hyprland::plan_snippet(paths, opts, &exe, &mut changes)?)
+    } else {
+        let (check, details) = hotkeys(&cfg)?;
+        desktop_wide = plan_binds(paths, opts, session, (&check, &details), &exe, &mut changes);
+        None
+    };
     launcher_file(
         paths,
         &paths.desktop_file,
@@ -538,7 +774,11 @@ pub fn plan(paths: &SetupPaths, opts: Options, program: &str) -> anyhow::Result<
         "app icon",
         &mut changes,
     )?;
-    hyprland::plan_hook(paths, flavor, &mut changes)?;
+    match flavor {
+        Some(flavor) => hyprland::plan_hook(paths, flavor, &mut changes)?,
+        None if desktop == DesktopKind::Sway => sway::plan_include(paths, &mut changes)?,
+        None => {}
+    }
 
     if paths.config_file.exists() {
         changes.push(Change::Notice(format!("kept existing {}", t(&paths.config_file))));
@@ -550,22 +790,157 @@ pub fn plan(paths: &SetupPaths, opts: Options, program: &str) -> anyhow::Result<
             summary: "default configuration".into(),
         });
     }
+    if desktop != DesktopKind::Hyprland {
+        let (check, details) = hotkeys(&cfg)?;
+        plan_notes(opts, session, &cfg, (&check, &details), desktop_wide, &mut changes);
+    }
     Ok(changes)
+}
+
+/// The desktop's own binds on desktops other than Hyprland. Returns whether the hotkeys are
+/// bound for the whole desktop.
+fn plan_binds(
+    paths: &SetupPaths,
+    mut opts: Options,
+    session: &Session,
+    (check, details): (&KeyCombo, &KeyCombo),
+    exe: &str,
+    changes: &mut Vec<Change>,
+) -> bool {
+    let desktop = session.detection.desktop;
+    if opts.desktop_binds && !(fits_desktop_wide(check) && fits_desktop_wide(details)) {
+        changes.push(Change::Notice(format!(
+            "not binding {check} and {details} for the whole desktop: without Alt or Super they would take \
+             keys other apps use. Pick hotkeys like Ctrl+Alt+D in config.toml and run setup again."
+        )));
+        opts.desktop_binds = false;
+    }
+    match desktop {
+        DesktopKind::Sway => sway::plan_snippet(paths, opts, (check, details), exe, changes),
+        DesktopKind::Gnome => {
+            gnome::plan(session.settings, &gnome::shortcuts(check, details, exe), opts.desktop_binds, changes)
+        }
+        DesktopKind::Xfce => {
+            xfce::plan(session.settings, &xfce::shortcuts(check, details, exe), opts.desktop_binds, changes)
+        }
+        _ if opts.desktop_binds => changes.push(Change::Notice(format!(
+            "setup can't add shortcuts to {}; add these in its keyboard settings yourself:\n    \
+             {check}: {exe} trigger check\n    {details}: {exe} trigger details",
+            desktop_title(desktop)
+        ))),
+        _ => {}
+    }
+    opts.desktop_binds && matches!(desktop, DesktopKind::Sway | DesktopKind::Gnome | DesktopKind::Xfce)
+}
+
+/// What works on this desktop and what the user has to know (desktops other than Hyprland).
+fn plan_notes(
+    opts: Options,
+    session: &Session,
+    cfg: &Config,
+    (check, details): (&KeyCombo, &KeyCombo),
+    desktop_wide: bool,
+    changes: &mut Vec<Change>,
+) {
+    let det = &session.detection;
+    let desktop = det.desktop;
+    let caps = detect::capabilities(det);
+    let mut note = |s: String| changes.push(Change::Notice(s));
+    let card = match caps.overlay {
+        OverlayKind::LayerShell => "an overlay",
+        OverlayKind::X11Popup => "an X11 popup",
+        OverlayKind::PlainWindow => "a normal window",
+    };
+    let mut summary = format!("On {} the price card opens as {card}.", desktop_title(desktop));
+    if !caps.modal_keys {
+        summary.push_str(" Click it before using Esc or Enter.");
+    }
+    if !caps.click_outside {
+        summary.push_str(" Esc closes it (a click outside does not).");
+    }
+    note(summary);
+    let mode = cfg.trigger_mode(desktop);
+    let sends_copy_key = match (mode, desktop_wide) {
+        // The desktop's shortcuts run `trigger check` whatever the trigger mode.
+        (_, true) if det.x11 => {
+            note(format!("{check} and {details} now run poe2-pricer in every app."));
+            true
+        }
+        (_, true) => {
+            note(format!(
+                "there is no X display, so {check} and {details} can't copy the item from the game. Run the \
+                 game under Xwayland."
+            ));
+            false
+        }
+        (TriggerMode::Copy, false) => {
+            note(format!(
+                "trigger mode is copy: press Ctrl+Alt+C over an item in the game and poe2-pricer prices it. \
+                 To use {check} instead, set trigger_mode = \"hotkey\" in config.toml."
+            ));
+            false
+        }
+        (TriggerMode::Hotkey, false) if det.x11 => {
+            note(format!("poe2-pricer takes {check} and {details} itself while the game is focused."));
+            true
+        }
+        (TriggerMode::Hotkey, false) => {
+            note(format!(
+                "there is no X display, so poe2-pricer can't take {check} here. Run the game under Xwayland, \
+                 or set trigger_mode = \"copy\" in config.toml."
+            ));
+            false
+        }
+    };
+    if sends_copy_key && caps.copy_needs_consent {
+        let instead = match (mode, desktop_wide) {
+            (_, false) => "set trigger_mode = \"copy\" in config.toml",
+            (TriggerMode::Copy, true) => "press Ctrl+Alt+C in the game instead of the shortcuts",
+            (TriggerMode::Hotkey, true) => {
+                "set trigger_mode = \"copy\" in config.toml and press Ctrl+Alt+C in the game instead of the \
+                 shortcuts"
+            }
+        };
+        note(format!(
+            "{} may ask once per session to allow remote input: poe2-pricer needs it to send Ctrl+Alt+C to \
+             the game. To avoid the prompt, {instead}.",
+            desktop_title(desktop)
+        ));
+    }
+    if caps.overlay == OverlayKind::PlainWindow {
+        note(format!(
+            "{} has no overlay layer, so run the game in Windowed or Borderless mode to see the price card.",
+            desktop_title(desktop)
+        ));
+    }
+    if opts.autostart && desktop != DesktopKind::Sway {
+        note(format!(
+            "--autostart is not supported on {}; to start poe2-pricer at login, run: systemctl --user \
+             enable --now poe2-pricer.service",
+            desktop_title(desktop)
+        ));
+    }
 }
 
 /// `poe2-pricer setup`.
 pub async fn run(mut opts: Options) -> anyhow::Result<()> {
     let paths = SetupPaths::from_env()?;
     let mut out = std::io::stdout();
+    let cfg = Config::load_from(&paths.config_file).unwrap_or_default();
+    let detection = detect::detect(&cfg);
+    let desktop = detection.desktop;
     let unit = !opts.uninstall && systemd_unit_enabled();
     if unit && opts.autostart {
         writeln!(
             out,
-            "poe2-pricer.service is enabled in systemd and starts the daemon already; leaving the Hyprland autostart out"
+            "poe2-pricer.service is enabled in systemd and starts the daemon already; leaving the autostart out"
         )?;
         opts.autostart = false;
     }
-    install(&paths, opts, DesktopKind::Hyprland, &mut out).await?;
+    if desktop != DesktopKind::Unknown {
+        writeln!(out, "Desktop: {} ({} session)", desktop_label(desktop), detection.session.name())?;
+    }
+    install(&paths, opts, desktop, &mut out).await?;
     if unit {
         writeln!(
             out,
@@ -575,17 +950,19 @@ pub async fn run(mut opts: Options) -> anyhow::Result<()> {
     }
     if !opts.uninstall && !opts.dry_run {
         let cfg = Config::load_from(&paths.config_file).unwrap_or_default();
-        let start = if opts.autostart {
-            "poe2-pricer now starts with Hyprland.".to_string()
+        let start = if opts.autostart && matches!(desktop, DesktopKind::Hyprland | DesktopKind::Sway) {
+            format!("poe2-pricer now starts with {}.", desktop_title(desktop))
         } else {
             "Start poe2-pricer from your app launcher (or run `poe2-pricer app`); closing its window stops it."
                 .to_string()
         };
-        writeln!(
-            out,
-            "Done. {start} Then hover an item in Path of Exile 2 and press {} to price it ({} for details).",
-            cfg.hotkey_check, cfg.hotkey_details
-        )?;
+        let how = match (cfg.trigger_mode(desktop), hotkeys(&cfg)) {
+            (TriggerMode::Hotkey, Ok((check, details))) => {
+                format!("press {check} to price it ({details} for details)")
+            }
+            _ => "press Ctrl+Alt+C to price it".to_string(),
+        };
+        writeln!(out, "Done. {start} Then hover an item in Path of Exile 2 and {how}.")?;
     }
     Ok(())
 }

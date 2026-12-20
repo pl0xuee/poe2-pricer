@@ -1,0 +1,16 @@
+---
+source: tests/desktop_doctor.rs
+expression: out
+---
+config     ok       ~/.config/poe2-pricer/config.toml
+desktop    ok       GNOME (Wayland session)
+x11        warning  missing: no X display (Xwayland) at $DISPLAY
+hotkeys    FAILED   missing: without an X display poe2-pricer can't take the hotkeys; set trigger_mode = "copy" in config.toml
+clipboard  FAILED   missing: GNOME offers no clipboard access to background apps and there is no X display
+overlay    warning  missing: the price card opens as a normal window; run the game in Windowed or Borderless mode
+card keys  warning  missing: click the card before using Esc and Enter
+cursor     warning  missing: the card can't follow the pointer
+binds      warning  there is no X display
+daemon     ok       running
+game       ok       GNOME can't list windows here; the game is the window with class "steam_app_2694490" or title "Path of Exile 2"
+trade      FAILED   league list not loaded: timed out

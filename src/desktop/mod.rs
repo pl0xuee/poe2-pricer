@@ -1,5 +1,5 @@
-//! Desktop integration: backend traits, Hyprland IPC, clipboard, unix socket,
-//! daemon loop, `setup` installer, `doctor`, CLI report formatting.
+//! Desktop integration: backend traits, desktop detection, Hyprland and sway IPC, clipboard,
+//! unix socket, daemon loop, `setup` installer, `doctor`, CLI report formatting.
 
 pub mod backend;
 pub mod clip;

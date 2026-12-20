@@ -1,0 +1,14 @@
+---
+source: tests/desktop_doctor.rs
+expression: report(&f)
+---
+config     ok       ~/.config/poe2-pricer/config.toml not found, using defaults
+desktop    warning  not recognised (unknown session); set backend in config.toml to one of hyprland, sway, kde, gnome, xfce, wlroots, x11
+x11        warning  missing: no X display (Xwayland) at $DISPLAY
+hotkeys    FAILED   missing: without an X display poe2-pricer can't take the hotkeys; set trigger_mode = "copy" in config.toml
+clipboard  FAILED   missing: this desktop offers no clipboard access to background apps and there is no X display
+binds      warning  setup does not recognise this desktop; set backend in config.toml to one of hyprland, sway, kde, gnome, xfce, wlroots, x11
+daemon     ok       running
+game       ok       this desktop can't list windows here; the game is the window with class "steam_app_2694490" or title "Path of Exile 2"
+trade      ok       league Foo
+poe.ninja  ok       currency prices for Foo

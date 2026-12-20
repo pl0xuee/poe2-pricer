@@ -5,8 +5,9 @@
 #   systemctl --user enable --now poe2-pricer.service
 # If another instance is already running, the new one exits with status 0. Opening the app
 # from the launcher asks a running daemon to quit and takes over.
-# Needs HYPRLAND_INSTANCE_SIGNATURE / WAYLAND_DISPLAY in the systemd user environment
-# (uwsm, which Omarchy uses, exports them).
+# Needs the desktop's session variables in the systemd user environment: WAYLAND_DISPLAY,
+# DISPLAY (Xwayland), and HYPRLAND_INSTANCE_SIGNATURE on Hyprland or SWAYSOCK on sway.
+# uwsm (which Omarchy uses) and GNOME and KDE Plasma export them.
 
 [Unit]
 Description=poe2-pricer Path of Exile 2 price checker daemon

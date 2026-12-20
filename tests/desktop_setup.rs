@@ -1,8 +1,10 @@
 //! `poe2-pricer setup` against a temporary HOME.
 
 use poe2_pricer::config::Config;
+use poe2_pricer::desktop::backend::DesktopKind;
+use poe2_pricer::desktop::backend::detect::{Detection, SessionType};
 use poe2_pricer::desktop::hypr::Flavor;
-use poe2_pricer::desktop::setup::{self, Change, Options, SetupPaths};
+use poe2_pricer::desktop::setup::{self, Change, Options, Session, SetupPaths, SystemSettings};
 use std::path::Path;
 
 const HYPRLAND_CONF: &str = "# Omarchy\nsource = ~/.local/share/omarchy/default/hypr/autostart.conf\nmonitor = , preferred, auto, 1\n";
@@ -11,13 +13,21 @@ fn paths(home: &Path) -> SetupPaths {
     SetupPaths::new(home, &home.join(".config"))
 }
 
+fn plan(p: &SetupPaths, opts: Options, program: &str) -> anyhow::Result<Vec<Change>> {
+    let session = Session {
+        detection: Detection::of(DesktopKind::Hyprland, SessionType::Wayland),
+        settings: &SystemSettings,
+    };
+    setup::plan(p, opts, &session, program)
+}
+
 fn run(p: &SetupPaths, uninstall: bool, dry_run: bool) -> String {
     run_with(p, Options { uninstall, dry_run, ..Options::default() })
 }
 
 fn run_with(p: &SetupPaths, opts: Options) -> String {
     let dry_run = opts.dry_run;
-    let changes = setup::plan(p, opts, "poe2-pricer").unwrap();
+    let changes = plan(p, opts, "poe2-pricer").unwrap();
     let mut out = Vec::new();
     setup::apply(&changes, p, dry_run, &mut out).unwrap();
     String::from_utf8(out).unwrap()
@@ -389,7 +399,7 @@ fn packaged_launcher_entry_replaces_the_user_copy() {
 fn launcher_entry_quotes_odd_paths() {
     let (_home, p) = with_hyprland_conf("");
     setup::apply(
-        &setup::plan(&p, Options::default(), "/opt/my apps/poe2-pricer").unwrap(),
+        &plan(&p, Options::default(), "/opt/my apps/poe2-pricer").unwrap(),
         &p,
         false,
         &mut Vec::new(),
@@ -440,18 +450,17 @@ fn invalid_config_is_an_error() {
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
     std::fs::create_dir_all(p.config_file.parent().unwrap()).unwrap();
     std::fs::write(&p.config_file, "hotkey_check = \"CTRL D\"\n").unwrap();
-    let err = setup::plan(&p, Options::default(), "poe2-pricer").unwrap_err().to_string();
+    let err = plan(&p, Options::default(), "poe2-pricer").unwrap_err().to_string();
     assert!(err.contains("hotkey_check"), "{err}");
     std::fs::write(&p.config_file, "league = [").unwrap();
-    assert!(setup::plan(&p, Options::default(), "poe2-pricer").is_err());
+    assert!(plan(&p, Options::default(), "poe2-pricer").is_err());
 }
 
 #[test]
 fn exec_lines_use_the_given_command() {
     let (_home, p) = with_hyprland_conf("");
     let changes =
-        setup::plan(&p, Options { autostart: true, ..Options::default() }, "/opt/my apps/poe2-pricer")
-            .unwrap();
+        plan(&p, Options { autostart: true, ..Options::default() }, "/opt/my apps/poe2-pricer").unwrap();
     let snip = changes
         .iter()
         .find_map(|c| match c {
