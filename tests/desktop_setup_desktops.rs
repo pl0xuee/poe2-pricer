@@ -305,6 +305,10 @@ fn xfce_leaves_other_shortcuts_on_the_same_key() {
             if n.starts_with("Ctrl+Alt+L is already an XFCE shortcut for `xflock4`; left it alone."))),
         "{changes:?}"
     );
+    assert!(
+        !changes.iter().any(|c| matches!(c, Change::Notice(n) if n.contains("in every app"))),
+        "{changes:?}"
+    );
 }
 
 #[test]

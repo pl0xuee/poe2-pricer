@@ -71,8 +71,14 @@ fn xfconf(args: &[&str]) -> Vec<String> {
     ["xfconf-query", "-c", CHANNEL].into_iter().chain(args.iter().copied()).map(String::from).collect()
 }
 
-/// Install (`want`) or remove the shortcuts.
-pub(super) fn plan(settings: &dyn Settings, shortcuts: &[Shortcut], want: bool, changes: &mut Vec<Change>) {
+/// Install (`want`) or remove the shortcuts. Returns whether all of them are ours afterwards:
+/// false when a key is held by another shortcut or the shortcuts could not be read.
+pub(super) fn plan(
+    settings: &dyn Settings,
+    shortcuts: &[Shortcut],
+    want: bool,
+    changes: &mut Vec<Change>,
+) -> bool {
     let Some(existing) = read(settings) else {
         if want {
             let manual: Vec<String> =
@@ -83,7 +89,7 @@ pub(super) fn plan(settings: &dyn Settings, shortcuts: &[Shortcut], want: bool, 
                 manual.join("\n")
             )));
         }
-        return;
+        return false;
     };
     let before = changes.len();
     let combo_of = |prop: &str| prop.strip_prefix(PREFIX).and_then(parse_accelerator);
@@ -99,16 +105,20 @@ pub(super) fn plan(settings: &dyn Settings, shortcuts: &[Shortcut], want: bool, 
         }
     }
     if !want {
-        return;
+        return false;
     }
+    let mut bound = true;
     for s in shortcuts {
         match existing.iter().find(|(prop, _)| combo_of(prop).as_ref() == Some(&s.combo)) {
             Some((_, command)) if *command == s.command => {}
-            Some((_, command)) if !is_ours(command) => changes.push(Change::Notice(format!(
-                "{} is already an XFCE shortcut for `{command}`; left it alone. Pick another hotkey in \
-                 config.toml and run `poe2-pricer setup --desktop-binds` again.",
-                s.combo
-            ))),
+            Some((_, command)) if !is_ours(command) => {
+                changes.push(Change::Notice(format!(
+                    "{} is already an XFCE shortcut for `{command}`; left it alone. Pick another hotkey in \
+                     config.toml and run `poe2-pricer setup --desktop-binds` again.",
+                    s.combo
+                )));
+                bound = false;
+            }
             _ => {
                 let prop = format!("{PREFIX}{}", accelerator(&s.combo));
                 changes.push(Change::Run {
@@ -121,6 +131,7 @@ pub(super) fn plan(settings: &dyn Settings, shortcuts: &[Shortcut], want: bool, 
     if changes.len() == before {
         changes.push(Change::Notice("the XFCE shortcuts are up to date".into()));
     }
+    bound
 }
 
 /// Are the shortcuts there and as wanted? None when there are none of ours.

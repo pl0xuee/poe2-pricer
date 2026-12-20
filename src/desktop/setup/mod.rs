@@ -728,7 +728,9 @@ pub fn plan(
         sway::plan_uninstall(paths, &mut changes)?;
         match desktop {
             DesktopKind::Gnome => gnome::plan(session.settings, &[], false, &mut changes),
-            DesktopKind::Xfce => xfce::plan(session.settings, &[], false, &mut changes),
+            DesktopKind::Xfce => {
+                xfce::plan(session.settings, &[], false, &mut changes);
+            }
             _ => {}
         }
         if written_by_us(&paths.desktop_file, DESKTOP_MARK)? {
@@ -816,21 +818,32 @@ fn plan_binds(
         opts.desktop_binds = false;
     }
     match desktop {
-        DesktopKind::Sway => sway::plan_snippet(paths, opts, (check, details), exe, changes),
+        DesktopKind::Sway => {
+            sway::plan_snippet(paths, opts, (check, details), exe, changes);
+            opts.desktop_binds
+        }
         DesktopKind::Gnome => {
-            gnome::plan(session.settings, &gnome::shortcuts(check, details, exe), opts.desktop_binds, changes)
+            gnome::plan(
+                session.settings,
+                &gnome::shortcuts(check, details, exe),
+                opts.desktop_binds,
+                changes,
+            );
+            opts.desktop_binds
         }
         DesktopKind::Xfce => {
             xfce::plan(session.settings, &xfce::shortcuts(check, details, exe), opts.desktop_binds, changes)
         }
-        _ if opts.desktop_binds => changes.push(Change::Notice(format!(
-            "setup can't add shortcuts to {}; add these in its keyboard settings yourself:\n    \
-             {check}: {exe} trigger check\n    {details}: {exe} trigger details",
-            desktop_title(desktop)
-        ))),
-        _ => {}
+        _ if opts.desktop_binds => {
+            changes.push(Change::Notice(format!(
+                "setup can't add shortcuts to {}; add these in its keyboard settings yourself:\n    \
+                 {check}: {exe} trigger check\n    {details}: {exe} trigger details",
+                desktop_title(desktop)
+            )));
+            false
+        }
+        _ => false,
     }
-    opts.desktop_binds && matches!(desktop, DesktopKind::Sway | DesktopKind::Gnome | DesktopKind::Xfce)
 }
 
 /// What works on this desktop and what the user has to know (desktops other than Hyprland).
