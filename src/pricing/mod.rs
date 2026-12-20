@@ -36,7 +36,7 @@ pub mod query;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
@@ -117,7 +117,7 @@ pub struct Engine {
     league_refresh: Duration,
     /// Serializes league refreshes.
     league_lock: tokio::sync::Mutex<()>,
-    client: TradeClient,
+    client: Arc<TradeClient>,
     ctx: ParseContext,
     ninja: NinjaCache,
     searches: Mutex<HashMap<String, CachedSearch>>,
@@ -136,7 +136,14 @@ impl Engine {
         if let Err(e) = std::fs::create_dir_all(&cache_dir) {
             tracing::warn!("cannot create cache dir {}: {e}", cache_dir.display());
         }
-        let client = TradeClient::new(&cfg, cache_dir.clone()).context("creating trade client")?;
+        let client = TradeClient::new(&cfg, cache_dir).context("creating trade client")?;
+        Self::with_client(cfg, Arc::new(client)).await
+    }
+
+    /// Build an engine around an existing trade client, so its rate limiters (and their
+    /// Retry-After state) survive a failed start or a rebuild.
+    pub async fn with_client(cfg: Config, client: Arc<TradeClient>) -> anyhow::Result<Self> {
+        let cache_dir = client.cache_dir().to_path_buf();
         let stats = client.data(DataKind::Stats).await.context("loading trade stats (data/stats)")?;
         let items = client.data(DataKind::Items).await.context("loading trade items (data/items)")?;
         let ctx = ParseContext::from_trade_json(&stats, &items).context("reading trade data tables")?;

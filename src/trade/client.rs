@@ -93,6 +93,11 @@ impl TradeClient {
         &self.limiters
     }
 
+    /// Directory of the data table cache.
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
     /// Cache file for a data table.
     pub fn data_cache_path(&self, kind: DataKind) -> PathBuf {
         self.cache_dir.join(format!("trade_data_{}.json", kind.path()))
