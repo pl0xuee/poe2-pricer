@@ -27,6 +27,17 @@ pub fn parse_item(text: &str) -> Result<Item, ParseError> {
     text::parse(text)
 }
 
+/// Texts of the mods `ParseContext::enrich` could not match to a trade stat, each once.
+pub fn unrecognised_mods(item: &Item) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for m in item.mods.iter().filter(|m| m.stat_id.is_none()) {
+        if !texts.contains(&m.text) {
+            texts.push(m.text.clone());
+        }
+    }
+    texts
+}
+
 /// Data tables needed to finish parsing: trade `data/stats` and `data/items`.
 pub struct ParseContext {
     pub stats: StatIndex,
@@ -69,6 +80,11 @@ impl BaseIndex {
     /// True if `name` is a known base type.
     pub fn is_base(&self, name: &str) -> bool {
         self.inner.is_base(name)
+    }
+
+    /// Names of the current (non-legacy) uniques on base type `base`, in trade data order.
+    pub fn uniques_for(&self, base: &str) -> &[String] {
+        self.inner.uniques_for(base)
     }
 
     /// Trade category id for an item ("armour.chest", "weapon.bow", ...), derived from

@@ -20,6 +20,7 @@ expression: value
   "item": {
     "base_type": "Gemini Crossbow",
     "corrupted": true,
+    "fractured": true,
     "gem_level": null,
     "item_class": "Crossbows",
     "item_level": 80,

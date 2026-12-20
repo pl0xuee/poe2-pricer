@@ -19,6 +19,7 @@ expression: value
   "item": {
     "base_type": "Siege Crossbow",
     "corrupted": false,
+    "fractured": true,
     "gem_level": null,
     "item_class": "Crossbows",
     "item_level": 82,

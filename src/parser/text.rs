@@ -410,11 +410,20 @@ fn apply_sections(item: &mut Item, sections: &[Vec<&str>], kinds: &[SectionKind]
 
 fn apply_flag(item: &mut Item, line: &str) {
     match line {
-        "Corrupted" | "Twice Corrupted" => item.corrupted = true,
+        "Corrupted" => item.corrupted = true,
+        "Twice Corrupted" => {
+            item.corrupted = true;
+            item.twice_corrupted = true;
+        }
         "Mirrored" => item.mirrored = true,
         "Unmodifiable" => item.unmodifiable = true,
         "Sanctified" => item.sanctified = true,
-        l if is_unidentified_line(l) => item.unidentified = true,
+        "Foil Unique" => item.foil = true,
+        "Fractured Item" => item.fractured = true,
+        l if is_unidentified_line(l) => {
+            item.unidentified = true;
+            item.unidentified_tier = parse_paren_number(l, "(Tier ");
+        }
         _ => {}
     }
 }
@@ -472,6 +481,8 @@ struct ModHeader {
     affix: Option<AffixKind>,
     name: Option<String>,
     tier: Option<u32>,
+    /// "Vaal Unique Modifier": the mod of a cultivated Vaal unique.
+    vaal: bool,
 }
 
 /// `{ Fractured Suffix Modifier "of the Ice" (Tier: 2) — Elemental, Cold, Resistance }`
@@ -511,7 +522,11 @@ fn parse_mod_header(line: &str) -> ModHeader {
     match kind.as_str() {
         "Prefix Modifier" => h.affix = Some(AffixKind::Prefix),
         "Suffix Modifier" => h.affix = Some(AffixKind::Suffix),
-        "Unique Modifier" | "Vaal Unique Modifier" => h.affix = Some(AffixKind::Unique),
+        "Unique Modifier" => h.affix = Some(AffixKind::Unique),
+        "Vaal Unique Modifier" => {
+            h.affix = Some(AffixKind::Unique);
+            h.vaal = true;
+        }
         "Implicit Modifier" => h.source = Some(ModSource::Implicit),
         "Enhancement" | "Corruption Enhancement" => h.source = Some(ModSource::Enchant),
         k if k.ends_with("Implicit Modifier") || k.contains("Implicit Modifier (") => {
@@ -605,6 +620,12 @@ fn push_mod(item: &mut Item, line: &str, default_source: ModSource, header: Opti
     let (clean, values, ranges) = extract_values(&text);
     if clean.is_empty() {
         return;
+    }
+    if source == ModSource::Fractured {
+        item.fractured = true;
+    }
+    if header.is_some_and(|h| h.vaal) {
+        item.cultivated = true;
     }
     item.mods.push(ItemMod {
         source,
@@ -828,6 +849,63 @@ mod tests {
         let h = parse_mod_header("{ Crafted Suffix Modifier \"of Calamity\" (Tier: 3) — Attack }");
         assert_eq!(h.source, Some(ModSource::Crafted));
         assert_eq!(h.tier, Some(3));
+    }
+
+    fn plain_unique() -> Item {
+        parse_header(&["Item Class: Body Armours", "Rarity: Unique", "Name", "Base"], "").unwrap()
+    }
+
+    #[test]
+    fn state_flags() {
+        let mut item = plain_unique();
+        apply_flag(&mut item, "Corrupted");
+        assert!(item.corrupted && !item.twice_corrupted);
+
+        let mut item = plain_unique();
+        apply_flag(&mut item, "Twice Corrupted");
+        assert!(item.corrupted && item.twice_corrupted);
+
+        let mut item = plain_unique();
+        apply_flag(&mut item, "Foil Unique");
+        assert!(item.foil);
+
+        let mut item = plain_unique();
+        apply_flag(&mut item, "Fractured Item");
+        assert!(item.fractured);
+
+        let mut item = plain_unique();
+        apply_flag(&mut item, "Unidentified (Tier 4)");
+        assert!(item.unidentified);
+        assert_eq!(item.unidentified_tier, Some(4));
+
+        let mut item = plain_unique();
+        apply_flag(&mut item, "Unidentified");
+        assert!(item.unidentified);
+        assert_eq!(item.unidentified_tier, None);
+    }
+
+    #[test]
+    fn vaal_unique_header_marks_cultivated() {
+        let h = parse_mod_header("{ Vaal Unique Modifier — Defences }");
+        assert_eq!(h.affix, Some(AffixKind::Unique));
+        assert!(h.vaal);
+        assert!(!parse_mod_header("{ Unique Modifier — Defences }").vaal);
+
+        let mut item = plain_unique();
+        parse_advanced_mods(&mut item, &["{ Unique Modifier — Defences }", "+10 to Strength"]);
+        assert!(!item.cultivated);
+        parse_advanced_mods(&mut item, &["{ Vaal Unique Modifier — Defences }", "+10 to Strength"]);
+        assert!(item.cultivated);
+        assert_eq!(item.mods[1].affix, Some(AffixKind::Unique));
+    }
+
+    #[test]
+    fn fractured_mod_marks_item_fractured() {
+        let mut item = plain_unique();
+        parse_tagged_mods(&mut item, &["+10 to Strength"]);
+        assert!(!item.fractured);
+        parse_tagged_mods(&mut item, &["+10 to Strength (fractured)"]);
+        assert!(item.fractured);
     }
 
     #[test]

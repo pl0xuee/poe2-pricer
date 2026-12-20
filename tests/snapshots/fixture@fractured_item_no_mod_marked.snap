@@ -19,6 +19,7 @@ expression: value
   "item": {
     "base_type": "Obliterator Bow",
     "corrupted": false,
+    "fractured": true,
     "gem_level": null,
     "item_class": "Bows",
     "item_level": 81,

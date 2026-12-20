@@ -42,6 +42,7 @@ expression: value
     "sockets": 0,
     "stack_size": null,
     "unidentified": true,
+    "unidentified_tier": 4,
     "unmodifiable": false
   }
 }
