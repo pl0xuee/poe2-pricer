@@ -43,6 +43,8 @@ const LEAGUE_POLL: Duration = Duration::from_secs(60);
 pub const CLIPBOARD_SENTINEL: &str = "__POE2_PRICER_EMPTY_";
 /// Toast when the placeholder can't be written: the copy round-trip would read stale text.
 const CLIPBOARD_NOT_WRITABLE: &str = "Clipboard not writable";
+/// How long the copy watch may take to report the clipboard changes of a copy round-trip.
+const OWN_COPIES_WINDOW: Duration = Duration::from_secs(2);
 
 /// User-facing message for text that is not Path of Exile 2 item text.
 pub fn not_an_item_message(item_header: &str) -> String {
@@ -246,6 +248,8 @@ struct Slot {
     /// Incremented whenever the run is superseded; results of an older generation are dropped.
     generation: u64,
     task: Option<JoinHandle<()>>,
+    /// Last search started, for `UiRequest::Retry`.
+    search: Option<Search>,
 }
 
 fn slot_index(origin: Origin) -> usize {
@@ -255,12 +259,17 @@ fn slot_index(origin: Origin) -> usize {
     }
 }
 
-/// Last search started, for `UiRequest::Retry`.
 #[derive(Clone)]
 struct Search {
     item: Box<Item>,
     plan: Box<QueryPlan>,
-    origin: Origin,
+}
+
+/// Clipboard texts the hotkey check itself put there (the copied item, the restored text):
+/// the copy watch reports them too, and they must not be priced again.
+struct OwnCopies {
+    texts: Vec<String>,
+    until: Instant,
 }
 
 pub(crate) struct Core<P: Pricer> {
@@ -274,7 +283,6 @@ pub(crate) struct Core<P: Pricer> {
     done_rx: mpsc::UnboundedReceiver<Done>,
     /// Item currently shown in the overlay.
     shown: Option<Box<Item>>,
-    last_search: Option<Search>,
     /// Number of the last overlay showing (`Loading`/`Toast`) sent to the UI; a `Closed` for
     /// an older one is stale.
     showing: AtomicU64,
@@ -300,6 +308,7 @@ pub(crate) struct Core<P: Pricer> {
     hotkey_rx: Option<mpsc::UnboundedReceiver<Command>>,
     /// Clipboard texts, in the "copy" trigger mode.
     copies_rx: Option<mpsc::Receiver<String>>,
+    own_copies: Option<OwnCopies>,
 }
 
 /// A check that showed a toast instead of a card.
@@ -345,7 +354,6 @@ impl<P: Pricer> Core<P> {
             done_tx,
             done_rx,
             shown: None,
-            last_search: None,
             showing: AtomicU64::new(0),
             reported_engine_failure: false,
             has_ui: true,
@@ -359,6 +367,7 @@ impl<P: Pricer> Core<P> {
             rebuild: None,
             hotkey_rx: None,
             copies_rx: None,
+            own_copies: None,
         }
     }
 
@@ -381,8 +390,11 @@ impl<P: Pricer> Core<P> {
     }
 
     /// Start the backend's own trigger: its hotkey source in the hotkey mode, the clipboard
-    /// watch in the copy mode.
+    /// watch in the copy mode. Whatever was started before is dropped.
     pub(crate) fn listen(&mut self) {
+        self.hotkey_rx = None;
+        self.copies_rx = None;
+        self.own_copies = None;
         let Some(b) = &self.backend else { return };
         match self.cfg.trigger_mode(b.desktop) {
             TriggerMode::Hotkey => {
@@ -534,7 +546,7 @@ impl<P: Pricer> Core<P> {
 
     fn spawn_pricing(&mut self, pricer: Arc<P>, item: Box<Item>, plan: Box<QueryPlan>, origin: Origin) {
         self.cancel_pricing(origin);
-        self.last_search = Some(Search { item: item.clone(), plan: plan.clone(), origin });
+        self.slots[slot_index(origin)].search = Some(Search { item: item.clone(), plan: plan.clone() });
         let generation = self.generation(origin);
         let tx = self.done_tx.clone();
         let task = tokio::spawn(async move {
@@ -754,6 +766,14 @@ impl<P: Pricer> Core<P> {
             None if !got_item => Some(None),
             None => None,
         };
+        if self.copies_rx.is_some() {
+            let item = match &copied {
+                Ok((Ok(Some(t)), _)) => Some(t.clone()),
+                _ => None,
+            };
+            let texts = item.into_iter().chain(restore.clone().flatten()).collect();
+            self.own_copies = Some(OwnCopies { texts, until: Instant::now() + OWN_COPIES_WINDOW });
+        }
         if let Some(prev) = restore {
             let r = match prev {
                 Some(t) => b.clipboard.write(t).await,
@@ -793,6 +813,10 @@ impl<P: Pricer> Core<P> {
         if clip::match_item_header(&text, &self.cfg.item_header).is_none() {
             return;
         }
+        if self.is_own_copy(&text) {
+            tracing::debug!("ignoring the clipboard change of the hotkey check");
+            return;
+        }
         let Some(b) = self.backend.clone() else { return };
         match b.focus.focused().await {
             Ok(Some(w)) if !w.is_game(&self.cfg) => {
@@ -805,6 +829,22 @@ impl<P: Pricer> Core<P> {
         let a = b.pointer.anchor().await;
         let _ = self.start_check(&text, a, Origin::Overlay).await;
         self.send_status();
+    }
+
+    /// Whether `text` is one of the hotkey check's own clipboard writes (each counts once).
+    fn is_own_copy(&mut self, text: &str) -> bool {
+        let Some(own) = &mut self.own_copies else { return false };
+        if Instant::now() >= own.until {
+            self.own_copies = None;
+            return false;
+        }
+        match own.texts.iter().position(|t| t == text) {
+            Some(i) => {
+                own.texts.swap_remove(i);
+                true
+            }
+            None => false,
+        }
     }
 
     /// A check produced nothing: the old card is replaced by a toast.
@@ -895,28 +935,35 @@ impl<P: Pricer> Core<P> {
         opened.map_err(|e| e.to_string())
     }
 
-    /// Price the last search again (after an error). It goes through the trade client's rate
-    /// limiter like any search, so a Retry while blocked answers with the time left.
-    fn retry(&mut self) {
-        let Some(s) = self.last_search.clone() else {
+    /// Price the last search of `origin` again (after an error). It goes through the trade
+    /// client's rate limiter like any search, so a Retry while blocked answers with the time
+    /// left.
+    fn retry(&mut self, origin: Origin) {
+        let Some(s) = self.slots[slot_index(origin)].search.clone() else {
             tracing::debug!("nothing to retry");
             return;
         };
-        if s.origin == Origin::Overlay && self.shown.is_none() {
+        if origin == Origin::Overlay && self.shown.is_none() {
             tracing::debug!("the card to retry was closed");
             return;
         }
         match self.ready() {
-            Ok(p) => self.spawn_pricing(p, s.item, s.plan, s.origin),
-            Err(msg) => self.error(ErrorKind::NotReady, msg, s.origin),
+            Ok(p) => self.spawn_pricing(p, s.item, s.plan, origin),
+            Err(msg) => self.error(ErrorKind::NotReady, msg, origin),
         }
     }
 
     /// Use a new config: tell the UI what it reads, rebuild the engine when price settings
-    /// changed (the old engine keeps working until the new one is ready) and check the
-    /// hotkey binds again.
+    /// changed (the old engine keeps working until the new one is ready), switch the trigger
+    /// when its mode changed and check the hotkey binds again.
     fn apply_config(&mut self, cfg: Config) {
         let old = std::mem::replace(&mut self.cfg, cfg);
+        if let Some(desktop) = self.backend.as_ref().map(|b| b.desktop)
+            && old.trigger_mode(desktop) != self.cfg.trigger_mode(desktop)
+        {
+            tracing::info!("trigger mode changed to {:?}", self.cfg.trigger_mode(desktop));
+            self.listen();
+        }
         let ui = UiConfig::from(&self.cfg);
         if UiConfig::from(&old) != ui {
             self.send(UiEvent::Config(ui));
@@ -946,7 +993,7 @@ impl<P: Pricer> Core<P> {
                 let _ = self.start_check(&text, None, origin).await;
                 self.send_status();
             }
-            UiRequest::Retry => self.retry(),
+            UiRequest::Retry { origin } => self.retry(origin),
             UiRequest::OpenSearch { plan } => {
                 let opened = match self.ready() {
                     Ok(p) => self.open_url(&p.search_url(&plan)).await,
@@ -1009,8 +1056,6 @@ impl<P: Pricer> Core<P> {
             self.set_mode(Mode::Off).await;
         }
         self.send_status();
-        let mut hotkeys = self.hotkey_rx.take();
-        let mut copies = self.copies_rx.take();
         let mut league_poll = tokio::time::interval_at(Instant::now() + LEAGUE_POLL, LEAGUE_POLL);
         tokio::pin!(shutdown);
         let (mut cmd_open, mut req_open, mut engine_open) = (true, true, true);
@@ -1027,16 +1072,16 @@ impl<P: Pricer> Core<P> {
                     }
                     None => cmd_open = false,
                 },
-                c = recv_unbounded(&mut hotkeys), if hotkeys.is_some() => match c {
+                c = recv_unbounded(&mut self.hotkey_rx), if self.hotkey_rx.is_some() => match c {
                     Some(cmd) => {
                         let (reply, _) = oneshot::channel();
                         self.handle_command(cmd, reply).await;
                     }
-                    None => hotkeys = None,
+                    None => self.hotkey_rx = None,
                 },
-                t = recv_bounded(&mut copies), if copies.is_some() => match t {
+                t = recv_bounded(&mut self.copies_rx), if self.copies_rx.is_some() => match t {
                     Some(text) => self.copied(text).await,
-                    None => copies = None,
+                    None => self.copies_rx = None,
                 },
                 r = requests.recv(), if req_open => match r {
                     Ok(req) => self.handle_request(req).await,

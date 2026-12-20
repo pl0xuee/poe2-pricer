@@ -33,6 +33,12 @@ struct FakeState {
     shortcut_refused: bool,
     /// Writing the clipboard fails (no seat, compositor refuses).
     clipboard_read_only: bool,
+    /// Where the hotkey source sends its commands, once started.
+    hotkeys: Option<mpsc::UnboundedSender<Command>>,
+    /// The clipboard can be watched (the "copy" trigger mode).
+    watchable: bool,
+    /// Where the clipboard watch sends copied texts, once started.
+    copies: Option<mpsc::Sender<String>>,
 }
 
 /// A Hyprland session: logs what the core asks for in Hyprland terms.
@@ -146,7 +152,12 @@ impl Modal for FakeDesktop {
     }
 }
 
-impl HotkeySource for FakeDesktop {}
+impl HotkeySource for FakeDesktop {
+    fn start(&self, tx: mpsc::UnboundedSender<Command>) -> BackendResult<()> {
+        self.0.lock().unwrap().hotkeys = Some(tx);
+        Ok(())
+    }
+}
 
 impl Opener for FakeDesktop {
     fn open_url<'a>(&'a self, url: &'a str) -> BoxFuture<'a, BackendResult<()>> {
@@ -173,6 +184,15 @@ impl Clipboard for FakeDesktop {
         self.log("clip clear".into());
         self.0.lock().unwrap().clipboard = None;
         ready(Ok(()))
+    }
+    fn watch(&self) -> Option<mpsc::Receiver<String>> {
+        let mut st = self.0.lock().unwrap();
+        if !st.watchable {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel(8);
+        st.copies = Some(tx);
+        Some(rx)
     }
     fn wait_for_item<'a>(&'a self, header: &'a str) -> BoxFuture<'a, BackendResult<Option<String>>> {
         let st = self.0.clone();
@@ -972,14 +992,14 @@ async fn retry_prices_the_shown_search_again() {
     assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }, UiEvent::Error { .. }]));
 
     // Still blocked: the retry asks the pricer (and so its rate limiter) again.
-    core.handle_request(UiRequest::Retry).await;
+    core.handle_request(UiRequest::Retry { origin: Origin::Overlay }).await;
     core.pump().await;
     assert!(matches!(
         drain(&rx).as_slice(),
         [UiEvent::Error { kind: ErrorKind::RateLimited, retry_after_s: Some(42), .. }]
     ));
     *mode.lock().unwrap() = PriceMode::Ok;
-    core.handle_request(UiRequest::Retry).await;
+    core.handle_request(UiRequest::Retry { origin: Origin::Overlay }).await;
     core.pump().await;
     match drain(&rx).as_slice() {
         [UiEvent::Result { item, origin: Origin::Overlay, .. }] => {
@@ -992,7 +1012,7 @@ async fn retry_prices_the_shown_search_again() {
     // Nothing to retry once the card is closed.
     command(&mut core, Command::Close).await;
     drain(&rx);
-    core.handle_request(UiRequest::Retry).await;
+    core.handle_request(UiRequest::Retry { origin: Origin::Overlay }).await;
     assert_eq!(searches.lock().unwrap().len(), 3);
 }
 
@@ -1186,4 +1206,127 @@ async fn apply_config_updates_the_ui_and_reloads_price_data() {
     core.on_engine(EngineStatus::Failed("network down".into()));
     assert!(drain(&rx).is_empty());
     assert!(core.ready().is_ok());
+}
+
+fn trigger(mode: &str) -> Config {
+    Config { trigger_mode: mode.into(), ..Config::default() }
+}
+
+#[tokio::test(start_paused = true)]
+async fn listen_starts_the_trigger_of_the_mode() {
+    let d = FakeDesktop::with(Some(game()), None, None);
+    d.0.lock().unwrap().watchable = true;
+    let (mut core, _rx) = setup(trigger("hotkey"), Some(d.clone()), PriceMode::Ok, 0);
+    core.listen();
+    assert!(core.hotkey_rx.is_some() && core.copies_rx.is_none());
+    assert!(d.0.lock().unwrap().copies.is_none());
+
+    let d = FakeDesktop::with(Some(game()), None, None);
+    d.0.lock().unwrap().watchable = true;
+    let (mut core, _rx) = setup(trigger("copy"), Some(d.clone()), PriceMode::Ok, 0);
+    core.listen();
+    assert!(core.hotkey_rx.is_none() && core.copies_rx.is_some());
+    assert!(d.0.lock().unwrap().hotkeys.is_none());
+
+    // Copy mode where the clipboard can't be watched: nothing to listen to.
+    let d = FakeDesktop::with(Some(game()), None, None);
+    let (mut core, _rx) = setup(trigger("copy"), Some(d.clone()), PriceMode::Ok, 0);
+    core.listen();
+    assert!(core.hotkey_rx.is_none() && core.copies_rx.is_none());
+    assert!(d.0.lock().unwrap().hotkeys.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_loop_prices_from_the_hotkey_source_and_the_copy_watch() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    d.0.lock().unwrap().watchable = true;
+    let (ev_tx, ev_rx) = async_channel::unbounded();
+    let mut core = core(trigger("hotkey"), Some(&d), ev_tx);
+    core.on_engine(EngineStatus::Ready(FakePricer::new(Duration::ZERO, PriceMode::Ok)));
+    core.listen();
+    let (_cmd_tx, cmd_rx) = mpsc::channel(4);
+    let (req_tx, req_rx) = async_channel::unbounded();
+    let (_eng_tx, eng_rx) = mpsc::channel(4);
+    let task = tokio::spawn(core.run(cmd_rx, req_rx, eng_rx, std::future::pending()));
+
+    let hotkeys = d.0.lock().unwrap().hotkeys.clone().expect("hotkey source started");
+    hotkeys.send(check()).unwrap();
+    assert!(matches!(next_event(&ev_rx).await, UiEvent::Loading { .. }));
+    assert!(matches!(next_event(&ev_rx).await, UiEvent::Result { .. }));
+
+    // Switching to the copy mode drops the hotkey source and watches the clipboard.
+    req_tx.send(UiRequest::ApplyConfig(Box::new(trigger("copy")))).await.unwrap();
+    let copies = loop {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        if let Some(tx) = d.0.lock().unwrap().copies.clone() {
+            break tx;
+        }
+    };
+    assert!(hotkeys.is_closed());
+    copies.send(ITEM_TEXT_2.into()).await.unwrap();
+    loop {
+        match next_event(&ev_rx).await {
+            UiEvent::Loading { item, .. } => break assert_eq!(item.label(), "Victory Beads Jade Amulet"),
+            UiEvent::Config(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_copy_watch_does_not_price_the_hotkey_checks_own_copies() {
+    let cfg = Config { restore_clipboard: true, ..trigger("copy") };
+    // The clipboard held another item before the check.
+    let d = FakeDesktop::with(Some(game()), Some(ITEM_TEXT_2), Some(ITEM_TEXT));
+    d.0.lock().unwrap().watchable = true;
+    let pricer = FakePricer::new(Duration::ZERO, PriceMode::Ok);
+    let searches = pricer.searches.clone();
+    let (mut core, rx) = setup_with(Some(&d), pricer);
+    core.cfg = cfg;
+    core.listen();
+    command(&mut core, check()).await;
+    core.pump().await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }, UiEvent::Result { .. }]));
+    assert_eq!(d.clipboard().as_deref(), Some(ITEM_TEXT_2));
+
+    // The watch reports the copy and the restored text: neither is priced.
+    core.copied(ITEM_TEXT.into()).await;
+    core.copied(ITEM_TEXT_2.into()).await;
+    assert!(drain(&rx).is_empty());
+    assert_eq!(searches.lock().unwrap().len(), 1);
+
+    // Copied again later, it is the user's copy.
+    tokio::time::sleep(OWN_COPIES_WINDOW).await;
+    core.copied(ITEM_TEXT_2.into()).await;
+    core.pump().await;
+    assert!(matches!(drain(&rx).as_slice(), [UiEvent::Loading { .. }, UiEvent::Result { .. }]));
+    assert_eq!(searches.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_prices_the_search_of_its_own_origin() {
+    let d = FakeDesktop::with(Some(game()), None, Some(ITEM_TEXT));
+    let pricer = FakePricer::new(Duration::ZERO, PriceMode::RateLimited);
+    let searches = pricer.searches.clone();
+    let (mut core, rx) = setup_with(Some(&d), pricer);
+    command(&mut core, check()).await;
+    core.pump().await;
+    core.handle_request(UiRequest::CheckText { text: ITEM_TEXT_2.into(), origin: Origin::Window }).await;
+    core.pump().await;
+    drain(&rx);
+    searches.lock().unwrap().clear();
+
+    core.handle_request(UiRequest::Retry { origin: Origin::Overlay }).await;
+    core.pump().await;
+    core.handle_request(UiRequest::Retry { origin: Origin::Window }).await;
+    core.pump().await;
+    assert!(matches!(
+        drain(&rx).as_slice(),
+        [UiEvent::Error { origin: Origin::Overlay, .. }, UiEvent::Error { origin: Origin::Window, .. }]
+    ));
+    assert_eq!(
+        *searches.lock().unwrap(),
+        ["Hate Loop Ruby Ring in Test", "Victory Beads Jade Amulet in Test"]
+    );
 }
