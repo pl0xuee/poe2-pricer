@@ -537,11 +537,13 @@ async fn auto_league_is_re_resolved_and_plans_follow_it() {
     let plan = e.plan(&item);
     assert_eq!(plan.league, "Old League");
     let e = e.with_league_refresh(Duration::from_millis(50));
-    let mut league = e.league_watch();
-    tokio::time::timeout(Duration::from_secs(5), league.wait_for(|l| l == "New League"))
-        .await
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while e.league() != "New League" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     let r = e.price(&item, &plan).await.unwrap();
     assert_eq!(e.league(), "New League");
     assert_eq!(r.plan.as_ref().map(|p| p.league.as_str()), Some("New League"));

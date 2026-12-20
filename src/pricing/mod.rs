@@ -52,7 +52,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use tokio::sync::{Notify, watch};
+use tokio::sync::Notify;
 
 use crate::config::Config;
 use crate::model::{
@@ -177,7 +177,6 @@ struct Inner {
     league: RwLock<LeagueState>,
     /// Wakes the league task early (config change, league-related search error).
     league_wake: Notify,
-    league_tx: watch::Sender<String>,
     searches: Mutex<HashMap<String, CachedSearch>>,
 }
 
@@ -278,7 +277,6 @@ impl Engine {
         // age of that copy, so an old list is refreshed soon.
         let list_age = file_age(&client.data_cache_path(DataKind::Leagues));
         let checked = if league_failed { None } else { Instant::now().checked_sub(list_age) };
-        let (league_tx, _) = watch::channel(league.clone());
         let league = LeagueState {
             id: league,
             auto,
@@ -298,7 +296,6 @@ impl Engine {
             ninja,
             league: RwLock::new(league),
             league_wake: Notify::new(),
-            league_tx,
             searches: Mutex::new(HashMap::new()),
         });
         let league_task = tokio::spawn(league_loop(inner.clone())).abort_handle();
@@ -358,11 +355,6 @@ impl Engine {
     /// League id in use.
     pub fn league(&self) -> String {
         read(&self.inner.league).id.clone()
-    }
-
-    /// The league in use, updated whenever it changes.
-    pub fn league_watch(&self) -> watch::Receiver<String> {
-        self.inner.league_tx.subscribe()
     }
 
     /// The trade client (site links, diagnostics).
@@ -733,9 +725,8 @@ impl Inner {
             return;
         }
         st.previous.retain(|l| *l != id);
-        let old = std::mem::replace(&mut st.id, id.clone());
+        let old = std::mem::replace(&mut st.id, id);
         st.previous.push(old);
-        self.league_tx.send_replace(id);
     }
 
     /// A search error mentioned the league: possibly an ended league. Re-resolve it soon (at
