@@ -31,7 +31,7 @@ pub(crate) enum CardKind {
     Toast,
 }
 
-type RetryFn = dyn Fn(&Item, Option<&QueryPlan>);
+pub(crate) type RetryFn = dyn Fn(&Item, Option<&QueryPlan>);
 
 /// Actions the card cannot perform itself; the owner (overlay or window) decides.
 pub(crate) struct CardCallbacks {

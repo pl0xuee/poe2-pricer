@@ -41,7 +41,6 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::config::Config;
-use crate::model::{Item, QueryPlan};
 use crate::protocol::{Origin, UiEvent, UiRequest};
 
 const OVERLAY_APP_ID: &str = "dev.poe2-pricer.Overlay";
@@ -72,7 +71,7 @@ pub(crate) fn send_request(tx: &async_channel::Sender<UiRequest>, req: UiRequest
 
 /// Retry for a card in a window: ask again for its own item (the core keeps no search for a
 /// check that failed before pricing started).
-fn retry_in_window(tx: async_channel::Sender<UiRequest>) -> Box<dyn Fn(&Item, Option<&QueryPlan>)> {
+fn retry_in_window(tx: async_channel::Sender<UiRequest>) -> Box<card::RetryFn> {
     Box::new(move |item, plan| {
         let request = match plan {
             Some(plan) => UiRequest::Search {
