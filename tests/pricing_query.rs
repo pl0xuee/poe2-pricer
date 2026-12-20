@@ -946,6 +946,20 @@ fn unique_top_rolls_are_checked() {
     // floor(19 × 0.9) = 17, inside the 10-20 range.
     assert_eq!((int.min, int.enabled), (Some(17.0), true));
 
+    // A low tolerance would put the minimum below the range: it is raised to the lowest roll.
+    let mut it = base.clone();
+    let i = mod_index(&it, "21% increased Critical Hit Chance for Spells");
+    it.mods[i].values = vec![40.0];
+    it.mods[i].stat_value = Some(40.0);
+    let cfg = Config { roll_tolerance: 0.4, ..Config::default() };
+    let p = plan(&it, ctx(), &cfg, LEAGUE);
+    let crit = filter(&p, it.mods[i].stat_id.as_deref().unwrap());
+    // floor(40 × 0.4) = 16, raised to 20 (20-40).
+    assert_eq!((crit.min, crit.enabled), (Some(20.0), true));
+    // Widening treats the raised minimum like an edited one: floor(20 × 0.8 / 0.9) = 17.
+    let (w, _) = query::widen_with(&p, 0.4).unwrap();
+    assert_eq!(filter(&w, it.mods[i].stat_id.as_deref().unwrap()).min, Some(17.0));
+
     // A narrow range is not worth a filter, however good the roll: 20-25 spans 20% of its top.
     let mut it = base.clone();
     let i = mod_index(&it, "+21 to Evasion Rating");

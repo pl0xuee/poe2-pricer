@@ -11,8 +11,9 @@
 //!   corrupted copies; Exiled Exchange 2 sends `corrupted: false` too), `sockets_min` = socket
 //!   count when it has sockets. Every matched mod is listed as a filter (min = roll ×
 //!   tolerance) so the details view can change it. Enabled by default: a roll in the top
-//!   quarter ([`TOP_ROLL`]) of a wide range ([`WIDE_RANGE`]), with the minimum kept inside
-//!   the range, and on a corrupted unique its enchantments (the corruption outcome).
+//!   quarter ([`TOP_ROLL`]) of a wide range ([`WIDE_RANGE`]), with the minimum raised to the
+//!   lowest roll of the range when tolerance would put it below (widening may lower it
+//!   further), and on a corrupted unique its enchantments (the corruption outcome).
 //!   [`roll_quality`] sums up how well the unique rolled.
 //!   An unidentified unique is searched by its name when only one unique uses its base type,
 //!   else by base type + rarity, as unidentified.
@@ -795,7 +796,9 @@ fn fill_template(template: &str, v: f64) -> String {
 ///
 /// Trade compares physical DPS and defences at 20% quality (checked live, see
 /// tests/trade_live_checks.rs), so those use the 20%-quality value and say so in the label
-/// when it differs from the shown one.
+/// when it differs from the shown one. Trade's spirit filter includes maximum quality too,
+/// but whether quality raises a sceptre's spirit is not known here, so spirit uses the shown
+/// value; below 20% quality its minimum may be low.
 fn property_filters(item: &Item, tol: f64) -> Vec<StatFilter> {
     let d = derived_stats(item);
     let mut out = Vec::new();
