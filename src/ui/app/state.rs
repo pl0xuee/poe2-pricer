@@ -586,12 +586,6 @@ fn hotkey(field: Field, old: &str, new: &str, errors: &mut Vec<FieldError>) -> O
     }
 }
 
-/// Changes that only take effect after a restart.
-pub fn needs_restart(old: &Config, new: &Config) -> bool {
-    !old.trigger_mode.trim().eq_ignore_ascii_case(new.trigger_mode.trim())
-        || !old.backend.trim().eq_ignore_ascii_case(new.backend.trim())
-}
-
 /// Did the saved change touch what the desktop binds are written from?
 pub fn hotkeys_changed(old: &Config, new: &Config) -> bool {
     old.hotkey_check != new.hotkey_check || old.hotkey_details != new.hotkey_details
@@ -939,7 +933,7 @@ mod tests {
         assert_eq!(form.display_currency, "divine");
         assert_eq!(form.tolerance_pct, 85.0);
         assert_eq!(form.apply(&cfg), Ok(cfg.clone()));
-        assert!(!needs_restart(&cfg, &cfg) && !hotkeys_changed(&cfg, &cfg));
+        assert!(!hotkeys_changed(&cfg, &cfg));
     }
 
     #[test]
@@ -980,7 +974,6 @@ mod tests {
         assert_eq!(new.hotkey_check, "Ctrl+Shift+D");
         assert_eq!(new.hotkey_details, cfg.hotkey_details);
         assert_eq!(new.contact, "me@example.org");
-        assert!(needs_restart(&cfg, &new));
         assert!(hotkeys_changed(&cfg, &new));
 
         let mut bad = SettingsForm::from_config(&cfg);

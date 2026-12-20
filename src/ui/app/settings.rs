@@ -159,7 +159,7 @@ impl SettingsPage {
 
         let keys = group(&page, "Hotkeys");
         let trigger_mode = choices(&state::TRIGGER_MODES);
-        row(&keys, "Start a check with", "Takes effect after a restart.", &trigger_mode);
+        row(&keys, "Start a check with", "", &trigger_mode);
         let hotkey_check = entry(14);
         let check_error = row(&keys, "Price check", "Like Ctrl+D.", &hotkey_check);
         let hotkey_details = entry(14);
@@ -433,14 +433,10 @@ impl SettingsPage {
 
     /// `cfg` was saved. `note` says what else to do; `update_hotkeys` offers to rewrite the
     /// desktop binds.
-    pub fn show_saved(&self, cfg: &Config, note: Option<&str>, update_hotkeys: bool) {
+    pub fn show_saved(&self, cfg: &Config, update_hotkeys: bool) {
         *self.base.borrow_mut() = cfg.clone();
         self.fill(&SettingsForm::from_config(cfg));
-        let text = match note {
-            Some(n) => format!("Saved. {n}"),
-            None => "Saved.".to_string(),
-        };
-        self.message.set_text(&text);
+        self.message.set_text("Saved.");
         self.message.remove_css_class("level-fail");
         self.update_hotkeys.set_visible(update_hotkeys);
     }

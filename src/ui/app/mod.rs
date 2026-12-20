@@ -403,14 +403,12 @@ impl AppWindow {
             }
         };
         send_request(&self.requests, UiRequest::ApplyConfig(Box::new(new.clone())));
-        let restart =
-            state::needs_restart(&old, &new).then_some("Restart poe2-pricer to switch the trigger mode.");
         let hotkeys = state::hotkeys_changed(&old, &new);
         self.recent.set_item_header(&new.item_header);
         let offer_update = hotkeys
             && self.env.setup_paths.is_some()
             && self.snapshot.borrow().as_ref().is_some_and(|s| s.trigger_mode == TriggerMode::Hotkey);
-        self.settings.show_saved(&new, restart, offer_update);
+        self.settings.show_saved(&new, offer_update);
         *self.cfg.borrow_mut() = new;
         if hotkeys {
             self.recheck_hotkeys();
