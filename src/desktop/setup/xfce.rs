@@ -158,6 +158,47 @@ mod tests {
         assert_eq!(parse_accelerator("<Primary>"), None);
     }
 
+    /// xfconf-query answering the listing with `out`.
+    struct Listing(&'static str);
+
+    impl Settings for Listing {
+        fn read(&self, argv: &[&str]) -> Option<String> {
+            (argv == ["xfconf-query", "-c", CHANNEL, "-l", "-v"]).then(|| self.0.to_string())
+        }
+    }
+
+    #[test]
+    fn shortcut_state() {
+        let ours = shortcuts(&k("Ctrl+Alt+D"), &k("Ctrl+Alt+Shift+D"), "/usr/bin/poe2-pricer");
+        let cases: &[(&str, Option<bool>)] = &[
+            ("/commands/custom/<Primary><Alt>l  xflock4\n", None),
+            (
+                "/commands/custom/<Primary><Alt>d  /usr/bin/poe2-pricer trigger check\n\
+                 /commands/custom/<Primary><Alt><Shift>d  /usr/bin/poe2-pricer trigger details\n\
+                 /commands/custom/<Primary><Alt>l  xflock4\n",
+                Some(true),
+            ),
+            // Written for another executable.
+            (
+                "/commands/custom/<Primary><Alt>d  /opt/poe2-pricer trigger check\n\
+                 /commands/custom/<Primary><Alt><Shift>d  /usr/bin/poe2-pricer trigger details\n",
+                Some(false),
+            ),
+            // Written for other hotkeys.
+            ("/commands/custom/<Super>p  /usr/bin/poe2-pricer trigger check\n", Some(false)),
+            // Both current, plus one left over from earlier hotkeys.
+            (
+                "/commands/custom/<Primary><Alt>d  /usr/bin/poe2-pricer trigger check\n\
+                 /commands/custom/<Primary><Alt><Shift>d  /usr/bin/poe2-pricer trigger details\n\
+                 /commands/custom/<Super>p  /usr/bin/poe2-pricer trigger check\n",
+                Some(false),
+            ),
+        ];
+        for (listing, want) in cases {
+            assert_eq!(state(&Listing(listing), &ours), *want, "{listing}");
+        }
+    }
+
     #[test]
     fn our_commands() {
         assert!(is_ours("poe2-pricer trigger check"));

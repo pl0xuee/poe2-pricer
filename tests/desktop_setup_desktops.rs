@@ -287,6 +287,66 @@ fn xfce_dry_run() {
 }
 
 #[test]
+fn xfce_leaves_other_shortcuts_on_the_same_key() {
+    let (_home, p) = home();
+    write(&p.config_file, "hotkey_check = \"Ctrl+Alt+L\"\nhotkey_details = \"Ctrl+Alt+Shift+D\"\n");
+    let xfce = Table::default().with(XFCE_LIST, "/commands/custom/<Primary><Alt>l  xflock4\n");
+    let opts = Options { desktop_binds: true, ..dry_run() };
+    let changes = setup::plan(&p, opts, &session(DesktopKind::Xfce, true, &xfce), "poe2-pricer").unwrap();
+    assert_eq!(
+        runs(&changes),
+        [
+            "xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt><Shift>d' -n -t string \
+             -s 'poe2-pricer trigger details'"
+        ]
+    );
+    assert!(
+        changes.iter().any(|c| matches!(c, Change::Notice(n)
+            if n.starts_with("Ctrl+Alt+L is already an XFCE shortcut for `xflock4`; left it alone."))),
+        "{changes:?}"
+    );
+}
+
+#[test]
+fn xfce_replaces_and_removes_only_our_shortcuts() {
+    let (_home, p) = home();
+    write(&p.config_file, ALT_HOTKEYS);
+    let xfce = Table::default().with(
+        XFCE_LIST,
+        "/commands/custom/<Primary><Alt>d  /opt/poe2-pricer trigger check\n\
+         /commands/custom/<Primary><Alt><Shift>d  poe2-pricer trigger details\n\
+         /commands/custom/<Super>p  poe2-pricer trigger details\n\
+         /commands/custom/<Primary><Alt>l  xflock4\n",
+    );
+    let s = session(DesktopKind::Xfce, true, &xfce);
+    let xfconf = "xfconf-query -c xfce4-keyboard-shortcuts -p";
+
+    // An old executable on the same key is removed and added again; one on an old key is removed.
+    let opts = Options { desktop_binds: true, ..dry_run() };
+    let changes = setup::plan(&p, opts, &s, "poe2-pricer").unwrap();
+    assert_eq!(
+        runs(&changes),
+        [
+            format!("{xfconf} '/commands/custom/<Primary><Alt>d' -r"),
+            format!("{xfconf} '/commands/custom/<Super>p' -r"),
+            format!(
+                "{xfconf} '/commands/custom/<Primary><Alt>d' -n -t string -s 'poe2-pricer trigger check'"
+            ),
+        ]
+    );
+
+    let changes = setup::plan(&p, Options { uninstall: true, ..dry_run() }, &s, "poe2-pricer").unwrap();
+    assert_eq!(
+        runs(&changes),
+        [
+            format!("{xfconf} '/commands/custom/<Primary><Alt>d' -r"),
+            format!("{xfconf} '/commands/custom/<Primary><Alt><Shift>d' -r"),
+            format!("{xfconf} '/commands/custom/<Super>p' -r"),
+        ]
+    );
+}
+
+#[test]
 fn kde_dry_run() {
     let (_home, p) = home();
     write(&p.config_file, "");
