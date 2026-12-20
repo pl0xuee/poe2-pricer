@@ -1525,7 +1525,7 @@ mod tests {
             confidence_reasons(&c(ConfidenceLevel::Low, vec![Note::FewListings(3), Note::LowVolume]))
                 .as_deref(),
             Some(
-                "Estimate from only 3 listing(s): low confidence\nLow trade volume on poe.ninja: price may be unreliable"
+                "Estimate from only 3 listings: low confidence\nLow trade volume on poe.ninja: price may be unreliable"
             )
         );
     }

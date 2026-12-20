@@ -491,15 +491,24 @@ impl fmt::Display for Note {
         match self {
             Note::Widened { dropped } => write!(f, "widened search (no results with all filters): {dropped}"),
             Note::OutliersDropped(n) => {
-                write!(f, "ignored {n} suspiciously cheap listing(s) (below half the median)")
+                write!(
+                    f,
+                    "ignored {} (below half the median)",
+                    count(*n, "suspiciously cheap listing", "suspiciously cheap listings")
+                )
             }
-            Note::FewListings(n) => write!(f, "estimate from only {n} listing(s): low confidence"),
+            Note::FewListings(n) => {
+                write!(f, "estimate from only {}: low confidence", count(*n, "listing", "listings"))
+            }
             Note::LowVolume => f.write_str("low trade volume on poe.ninja: price may be unreliable"),
             Note::NoRates { currency } => {
                 write!(f, "no exchange rates available; prices shown in {currency} as listed")
             }
+            Note::PartialRates(1) => {
+                f.write_str("1 listing in a currency without a known rate is not in the estimate")
+            }
             Note::PartialRates(n) => {
-                write!(f, "{n} listing(s) in a currency without a known rate are not in the estimate")
+                write!(f, "{n} listings in currencies without a known rate are not in the estimate")
             }
             Note::Stale { age_s } => match age_s / 60 {
                 0 => write!(f, "price data is {age_s} s old"),
@@ -521,11 +530,13 @@ impl fmt::Display for Note {
             Note::NinjaSource { overview } => write!(f, "poe.ninja exchange ({overview})"),
             Note::NoNinjaPrice => f.write_str("no poe.ninja price; using trade listings"),
             Note::PerUnit => f.write_str("stacked listings shown per unit"),
-            Note::Unpriced(n) => write!(f, "{n} listing(s) without a usable price ignored"),
+            Note::Unpriced(n) => {
+                write!(f, "{} without a usable price ignored", count(*n, "listing", "listings"))
+            }
             Note::PartialMatch { required, enabled } => {
                 write!(f, "listings match at least {required} of {enabled} mods")
             }
-            Note::FewSellers(n) => write!(f, "listings from only {n} seller(s)"),
+            Note::FewSellers(n) => write!(f, "listings from only {}", count(*n, "seller", "sellers")),
             Note::WideSpread => f.write_str("listed prices vary widely"),
             Note::RatesFromLeague { league } => {
                 write!(f, "no exchange rates for this league yet; using those of {league}")
@@ -533,6 +544,11 @@ impl fmt::Display for Note {
             Note::Other(text) => f.write_str(text),
         }
     }
+}
+
+/// "1 listing", "3 listings".
+fn count(n: u32, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// Amount for notes: up to 2 decimals, trailing zeros trimmed.
@@ -678,7 +694,16 @@ mod tests {
     #[test]
     fn note_texts() {
         let t = |n: Note| n.to_string();
-        assert_eq!(t(Note::FewListings(3)), "estimate from only 3 listing(s): low confidence");
+        assert_eq!(t(Note::FewListings(3)), "estimate from only 3 listings: low confidence");
+        assert_eq!(t(Note::FewListings(1)), "estimate from only 1 listing: low confidence");
+        assert_eq!(
+            t(Note::OutliersDropped(1)),
+            "ignored 1 suspiciously cheap listing (below half the median)"
+        );
+        assert_eq!(
+            t(Note::PartialRates(2)),
+            "2 listings in currencies without a known rate are not in the estimate"
+        );
         assert_eq!(
             t(Note::StackTotal { n: 40, price: Price { amount: 3.0 * 40.0, currency: "exalted".into() } }),
             "stack of 40: ≈ 120 exalted"
@@ -695,7 +720,7 @@ mod tests {
         assert_eq!(t(Note::Stale { age_s: 600 }), "price data is 10 min old");
         assert_eq!(t(Note::Unrecognised(vec!["a".into(), "b".into()])), "not recognised: a; b");
         assert_eq!(t(Note::PartialMatch { required: 3, enabled: 4 }), "listings match at least 3 of 4 mods");
-        assert_eq!(t(Note::FewSellers(2)), "listings from only 2 seller(s)");
+        assert_eq!(t(Note::FewSellers(2)), "listings from only 2 sellers");
         assert_eq!(ErrorKind::RateLimited.to_string(), "Rate limited");
     }
 

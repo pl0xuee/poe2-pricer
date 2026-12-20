@@ -228,7 +228,7 @@ async fn rare_is_searched_fetched_and_estimated_then_cached() {
     // Three listings: too few to call the cheap regal one an outlier.
     assert!(!texts(&r.notes).iter().any(|n| n.contains("suspiciously cheap")), "{:?}", texts(&r.notes));
     assert!(
-        texts(&r.notes).iter().any(|n| n == "estimate from only 3 listing(s): low confidence"),
+        texts(&r.notes).iter().any(|n| n == "estimate from only 3 listings: low confidence"),
         "{:?}",
         texts(&r.notes)
     );
@@ -444,7 +444,7 @@ async fn currency_without_ninja_price_uses_trade() {
     assert_eq!(r.estimate.as_ref().map(|p| (p.amount, p.currency.as_str())), Some((1.0, "exalted")));
     assert!(r.listings[2].normalized.is_none() && r.listings[2].price.currency == "regal");
     assert!(
-        texts(&r.notes).iter().any(|n| n.starts_with("1 listing(s) in a currency without a known rate")),
+        texts(&r.notes).iter().any(|n| n.starts_with("1 listing in a currency without a known rate")),
         "{:?}",
         texts(&r.notes)
     );

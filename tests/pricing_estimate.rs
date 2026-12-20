@@ -131,7 +131,7 @@ fn captured_listings_convert_and_keep_the_cheap_regal() {
     assert!(close(est.amount, 1.0));
     assert!(close(p.low.unwrap().amount, 0.002994 * 150.6));
     assert!(close(p.high.unwrap().amount, 1.0));
-    assert_eq!(notes, vec!["estimate from only 3 listing(s): low confidence".to_string()]);
+    assert_eq!(notes, vec!["estimate from only 3 listings: low confidence".to_string()]);
 }
 
 #[test]
@@ -147,8 +147,8 @@ fn low_confidence_note_counts_the_listings_used() {
     assert_eq!(
         notes,
         vec![
-            "ignored 1 suspiciously cheap listing(s) (below half the median)".to_string(),
-            "estimate from only 4 listing(s): low confidence".to_string(),
+            "ignored 1 suspiciously cheap listing (below half the median)".to_string(),
+            "estimate from only 4 listings: low confidence".to_string(),
         ]
     );
 }
@@ -165,7 +165,7 @@ fn listings_are_sorted_by_converted_price() {
     assert_eq!(cur, vec!["exalted", "divine", "chaos"]);
     assert!(close(p.listings[2].normalized.as_ref().unwrap().amount, 30.0 / 26.26 * 150.6));
     assert!(close(p.estimate.unwrap().amount, 150.6));
-    assert_eq!(notes, vec!["estimate from only 3 listing(s): low confidence".to_string()]);
+    assert_eq!(notes, vec!["estimate from only 3 listings: low confidence".to_string()]);
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn unknown_currencies_and_missing_rates() {
     assert!(p.listings[2].normalized.is_none());
     // Two converted prices (5, 6): the estimate is the cheapest.
     assert!(close(p.estimate.unwrap().amount, 5.0));
-    assert!(notes.iter().any(|n| n.contains("1 listing(s) in a currency without a known rate")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("1 listing in a currency without a known rate")), "{notes:?}");
 
     // No rates at all but a single currency: summarized as listed.
     let mut notes = Vec::new();
@@ -316,7 +316,7 @@ fn unpriced_listings_are_skipped() {
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
     let notes = texts(&notes);
     assert_eq!(p.listings.len(), 1);
-    assert!(notes.iter().any(|n| n == "2 listing(s) without a usable price ignored"), "{notes:?}");
+    assert!(notes.iter().any(|n| n == "2 listings without a usable price ignored"), "{notes:?}");
     let p = build_listings(&[], &rates(), &Config::default(), &mut Vec::new());
     assert_eq!((p.listings.len(), p.estimate), (0, None));
 }
