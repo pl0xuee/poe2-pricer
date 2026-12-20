@@ -160,6 +160,10 @@ impl HotkeySource for FakeDesktop {
         self.0.lock().unwrap().hotkeys = Some(tx);
         Ok(())
     }
+    fn reconfigure(&self, cfg: &Config) -> BoxFuture<'static, BackendResult<()>> {
+        self.log(format!("hotkeys {} {}", cfg.hotkey_check, cfg.hotkey_details));
+        Box::pin(std::future::ready(Ok(())))
+    }
 }
 
 impl Opener for FakeDesktop {
@@ -1283,6 +1287,22 @@ async fn apply_config_updates_the_ui_and_reloads_price_data() {
     core.on_engine(EngineStatus::Failed("network down".into()));
     assert!(drain(&rx).is_empty());
     assert!(core.ready().is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn apply_config_hands_new_hotkeys_to_the_hotkey_source() {
+    let d = FakeDesktop::with(Some(game()), None, None);
+    let (mut core, _rx) = setup(Config::default(), Some(d.clone()), PriceMode::Ok, 0);
+    let cfg = Config { overlay_timeout_s: 30, ..Config::default() };
+    core.handle_request(UiRequest::ApplyConfig(Box::new(cfg.clone()))).await;
+    assert!(!d.calls().iter().any(|c| c.starts_with("hotkeys")), "{:?}", d.calls());
+
+    let cfg = Config { hotkey_check: "F5".into(), ..cfg };
+    core.handle_request(UiRequest::ApplyConfig(Box::new(cfg))).await;
+    assert_eq!(
+        d.calls().iter().filter(|c| c.starts_with("hotkeys")).collect::<Vec<_>>(),
+        ["hotkeys F5 CTRL ALT, D"]
+    );
 }
 
 fn trigger(mode: &str) -> Config {

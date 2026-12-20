@@ -186,6 +186,11 @@ pub trait HotkeySource: Send + Sync {
         let _ = tx;
         Err(BackendError::Unsupported)
     }
+    /// Take up the hotkeys and the game window match of a changed config.
+    fn reconfigure(&self, cfg: &Config) -> BoxFuture<'static, BackendResult<()>> {
+        let _ = cfg;
+        Box::pin(std::future::ready(Ok(())))
+    }
 }
 
 /// Opens links in the user's browser.

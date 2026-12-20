@@ -13,6 +13,9 @@
 //! missing currency icons arrived.
 
 use crate::config::{Config, TriggerMode};
+use crate::desktop::backend::detect::{self, SessionType};
+use crate::desktop::backend::sway::{Sway, SwayBackend};
+use crate::desktop::backend::x11::{X11Bridge, XORG_CAPABILITIES};
 use crate::desktop::backend::{
     self, Backend, BackendError, Capabilities, ClipContent, DesktopKind, Mode, WindowInfo,
 };
@@ -65,15 +68,60 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The desktop backend for this session: the `backend` config key, else Hyprland when its
-/// instance signature is set. None when neither names a desktop.
-pub fn session_backend(cfg: &Config) -> Option<Backend> {
-    let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty());
-    let kind = cfg.backend_kind().or(hyprland.then_some(DesktopKind::Hyprland))?;
-    Some(match kind {
-        DesktopKind::Hyprland => backend::hyprland::backend(),
+/// The desktop backend for this session (see [`detect::detect`]): the desktop's own IPC and,
+/// except on Hyprland, the X11 bridge for the game when an X server is reachable. None when
+/// the desktop is not recognised.
+pub async fn session_backend(cfg: &Config) -> Option<Backend> {
+    let mut det = detect::detect(cfg);
+    let native = match det.desktop {
+        DesktopKind::Unknown => return None,
+        DesktopKind::Hyprland => return Some(backend::hyprland::backend()),
+        DesktopKind::Sway => match Sway::from_env() {
+            Some(ipc) => SwayBackend::backend(ipc),
+            None => {
+                tracing::warn!("SWAYSOCK is not set; sway modes are not used");
+                Backend::unsupported(DesktopKind::Sway)
+            }
+        },
         other => Backend::unsupported(other),
-    })
+    };
+    let native = match det.session {
+        SessionType::Wayland => Backend { clipboard: Arc::new(clip::WlClipboard), ..native },
+        _ => native,
+    };
+    if det.session == SessionType::Wayland {
+        det.data_control = detect::probe_data_control().await;
+    }
+    let x11 = if det.x11 {
+        let bridge_cfg = cfg.clone();
+        let connected = tokio::task::spawn_blocking(move || X11Bridge::connect(&bridge_cfg)).await;
+        match connected.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())) {
+            Ok(bridge) => Some(x11_backend(det.desktop, bridge)),
+            Err(e) => {
+                tracing::warn!("no X11 bridge: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    Some(detect::compose(&det, native, x11))
+}
+
+/// Every part of the backend from the X11 bridge.
+fn x11_backend(desktop: DesktopKind, bridge: X11Bridge) -> Backend {
+    let x = Arc::new(bridge);
+    Backend {
+        desktop,
+        caps: XORG_CAPABILITIES,
+        focus: x.clone(),
+        pointer: x.clone(),
+        keys: x.clone(),
+        clipboard: x.clone(),
+        modal: x.clone(),
+        hotkeys: x,
+        ..Backend::unsupported(desktop)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -234,6 +282,11 @@ fn engine_settings(cfg: &Config) -> Config {
         trigger_mode: d.trigger_mode,
         ..cfg.clone()
     }
+}
+
+/// What a daemon-owned hotkey source works from.
+fn hotkey_settings(cfg: &Config) -> [&str; 4] {
+    [&cfg.hotkey_check, &cfg.hotkey_details, &cfg.game_window_class, &cfg.game_window_title]
 }
 
 /// Aborts the wrapped task when dropped (so aborting the outer pricing task also stops the
@@ -974,9 +1027,20 @@ impl<P: Pricer> Core<P> {
 
     /// Use a new config: tell the UI what it reads, give changed price settings to the engine
     /// (or rebuild it when it can't take them; the old engine keeps working until the new one
-    /// is ready), switch the trigger when its mode changed and check the hotkey binds again.
+    /// is ready), hand new hotkeys to the backend's hotkey source, switch the trigger when its
+    /// mode changed and check the hotkey binds again.
     fn apply_config(&mut self, cfg: Config) {
         let old = std::mem::replace(&mut self.cfg, cfg);
+        if let Some(b) = &self.backend
+            && hotkey_settings(&old) != hotkey_settings(&self.cfg)
+        {
+            let done = b.hotkeys.reconfigure(&self.cfg);
+            tokio::spawn(async move {
+                if let Err(e) = done.await {
+                    tracing::warn!("cannot switch the hotkeys: {e}");
+                }
+            });
+        }
         if let Some(desktop) = self.backend.as_ref().map(|b| b.desktop)
             && old.trigger_mode(desktop) != self.cfg.trigger_mode(desktop)
         {
@@ -1411,7 +1475,8 @@ pub fn run(cfg: Config, gui: bool) -> anyhow::Result<()> {
         tracing::info!("poe2-pricer is already running; nothing to do");
         return Ok(());
     };
-    let backend = session_backend(&cfg).unwrap_or_else(|| Backend::unsupported(DesktopKind::Unknown));
+    let backend =
+        rt.block_on(session_backend(&cfg)).unwrap_or_else(|| Backend::unsupported(DesktopKind::Unknown));
     if !gui {
         let (ev_tx, ev_rx) = async_channel::unbounded::<UiEvent>();
         let (req_tx, req_rx) = async_channel::unbounded::<UiRequest>();
@@ -1497,7 +1562,8 @@ pub fn run_app(cfg: Config) -> anyhow::Result<AppOutcome> {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let backend = session_backend(&cfg).unwrap_or_else(|| Backend::unsupported(DesktopKind::Unknown));
+    let backend =
+        rt.block_on(session_backend(&cfg)).unwrap_or_else(|| Backend::unsupported(DesktopKind::Unknown));
     run_with_ui(rt, cfg, Some(backend), Some(server), UiMode::App)?;
     Ok(AppOutcome::Ran)
 }

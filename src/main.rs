@@ -292,7 +292,7 @@ fn trigger(action: TriggerAction, text: Option<&Path>, forward: Option<String>) 
         Err(e) => {
             let cfg = Config::load().unwrap_or_default();
             if let ipc::IpcError::NotRunning { .. } = e
-                && let Some(b) = daemon::session_backend(&cfg)
+                && let Some(b) = rt.block_on(daemon::session_backend(&cfg))
             {
                 // The card's key mode may still be active from a daemon that died; leave it so
                 // Esc/Enter and the user's binds work again.

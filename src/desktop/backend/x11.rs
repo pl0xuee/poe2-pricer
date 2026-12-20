@@ -975,6 +975,9 @@ impl HotkeySource for X11Bridge {
         self.inner.start_hotkeys(tx);
         Ok(())
     }
+    fn reconfigure(&self, cfg: &Config) -> BoxFuture<'static, BackendResult<()>> {
+        X11Bridge::reconfigure(self, cfg)
+    }
 }
 
 #[cfg(test)]
