@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use poe2_pricer::config::Config;
+use poe2_pricer::model::ErrorKind;
 use poe2_pricer::trade::ratelimit::{Clock, FETCH_POLICY, ManualClock, SEARCH_POLICY};
 use poe2_pricer::trade::{DataKind, TradeClient, TradeError};
 use serde_json::json;
-use wiremock::matchers::{body_json, header, method, path, query_param};
+use wiremock::matchers::{body_json, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const LEAGUE: &str = "Conquerors of Wraeclast";
@@ -294,7 +295,13 @@ async fn api_error_body_and_plain_http_errors() {
         .mount(&s.server)
         .await;
     Mock::given(method("GET"))
+        .and(path_regex("/fetch/a$"))
         .respond_with(ResponseTemplate::new(503).set_body_string("<html>Service Unavailable</html>"))
+        .mount(&s.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("/fetch/b$"))
+        .respond_with(ResponseTemplate::new(502).set_body_string("Bad Gateway"))
         .mount(&s.server)
         .await;
     match s.client.search(LEAGUE, &query()).await {
@@ -304,10 +311,18 @@ async fn api_error_body_and_plain_http_errors() {
         }
         other => panic!("expected Api error, got {other:?}"),
     }
+    // A web page (maintenance, proxy error) is never shown as text.
     match s.client.fetch(&["a".into()], "q").await {
-        Err(TradeError::Http { status, body }) => {
-            assert_eq!(status, 503);
-            assert_eq!(body, "<html>Service Unavailable</html>");
+        Err(e @ TradeError::Html { status: 503 }) => {
+            assert_eq!(e.kind(), ErrorKind::Maintenance);
+            assert!(!e.to_string().contains('<'), "{e}");
+        }
+        other => panic!("expected Html error, got {other:?}"),
+    }
+    match s.client.fetch(&["b".into()], "q").await {
+        Err(e @ TradeError::Http { status: 502, .. }) => {
+            assert_eq!(e.kind(), ErrorKind::Maintenance);
+            assert_eq!(e.to_string(), "HTTP 502");
         }
         other => panic!("expected Http error, got {other:?}"),
     }

@@ -473,6 +473,19 @@ pub enum Note {
     PerUnit,
     /// This many listings had no usable price.
     Unpriced(u32),
+    /// Listings need only `required` of the `enabled` mod filters.
+    PartialMatch {
+        required: u32,
+        enabled: u32,
+    },
+    /// The listings in the estimate come from only this many sellers.
+    FewSellers(u32),
+    /// The dearest listing in the estimate costs several times the cheapest.
+    WideSpread,
+    /// No exchange rates for this league yet; those of `league` are used.
+    RatesFromLeague {
+        league: String,
+    },
     Other(String),
 }
 
@@ -512,6 +525,14 @@ impl fmt::Display for Note {
             Note::NoNinjaPrice => f.write_str("no poe.ninja price; using trade listings"),
             Note::PerUnit => f.write_str("stacked listings shown per unit"),
             Note::Unpriced(n) => write!(f, "{n} listing(s) without a usable price ignored"),
+            Note::PartialMatch { required, enabled } => {
+                write!(f, "listings match at least {required} of {enabled} mods")
+            }
+            Note::FewSellers(n) => write!(f, "listings from only {n} seller(s)"),
+            Note::WideSpread => f.write_str("listed prices vary widely"),
+            Note::RatesFromLeague { league } => {
+                write!(f, "no exchange rates for this league yet; using those of {league}")
+            }
             Note::Other(text) => f.write_str(text),
         }
     }
@@ -649,6 +670,10 @@ mod tests {
             Note::Unrecognised(vec!["+1 to Something".into()]),
             Note::SearchFailed { kind: ErrorKind::Maintenance, detail: "HTTP 503".into() },
             Note::Stale { age_s: 90 },
+            Note::PartialMatch { required: 2, enabled: 3 },
+            Note::FewSellers(1),
+            Note::WideSpread,
+            Note::RatesFromLeague { league: "Standard".into() },
         ];
         round_trip(&notes);
         round_trip(&ErrorKind::RateLimited);
@@ -674,6 +699,8 @@ mod tests {
         assert_eq!(t(Note::Stale { age_s: 30 }), "price data is 30 s old");
         assert_eq!(t(Note::Stale { age_s: 600 }), "price data is 10 min old");
         assert_eq!(t(Note::Unrecognised(vec!["a".into(), "b".into()])), "not recognised: a; b");
+        assert_eq!(t(Note::PartialMatch { required: 3, enabled: 4 }), "listings match at least 3 of 4 mods");
+        assert_eq!(t(Note::FewSellers(2)), "listings from only 2 seller(s)");
         assert_eq!(ErrorKind::RateLimited.to_string(), "Rate limited");
     }
 

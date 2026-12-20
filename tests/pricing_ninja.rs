@@ -1,12 +1,12 @@
 //! poe.ninja cache tests against wiremock (no live network).
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use poe2_pricer::config::Config;
 use poe2_pricer::model::Item;
 use poe2_pricer::parser::{ParseContext, parse_item};
-use poe2_pricer::pricing::ninja::{NinjaCache, StaticData};
+use poe2_pricer::pricing::ninja::{MAX_PRICE_AGE, NinjaCache, StaticData};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -51,6 +51,25 @@ fn overview_mock(kind: &str, status: u16, body: String) -> Mock {
 
 fn currency_body() -> String {
     read("tests/data/ninja_exchange_currency.json")
+}
+
+/// Wait (at most 5 s) until the server has received `n` requests.
+async fn wait_for_requests(server: &MockServer, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while server.received_requests().await.unwrap().len() < n {
+        assert!(Instant::now() < deadline, "expected {n} request(s)");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Write the captured Currency overview to the disk cache as downloaded `age` ago.
+fn write_disk_copy(cache: &NinjaCache, league: &str, age: Duration) {
+    let at = (SystemTime::now() - age).duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let body: serde_json::Value = serde_json::from_str(&currency_body()).unwrap();
+    let entry = serde_json::json!({"league": league, "type": "Currency", "fetched_at": at, "body": body});
+    let path = cache.cache_path(league, "Currency");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, entry.to_string()).unwrap();
 }
 
 #[tokio::test]
@@ -264,16 +283,101 @@ async fn stale_copy_is_used_when_refresh_fails() {
             NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
         assert!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await.is_some());
     }
-    // TTL zero: the disk copy is stale, so one refresh is attempted; it fails and the stale copy
-    // is returned.
+    // TTL zero: the disk copy is stale, so it is returned and a refresh starts; the refresh
+    // fails and the stale copy is still used.
     let server = MockServer::start().await;
-    overview_mock("Currency", 503, String::new()).expect(1..).mount(&server).await;
+    overview_mock("Currency", 503, String::new()).expect(1).mount(&server).await;
     let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data()))
         .unwrap()
         .with_ttl(Duration::ZERO);
     let p = cache.lookup(LEAGUE, &item("own_stackable_currency")).await.unwrap();
     assert_eq!(p.id, "exalted");
     assert_eq!(p.rates.primary(), Some("divine"));
+    wait_for_requests(&server, 1).await;
+    // Backing off after the failure: the copy again, no second request.
+    let p = cache.lookup(LEAGUE, &item("own_stackable_currency")).await.unwrap();
+    assert_eq!(p.id, "exalted");
+}
+
+#[tokio::test]
+async fn stale_copy_never_waits_for_a_slow_refresh() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(currency_body(), "application/json")
+                .set_delay(Duration::from_secs(3)),
+        )
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data()))
+        .unwrap()
+        .with_ttl(Duration::from_secs(60));
+    write_disk_copy(&cache, LEAGUE, Duration::from_secs(120));
+    let start = Instant::now();
+    let p = cache.lookup(LEAGUE, &item("own_stackable_currency")).await.unwrap();
+    let rates = cache.rates(LEAGUE).await;
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    assert_eq!(p.id, "exalted");
+    assert!(p.age() >= Duration::from_secs(120));
+    assert!(!rates.is_empty());
+    // One refresh for the expired copy, shared by both callers.
+    wait_for_requests(&server, 1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn prices_older_than_two_days_are_ignored() {
+    let server = MockServer::start().await;
+    overview_mock("Currency", 503, String::new()).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    write_disk_copy(&cache, LEAGUE, MAX_PRICE_AGE + Duration::from_secs(3600));
+    assert_eq!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await, None);
+    // The rates still convert, marked by their age.
+    let rates = cache.rates(LEAGUE).await;
+    assert!(rates.age().is_some_and(|a| a > MAX_PRICE_AGE));
+    assert!(rates.convert(1.0, "divine", "exalted").is_some());
+}
+
+#[tokio::test]
+async fn rates_of_another_league_are_used_and_labelled() {
+    let server = MockServer::start().await;
+    overview_mock("Currency", 503, String::new()).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    write_disk_copy(&cache, "Old League", Duration::from_secs(600));
+    let rates = cache.rates(LEAGUE).await;
+    assert_eq!(rates.other_league(), Some("Old League"));
+    assert!((rates.convert(1.0, "divine", "exalted").unwrap() - 150.6).abs() < 1e-9);
+    // Item prices never come from another league.
+    assert_eq!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await, None);
+
+    // Too old: not used.
+    write_disk_copy(&cache, "Old League", MAX_PRICE_AGE + Duration::from_secs(60));
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    assert!(cache.rates(LEAGUE).await.is_empty());
+}
+
+#[tokio::test]
+async fn sparkline_and_volume_become_a_trend() {
+    let server = MockServer::start().await;
+    overview_mock("Currency", 200, currency_body()).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache =
+        NinjaCache::new(&config(&server.uri()), dir.path().to_path_buf(), Some(static_data())).unwrap();
+    let p = cache.lookup(LEAGUE, &item("own_stackable_currency")).await.unwrap();
+    let t = p.trend("divine").unwrap();
+    assert_eq!(t.change_pct, -77.31);
+    assert_eq!(t.points, vec![None, None, None, Some(0.0), Some(-49.19), Some(-70.61), Some(-77.31)]);
+    assert_eq!(t.volume, Some(14719.0));
+    let t = p.trend("exalted").unwrap();
+    assert!((t.volume.unwrap() - 14719.0 * 150.6).abs() < 1e-6);
 }
 
 #[tokio::test]
@@ -285,7 +389,9 @@ async fn expired_copy_is_refreshed() {
         .unwrap()
         .with_ttl(Duration::ZERO);
     assert!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await.is_some());
+    // Expired: the copy is returned and refreshed in the background.
     assert!(cache.lookup(LEAGUE, &item("own_stackable_currency")).await.is_some());
+    wait_for_requests(&server, 2).await;
 }
 
 #[tokio::test]

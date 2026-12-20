@@ -595,6 +595,13 @@ impl RateLimiters {
     /// returns `RateLimited` for longer waits and while blocked. The returned permit holds the
     /// policy lock, so requests of one policy are strictly sequential.
     pub async fn acquire(&self, kind: RequestKind) -> Result<Permit, TradeError> {
+        self.acquire_within(kind, MAX_SLEEP).await
+    }
+
+    /// Like [`RateLimiters::acquire`], but waits at most `max_wait` (capped at [`MAX_SLEEP`]);
+    /// a longer wait is returned as `RateLimited`.
+    pub async fn acquire_within(&self, kind: RequestKind, max_wait: Duration) -> Result<Permit, TradeError> {
+        let max_wait = max_wait.min(MAX_SLEEP);
         let found = {
             let reg = lock(&self.registry);
             reg.by_kind.get(&kind).and_then(|p| reg.limiters.get(p).map(|l| (p.clone(), l.clone())))
@@ -602,7 +609,7 @@ impl RateLimiters {
         let Some((policy, lim)) = found else {
             return Ok(Permit { kind, held: None });
         };
-        // MAX_SLEEP bounds the whole call, including time spent queued behind other callers.
+        // max_wait bounds the whole call, including time spent queued behind other callers.
         let started = self.clock.now();
         let mut guard = lim.lock_owned().await;
         // A sleep always ends exactly when the earliest blocking hit expires, so one or two
@@ -617,7 +624,7 @@ impl RateLimiters {
                 Decision::Blocked { retry_after_s } => {
                     return Err(TradeError::RateLimited { retry_after_s });
                 }
-                Decision::Wait(d) if now.saturating_duration_since(started) + d <= MAX_SLEEP => {
+                Decision::Wait(d) if now.saturating_duration_since(started) + d <= max_wait => {
                     tracing::debug!("rate limit {policy}: waiting {d:?}");
                     self.clock.sleep(d).await;
                 }
@@ -1059,6 +1066,22 @@ mod tests {
             other => panic!("expected RateLimited, got {:?}", other.map(|p| p.policy().map(str::to_owned))),
         }
         assert!(clock.slept().iter().all(|d| *d <= MAX_SLEEP));
+    }
+
+    #[tokio::test]
+    async fn acquire_within_refuses_waits_beyond_its_budget() {
+        let (clock, rl) = registry();
+        for _ in 0..3 {
+            drop(rl.acquire(RequestKind::Search).await.unwrap());
+        }
+        // The 4th search needs the 10 s window: 10 s ≤ MAX_SLEEP, but more than 2 s.
+        match rl.acquire_within(RequestKind::Search, Duration::from_secs(2)).await {
+            Err(TradeError::RateLimited { retry_after_s }) => assert_eq!(retry_after_s, 10),
+            other => panic!("expected RateLimited, got {:?}", other.map(|p| p.policy().map(str::to_owned))),
+        }
+        assert!(clock.slept().is_empty());
+        drop(rl.acquire(RequestKind::Search).await.unwrap());
+        assert_eq!(clock.slept(), vec![Duration::from_secs(10)]);
     }
 
     #[tokio::test]

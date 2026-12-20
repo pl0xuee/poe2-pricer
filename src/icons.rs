@@ -103,7 +103,7 @@ pub fn install(store: IconStore) -> &'static IconStore {
 /// Currencies used by a price result (estimate, range and listings).
 pub fn result_currencies(r: &crate::model::PriceResult) -> Vec<&str> {
     let mut v: Vec<&str> = Vec::new();
-    for p in [&r.estimate, &r.low, &r.high].into_iter().flatten() {
+    for p in [&r.estimate, &r.low, &r.high, &r.equivalent].into_iter().flatten() {
         v.push(&p.currency);
     }
     for l in &r.listings {

@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use poe2_pricer::config::Config;
-use poe2_pricer::model::Note;
+use poe2_pricer::model::{ConfidenceLevel, Note, OnlineState};
 use poe2_pricer::pricing::ninja::{Overview, RateTable};
-use poe2_pricer::pricing::{Estimate, build_listings, estimate};
+use poe2_pricer::pricing::{Estimate, build_listings, confidence, estimate};
 use poe2_pricer::trade::FetchResult;
 use serde_json::json;
 
@@ -27,13 +27,18 @@ fn captured_fetch() -> Vec<FetchResult> {
     serde_json::from_value(v["result"].clone()).unwrap()
 }
 
+/// A synthetic listing from its own seller.
 fn listing(amount: f64, currency: &str) -> FetchResult {
+    listing_by(amount, currency, &format!("Seller{amount}{currency}#0000"))
+}
+
+fn listing_by(amount: f64, currency: &str, account: &str) -> FetchResult {
     serde_json::from_value(json!({
         "id": format!("{amount}{currency}"),
         "listing": {
             "indexed": "2026-12-14T10:00:00Z",
             "price": {"type": "~price", "amount": amount, "currency": currency},
-            "account": {"name": "Seller#0000"}
+            "account": {"name": account}
         },
         "item": {}
     }))
@@ -52,7 +57,8 @@ fn median_odd_and_even() {
     let e = estimate(&[3.0, 1.0, 2.0]).unwrap();
     assert_eq!(e, Estimate { median: 2.0, low: 1.0, high: 3.0, dropped: 0, used: 3 });
     let e = estimate(&[5.0, 2.0, 4.0, 3.0]).unwrap();
-    assert_eq!((e.median, e.dropped, e.used), (3.5, 0, 4));
+    // Even count: the lower middle price, so the estimate is a listed price.
+    assert_eq!((e.median, e.dropped, e.used), (3.0, 0, 4));
     assert_eq!(estimate(&[5.0]).unwrap().median, 5.0);
     assert_eq!(estimate(&[]), None);
     // Non-positive and non-finite prices are ignored.
@@ -78,13 +84,13 @@ fn cheap_outliers_single_pass() {
     let e = estimate(&[1.0, 1.0, 1.0, 10.0, 10.0, 10.0, 10.0]).unwrap();
     assert_eq!((e.dropped, e.low, e.median), (0, 1.0, 10.0));
     let e = estimate(&[20.0, 20.0, 45.0, 50.0, 55.0, 60.0, 70.0, 80.0, 90.0, 100.0]).unwrap();
-    assert_eq!((e.dropped, e.median), (0, 57.5));
+    assert_eq!((e.dropped, e.median), (0, 55.0));
     // Fewer than 5 listings: nothing dropped.
     assert_eq!(estimate(&[5.0, 10.0, 10.0]).unwrap().dropped, 0);
     assert_eq!(estimate(&[5.0, 12.0, 30.0]).unwrap().dropped, 0);
     // [6, 17, 35, 36, 80]: m = 35; 6 is dropped, 17 is not looked at (n < 8).
     let e = estimate(&[6.0, 17.0, 35.0, 36.0, 80.0]).unwrap();
-    assert_eq!((e.dropped, e.used, e.median), (1, 4, 35.5));
+    assert_eq!((e.dropped, e.used, e.median), (1, 4, 35.0));
     // n >= 8: up to two, both below half of the median of all.
     let e = estimate(&[1.0, 2.0, 10.0, 10.0, 10.0, 11.0, 12.0, 13.0]).unwrap();
     assert_eq!((e.dropped, e.used, e.low), (2, 6, 10.0));
@@ -97,11 +103,11 @@ fn cheap_outliers_single_pass() {
 }
 
 #[test]
-fn only_the_cheapest_ten_count() {
-    let mut prices: Vec<f64> = (1..=10).map(|i| 10.0 + f64::from(i)).collect();
+fn only_the_cheapest_twenty_count() {
+    let mut prices: Vec<f64> = (1..=20).map(|i| 10.0 + f64::from(i)).collect();
     prices.extend([1000.0, 2000.0, 3000.0]);
     let e = estimate(&prices).unwrap();
-    assert_eq!((e.used, e.high, e.median), (10, 20.0, 15.5));
+    assert_eq!((e.used, e.high, e.median), (20, 30.0, 20.0));
 }
 
 #[test]
@@ -119,6 +125,7 @@ fn captured_listings_convert_and_keep_the_cheap_regal() {
     assert!(close(n0.amount, 0.002994 * 150.6));
     assert_eq!(p.listings[0].account, "Seller0#0000");
     assert!(p.listings[0].indexed.is_some());
+    assert!(p.listings.iter().all(|l| l.seller_online == Some(OnlineState::Online)));
     let est = p.estimate.unwrap();
     assert_eq!(est.currency, "exalted");
     assert!(close(est.amount, 1.0));
@@ -136,7 +143,7 @@ fn low_confidence_note_counts_the_listings_used() {
     let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
     let notes = texts(&notes);
     assert_eq!(p.listings.len(), 5);
-    assert!(close(p.estimate.unwrap().amount, 31.5));
+    assert!(close(p.estimate.unwrap().amount, 31.0));
     assert_eq!(
         notes,
         vec![
@@ -150,7 +157,8 @@ fn low_confidence_note_counts_the_listings_used() {
 fn listings_are_sorted_by_converted_price() {
     let fetched = vec![listing(30.0, "chaos"), listing(1.0, "divine"), listing(100.0, "exalted")];
     let mut notes = Vec::new();
-    let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    let cfg = Config { display_currency: "exalted".into(), ..Config::default() };
+    let p = build_listings(&fetched, &rates(), &cfg, &mut notes);
     let notes = texts(&notes);
     let cur: Vec<&str> = p.listings.iter().map(|l| l.price.currency.as_str()).collect();
     // 30 chaos = 30 / 26.26 * 150.6 ≈ 172 ex; 1 divine = 150.6 ex.
@@ -171,8 +179,13 @@ fn display_currency_and_divine_threshold() {
     assert_eq!(e.currency, "chaos");
     assert!(close(e.amount, 320.0 / 150.6 * 26.26));
 
+    // Exalted without a threshold never switches.
+    let mut cfg = Config { display_currency: "exalted".into(), ..Config::default() };
+    let p = build_listings(&fetched, &rates(), &cfg, &mut Vec::new());
+    assert_eq!(p.estimate.unwrap().currency, "exalted");
+
     // Exalted with a threshold of 200: the median (320 ex) is above it → divine.
-    let mut cfg = Config { divine_threshold_exalted: 200.0, ..Config::default() };
+    cfg.divine_threshold_exalted = 200.0;
     let mut notes = Vec::new();
     let p = build_listings(&fetched, &rates(), &cfg, &mut notes);
     let notes = texts(&notes);
@@ -186,6 +199,82 @@ fn display_currency_and_divine_threshold() {
     cfg.divine_threshold_exalted = 1000.0;
     let p = build_listings(&fetched, &rates(), &cfg, &mut Vec::new());
     assert_eq!(p.estimate.unwrap().currency, "exalted");
+
+    // Auto: divine from one divine (150.6 ex) on, exalted below.
+    let cfg = Config::default();
+    let p = build_listings(&fetched, &rates(), &cfg, &mut Vec::new());
+    let e = p.estimate.unwrap();
+    assert_eq!(e.currency, "divine");
+    assert!(close(p.value_in_exalted.unwrap(), 320.0));
+    let eq = p.equivalent.unwrap();
+    assert_eq!(eq.currency, "exalted");
+    assert!(close(eq.amount, 320.0));
+    let cheap: Vec<FetchResult> =
+        [30.0, 31.0, 32.0, 33.0, 34.0].iter().map(|a| listing(*a, "exalted")).collect();
+    let p = build_listings(&cheap, &rates(), &cfg, &mut Vec::new());
+    assert_eq!(p.estimate.unwrap().currency, "exalted");
+    let eq = p.equivalent.unwrap();
+    assert_eq!(eq.currency, "divine");
+    assert!(close(eq.amount, 32.0 / 150.6));
+}
+
+#[test]
+fn partial_rates_lower_the_confidence() {
+    let known = |n: usize| (0..n).map(|i| listing(30.0 + i as f64, "exalted"));
+    let unknown = |n: usize| (0..n).map(|i| listing(1.0 + i as f64, "mystery-orb"));
+
+    // 3 of 10 without a rate: medium.
+    let fetched: Vec<FetchResult> = known(7).chain(unknown(3)).collect();
+    let mut notes = Vec::new();
+    let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(notes, vec![Note::PartialRates(3)]);
+    assert_eq!((p.priced, p.listings.len()), (10, 10));
+    assert!(close(p.estimate.unwrap().amount, 33.0));
+    assert_eq!(confidence(&notes, p.priced).level, ConfidenceLevel::Medium);
+
+    // 4 of 10: more than 30%, low.
+    let fetched: Vec<FetchResult> = known(6).chain(unknown(4)).collect();
+    let mut notes = Vec::new();
+    let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(notes, vec![Note::PartialRates(4)]);
+    assert_eq!(confidence(&notes, p.priced).level, ConfidenceLevel::Low);
+}
+
+#[test]
+fn few_sellers_and_wide_spread_are_noted() {
+    let fetched: Vec<FetchResult> = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0]
+        .iter()
+        .enumerate()
+        .map(|(i, a)| listing_by(*a, "exalted", if i % 2 == 0 { "A#0000" } else { "B#0000" }))
+        .collect();
+    let mut notes = Vec::new();
+    build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(notes, vec![Note::FewSellers(2)]);
+    assert_eq!(confidence(&notes, 6).level, ConfidenceLevel::Low);
+
+    let fetched: Vec<FetchResult> =
+        [10.0, 11.0, 35.0, 40.0, 45.0].iter().map(|a| listing(*a, "exalted")).collect();
+    let mut notes = Vec::new();
+    build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(texts(&notes), vec!["listed prices vary widely".to_string()]);
+    assert_eq!(confidence(&notes, 5).level, ConfidenceLevel::Medium);
+
+    // One dear listing above a tight middle is not a wide spread.
+    let fetched: Vec<FetchResult> =
+        [10.0, 11.0, 12.0, 13.0, 40.0].iter().map(|a| listing(*a, "exalted")).collect();
+    let mut notes = Vec::new();
+    build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(notes, vec![]);
+}
+
+#[test]
+fn twenty_evenly_spread_listings_are_high_confidence() {
+    // 1.5 to 5.3 ex: the dearest is over 3 × the cheapest, the middle half (2.3 to 4.3) is not.
+    let fetched: Vec<FetchResult> = (0..20).map(|i| listing(1.5 + f64::from(i) * 0.2, "exalted")).collect();
+    let mut notes = Vec::new();
+    let p = build_listings(&fetched, &rates(), &Config::default(), &mut notes);
+    assert_eq!(notes, vec![]);
+    assert_eq!(confidence(&notes, p.priced).level, ConfidenceLevel::High);
 }
 
 #[test]
