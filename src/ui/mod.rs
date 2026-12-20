@@ -12,7 +12,7 @@
 //!
 //! Layout: `logic` is display-independent (formatting, placement, plan editing) and unit
 //! tested; `card` is the result widget shared by `overlay` (layer-shell card) and `window`
-//! (paste window).
+//! (paste window). `x11_popup` turns the overlay window into an X11 popup on Xorg sessions.
 
 // `poe2_pricer_display_tests` gates the display smoke test (smoke.rs).
 #![allow(unexpected_cfgs)]
@@ -29,6 +29,7 @@ mod showcase;
 #[cfg(all(test, poe2_pricer_display_tests))]
 mod smoke;
 mod window;
+pub mod x11_popup;
 
 use std::cell::RefCell;
 use std::rc::Rc;

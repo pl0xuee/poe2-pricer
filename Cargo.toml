@@ -23,6 +23,7 @@ async-channel = "2.5.0"
 bitflags = "2.13.2"
 clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
+gdk4-x11 = { version = "0.11.5", optional = true }
 gtk = { version = "0.11.5", package = "gtk4", optional = true }
 gtk4-layer-shell = { version = "0.9.0", optional = true }
 # Same version gtk4 uses; v1_56 enables FontMap::add_font_file for the bundled display font.
@@ -37,11 +38,12 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 urlencoding = "2.1.3"
 wl-clipboard-rs = "0.9.5"
+x11rb = { version = "0.13.2", features = ["xfixes", "xtest", "randr", "xkb"] }
 
 [features]
 default = ["gui"]
-# GTK4 overlay + fallback window. Build with --no-default-features for a CLI-only binary.
-gui = ["dep:gtk", "dep:gtk4-layer-shell", "dep:pango"]
+# GTK4 overlay (layer-shell, or an X11 popup on Xorg) + fallback window. Build with --no-default-features for a CLI-only binary.
+gui = ["dep:gtk", "dep:gtk4-layer-shell", "dep:pango", "dep:gdk4-x11"]
 
 [dev-dependencies]
 flate2 = "1.1.11"
