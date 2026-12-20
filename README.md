@@ -242,25 +242,28 @@ poe2-pricer gui                     # paste window
 ## Configuration reference
 
 `~/.config/poe2-pricer/config.toml` (respects `$XDG_CONFIG_HOME`). Every key is optional; missing
-keys use the defaults below. A malformed file, an unknown key (e.g. a typo) or a value
-outside the listed choices of `listing_status` / `display_currency` is an error (poe2-pricer tells
-you where).
+keys use the defaults below. A malformed file or a value outside the listed choices of
+`listing_status`, `display_currency`, `backend` or `trigger_mode` is an error (poe2-pricer tells
+you where). Unknown keys (e.g. a typo) are ignored with a warning.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `league` | `"auto"` | League id, or `"auto"` for the current softcore trade league. |
-| `game_window_class` | `"steam_app_2694490"` | Hyprland window class of the game (Steam/Proton under XWayland). |
+| `game_window_class` | `"steam_app_2694490"` | Window class of the game (Steam/Proton under XWayland). |
 | `game_window_title` | `"Path of Exile 2"` | The game is also detected when the window title is exactly this (Proton's Wayland driver uses a different class). |
 | `item_header` | `"Item Class:"` | First line of copied item text. Change it for localized game clients. |
 | `roll_tolerance` | `0.9` | Filter minimum = the item's value × this (mods, DPS and defence totals). |
 | `listing_status` | `"online"` | `"online"`, `"securable"` (instant buyout) or `"any"`. |
-| `display_currency` | `"exalted"` | Show prices in `"exalted"`, `"divine"` or `"chaos"`. |
+| `collapse_listings` | `true` | Show one listing per seller. |
+| `display_currency` | `"auto"` | Show prices in `"exalted"`, `"divine"` or `"chaos"`. `"auto"` shows exalted below one divine and divine above. |
 | `divine_threshold_exalted` | `0.0` | With `"exalted"`: show prices in divine once they reach this many exalted. `0` = never. |
-| `restore_clipboard` | `false` | Put your previous clipboard text back after copying an item. Off by default: only text is restored and it can race the XWayland clipboard bridge. |
+| `restore_clipboard` | `false` | Put your previous clipboard text back after copying an item. Only text can be put back: after copying over an image or files, the item text stays. |
 | `overlay_timeout_s` | `8` | Close the overlay after this many seconds. |
 | `contact` | `""` | Contact info (email or forum name) added to the User-Agent (`poe2-pricer/<version> (contact: ...)`) so GGG can reach you. |
-| `hotkey_check` | `"CTRL, D"` | Check hotkey in Hyprland `MODS, KEY` form. Re-run `poe2-pricer setup` after changing it. |
+| `hotkey_check` | `"CTRL, D"` | Check hotkey, as `"Ctrl+D"` or Hyprland's `"CTRL, D"`. Re-run `poe2-pricer setup` after changing it. |
 | `hotkey_details` | `"CTRL ALT, D"` | Details hotkey, same form. |
+| `backend` | `"auto"` | Desktop to use: `"auto"` (detect it), `"hyprland"`, `"sway"`, `"kde"`, `"gnome"`, `"xfce"`, `"wlroots"` or `"x11"`. |
+| `trigger_mode` | `"auto"` | What starts a check: `"hotkey"`, or `"copy"` (copy the item in game and poe2-pricer prices it). `"auto"` is copy on GNOME and hotkey everywhere else. |
 | `[endpoints] trade_api` | `"https://www.pathofexile.com/api/trade2"` | Trade API base, no trailing slash. |
 | `[endpoints] trade_site` | `"https://www.pathofexile.com/trade2"` | Trade website base for "open on trade site" links. |
 | `[endpoints] ninja_api` | `"https://poe.ninja/poe2/api/economy"` | poe.ninja PoE2 economy API base. |
