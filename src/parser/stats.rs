@@ -696,9 +696,7 @@ impl StatIndex {
 /// Lines belong to the same modifier: same source and the same advanced-copy header.
 fn same_modifier(span: &[ItemMod]) -> bool {
     let first = &span[0];
-    span.iter().all(|m| {
-        m.source == first.source && m.affix == first.affix && m.name == first.name && m.tier == first.tier
-    })
+    span.iter().all(|m| m.source == first.source && m.header == first.header)
 }
 
 fn lookup_key(

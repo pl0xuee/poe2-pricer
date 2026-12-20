@@ -33,6 +33,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 0,
         "name": "Duke's",
         "ranges": [
           [
@@ -51,6 +52,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Arcing",
         "ranges": [
           [
@@ -74,6 +76,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Opalescent",
         "ranges": [
           [
@@ -92,6 +95,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of Excitement",
         "ranges": [
           [
@@ -110,6 +114,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of the Tutor",
         "ranges": [
           [
@@ -128,6 +133,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of the Sage",
         "ranges": [
           [

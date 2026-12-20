@@ -300,6 +300,20 @@ fn rare_bow() {
 }
 
 #[test]
+fn same_named_modifiers_count_as_separate_affixes() {
+    // Three prefixes and three suffixes, two of them "of the Essence" with no tier.
+    let (it, p) = default_plan("fractured_item");
+    let essence: Vec<_> = it.mods.iter().filter(|m| m.name.as_deref() == Some("of the Essence")).collect();
+    assert_eq!(essence.len(), 2);
+    assert_ne!(essence[0].header, essence[1].header);
+    assert!(
+        !p.filters.iter().any(|f| f.stat_id.starts_with("pseudo.pseudo_number_of_empty_")),
+        "{:?}",
+        p.filters
+    );
+}
+
+#[test]
 fn normal_base_searches_normal_items_only() {
     let (_, p, body) = snapshot("normal_item");
     assert_eq!(p.base_type.as_deref(), Some("Divine Crown"));
@@ -950,6 +964,7 @@ fn corruption_enchantment_is_checked_on_corrupted_uniques() {
         affix: None,
         name: None,
         tier: None,
+        header: None,
         text: "10% increased maximum Energy Shield".into(),
         values: vec![10.0],
         ranges: vec![None],

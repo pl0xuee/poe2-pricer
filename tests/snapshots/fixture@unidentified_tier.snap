@@ -16,6 +16,7 @@ expression: value
     "mods": [
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [
           [

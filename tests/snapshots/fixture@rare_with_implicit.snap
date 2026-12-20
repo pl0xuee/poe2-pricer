@@ -16,6 +16,7 @@ expression: value
     "mods": [
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [
           [
@@ -34,6 +35,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Vaporous",
         "ranges": [
           [
@@ -52,6 +54,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 2,
         "name": "of the Wrestler",
         "ranges": [
           [
@@ -70,6 +73,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of Warmth",
         "ranges": [
           [
@@ -88,6 +92,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of Warmth",
         "ranges": [
           null
@@ -103,6 +108,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of the Penguin",
         "ranges": [
           [

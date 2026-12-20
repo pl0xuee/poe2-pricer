@@ -16,6 +16,7 @@ expression: value
     "mods": [
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [
           [
@@ -34,6 +35,7 @@ expression: value
       },
       {
         "affix": null,
+        "header": 1,
         "name": null,
         "ranges": [
           [
@@ -52,6 +54,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Transformative",
         "ranges": [
           [
@@ -70,6 +73,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 3,
         "name": "Fecund",
         "ranges": [
           [
@@ -88,6 +92,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of the Volcano",
         "ranges": [
           [
@@ -106,6 +111,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of the Titan",
         "ranges": [
           [
@@ -124,6 +130,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 6,
         "name": "of Steel Skin",
         "ranges": [
           [

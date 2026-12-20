@@ -16,6 +16,7 @@ expression: value
     "mods": [
       {
         "affix": "Prefix",
+        "header": 0,
         "name": "Shocking",
         "ranges": [],
         "source": "Explicit",
@@ -27,6 +28,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Painful",
         "ranges": [
           [
@@ -45,6 +47,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 2,
         "name": "of Splitting",
         "ranges": [
           null
@@ -60,6 +63,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of Destruction",
         "ranges": [
           [
@@ -78,6 +82,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of Destruction",
         "ranges": [
           [

@@ -83,6 +83,8 @@
 //! body (as Exiled Exchange 2 does), option stats keep their `id|option` form (also as
 //! Exiled Exchange 2 sends them) and get no `value` when they carry no number.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
@@ -710,7 +712,7 @@ pub fn roll_quality(item: &Item) -> Option<f64> {
 }
 
 fn same_header(a: &ItemMod, b: &ItemMod) -> bool {
-    a.source == b.source && a.affix == b.affix && a.name == b.name && a.tier == b.tier
+    a.source == b.source && a.header == b.header
 }
 
 /// Matched mods as occurrences. Consecutive lines from one modifier header that matched the
@@ -1079,7 +1081,7 @@ fn affix_limit(item: &Item) -> Option<usize> {
     }
 }
 
-/// "# Empty Prefix Modifiers" / "# Empty Suffix Modifiers" filters (exact count, unchecked)
+/// "# Empty Prefix Modifiers" / "# Empty Suffix Modifiers" filters (minimum count, unchecked)
 /// for an item that can still be crafted. Needs the advanced copy, whose `{ }` headers say
 /// which mods are prefixes and suffixes; lines under one header are one modifier.
 fn empty_affix_filters(item: &Item, ctx: &ParseContext) -> Vec<StatFilter> {
@@ -1100,14 +1102,9 @@ fn empty_affix_filters(item: &Item, ctx: &ParseContext) -> Vec<StatFilter> {
     }
     let mut out = Vec::new();
     for (kind, id, fallback) in EMPTY {
-        let mut used = 0;
-        let mut prev: Option<&ItemMod> = None;
-        for m in &item.mods {
-            if m.affix == Some(kind) && !prev.is_some_and(|p| same_header(p, m)) {
-                used += 1;
-            }
-            prev = Some(m);
-        }
+        let headers: HashSet<u32> =
+            item.mods.iter().filter(|m| m.affix == Some(kind)).filter_map(|m| m.header).collect();
+        let used = headers.len();
         let Some(empty) = limit.checked_sub(used).filter(|n| *n > 0) else { continue };
         let empty = empty as f64;
         out.push(StatFilter {

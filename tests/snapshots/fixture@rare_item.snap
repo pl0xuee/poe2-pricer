@@ -28,6 +28,7 @@ expression: value
     "mods": [
       {
         "affix": "Prefix",
+        "header": 0,
         "name": "Shocking",
         "ranges": [
           [
@@ -51,6 +52,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Scorching",
         "ranges": [
           [
@@ -74,6 +76,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Icy",
         "ranges": [
           [
@@ -97,6 +100,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of Radiance",
         "ranges": [
           [
@@ -115,6 +119,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of Radiance",
         "ranges": [
           null

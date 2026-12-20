@@ -28,6 +28,7 @@ expression: value
     "mods": [
       {
         "affix": "Prefix",
+        "header": 0,
         "name": "Crackling",
         "ranges": [
           [
@@ -51,6 +52,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 1,
         "name": "of the Brute",
         "ranges": [
           [

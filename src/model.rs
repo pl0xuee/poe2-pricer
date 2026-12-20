@@ -44,7 +44,7 @@ pub enum AffixKind {
 }
 
 /// One displayed modifier line. Hybrid mods (one `{ ... }` header covering several lines)
-/// produce one `ItemMod` per line, sharing `affix`, `name` and `tier`.
+/// produce one `ItemMod` per line, sharing `header`, `affix`, `name` and `tier`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemMod {
     pub source: ModSource,
@@ -53,6 +53,10 @@ pub struct ItemMod {
     pub name: Option<String>,
     /// Tier from advanced copy. In POE2 tier 1 is the best roll.
     pub tier: Option<u32>,
+    /// Advanced copy: which `{ }` header the line sits under, counted from 0 per item. Two
+    /// modifiers with the same name and tier (e.g. two essence suffixes) still differ here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<u32>,
     /// The line as the game displays it, with advanced-copy roll ranges removed and source
     /// suffixes like " (implicit)" / " (rune)" removed. E.g. "+75 to maximum Life".
     pub text: String,

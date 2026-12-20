@@ -483,6 +483,8 @@ struct ModHeader {
     tier: Option<u32>,
     /// "Vaal Unique Modifier": the mod of a cultivated Vaal unique.
     vaal: bool,
+    /// Position among the item's headers (see `ItemMod::header`).
+    index: u32,
 }
 
 /// `{ Fractured Suffix Modifier "of the Ice" (Tier: 2) — Elemental, Cold, Resistance }`
@@ -546,10 +548,12 @@ fn parse_paren_tier(desc: &str) -> Option<u32> {
 }
 
 fn parse_advanced_mods(item: &mut Item, section: &[&str]) {
+    let mut next_index = item.mods.iter().filter_map(|m| m.header).max().map_or(0, |i| i + 1);
     let mut header: Option<ModHeader> = None;
     for line in section {
         if is_mod_header(line) {
-            header = Some(parse_mod_header(line));
+            header = Some(ModHeader { index: next_index, ..parse_mod_header(line) });
+            next_index += 1;
             continue;
         }
         match &header {
@@ -632,6 +636,7 @@ fn push_mod(item: &mut Item, line: &str, default_source: ModSource, header: Opti
         affix: header.and_then(|h| h.affix),
         name: header.and_then(|h| h.name.clone()),
         tier: header.and_then(|h| h.tier),
+        header: header.map(|h| h.index),
         text: clean,
         values,
         ranges,
@@ -897,6 +902,28 @@ mod tests {
         parse_advanced_mods(&mut item, &["{ Vaal Unique Modifier — Defences }", "+10 to Strength"]);
         assert!(item.cultivated);
         assert_eq!(item.mods[1].affix, Some(AffixKind::Unique));
+    }
+
+    #[test]
+    fn header_index_tells_modifiers_apart() {
+        let mut item = plain_unique();
+        parse_tagged_mods(&mut item, &["+10 to Strength"]);
+        parse_advanced_mods(
+            &mut item,
+            &["{ Suffix Modifier \"of the Essence\" — Attack }", "+3 to Level of all Attack Skills"],
+        );
+        parse_advanced_mods(
+            &mut item,
+            &[
+                "{ Suffix Modifier \"of the Essence\" — Speed }",
+                "+10 to Dexterity",
+                "+10 to Intelligence",
+                "{ Suffix Modifier \"of the Essence\" — Speed }",
+                "+10 to Strength",
+            ],
+        );
+        let headers: Vec<_> = item.mods.iter().map(|m| m.header).collect();
+        assert_eq!(headers, [None, Some(0), Some(1), Some(1), Some(2)]);
     }
 
     #[test]

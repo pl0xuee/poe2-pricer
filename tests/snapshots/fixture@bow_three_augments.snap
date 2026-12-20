@@ -54,6 +54,7 @@ expression: value
       },
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [
           null
@@ -69,6 +70,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Cruel",
         "ranges": [
           [
@@ -87,6 +89,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Razor-sharp",
         "ranges": [
           [
@@ -110,6 +113,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 3,
         "name": "Blasting",
         "ranges": [
           [
@@ -133,6 +137,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of Renown",
         "ranges": [
           [
@@ -151,6 +156,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of the Vampire",
         "ranges": [
           [
@@ -169,6 +175,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 6,
         "name": "of Calamity",
         "ranges": [
           [

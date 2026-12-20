@@ -74,6 +74,7 @@ expression: value
       },
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [],
         "source": "Implicit",
@@ -100,6 +101,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Electrocuting",
         "ranges": [
           [
@@ -123,6 +125,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Razor-sharp",
         "ranges": [
           [
@@ -146,6 +149,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 3,
         "name": "Overpowering",
         "ranges": [
           [
@@ -164,6 +168,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of the Drought",
         "ranges": [
           [
@@ -182,6 +187,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of Siphoning",
         "ranges": [
           [
@@ -200,6 +206,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 6,
         "name": "of Acclaim",
         "ranges": [
           [

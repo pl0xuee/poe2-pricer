@@ -43,6 +43,7 @@ expression: value
       },
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [
           null
@@ -58,6 +59,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Flaring",
         "ranges": [
           [
@@ -81,6 +83,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Bloodthirsty",
         "ranges": [
           [
@@ -99,6 +102,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 3,
         "name": "Champion's",
         "ranges": [
           [
@@ -117,6 +121,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 3,
         "name": "Champion's",
         "ranges": [
           [
@@ -135,6 +140,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of the Essence",
         "ranges": [
           [
@@ -153,6 +159,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of the Essence",
         "ranges": [
           null
@@ -168,6 +175,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 6,
         "name": "of Ruin",
         "ranges": [
           [

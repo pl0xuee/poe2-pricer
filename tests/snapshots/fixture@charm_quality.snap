@@ -16,6 +16,7 @@ expression: value
     "mods": [
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [],
         "source": "Implicit",
@@ -27,6 +28,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Sprouting",
         "ranges": [
           [
@@ -45,6 +47,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 2,
         "name": "of the Bountiful",
         "ranges": [
           [

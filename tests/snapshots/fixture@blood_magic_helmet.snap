@@ -36,6 +36,7 @@ expression: value
       },
       {
         "affix": "Unique",
+        "header": 0,
         "name": null,
         "ranges": [
           [
@@ -54,6 +55,7 @@ expression: value
       },
       {
         "affix": "Unique",
+        "header": 1,
         "name": null,
         "ranges": [
           [
@@ -72,6 +74,7 @@ expression: value
       },
       {
         "affix": "Unique",
+        "header": 2,
         "name": null,
         "ranges": [
           [
@@ -90,6 +93,7 @@ expression: value
       },
       {
         "affix": "Unique",
+        "header": 3,
         "name": null,
         "ranges": [],
         "source": "Explicit",
@@ -101,6 +105,7 @@ expression: value
       },
       {
         "affix": "Unique",
+        "header": 4,
         "name": null,
         "ranges": [
           [
@@ -119,6 +124,7 @@ expression: value
       },
       {
         "affix": "Unique",
+        "header": 4,
         "name": null,
         "ranges": [
           [
