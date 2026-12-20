@@ -6,7 +6,7 @@ All notable changes to poe2-pricer. The format follows
 
 ## [Unreleased]
 
-## [0.4.0]
+## [0.4.0] - 2026-12-19
 
 ### Added
 
