@@ -287,6 +287,18 @@ pub(crate) struct CheckFailed {
     not_an_item: bool,
 }
 
+/// A check that failed before pricing started, and where to report it.
+struct Failure {
+    message: String,
+    /// Reported to the app window; the overlay gets a toast.
+    kind: ErrorKind,
+    not_an_item: bool,
+    anchor: Option<Anchor>,
+    /// An overlay card was open before this check, so the submap must be left.
+    had_card: bool,
+    origin: Origin,
+}
+
 /// Why the core loop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
@@ -467,7 +479,9 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
     }
 
     /// Parse `text`, show it with a spinner and start pricing. On failure the reason is shown
-    /// as a toast and returned.
+    /// (a toast for the overlay, an error for the app window) and returned.
+    ///
+    /// Checks from the app window leave the overlay's state alone: no card, no submap.
     async fn start_check(
         &mut self,
         text: &str,
@@ -475,25 +489,34 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         enter_submap: bool,
         origin: Origin,
     ) -> Result<(), CheckFailed> {
-        let had_card = self.shown.take().is_some();
+        let overlay = origin == Origin::Overlay;
+        let had_card = overlay && self.shown.take().is_some();
         self.cancel_pricing();
+        let failed = |message: String, kind: ErrorKind, not_an_item: bool| Failure {
+            message,
+            kind,
+            not_an_item,
+            anchor: anchor.clone(),
+            had_card,
+            origin,
+        };
         let pricer = match self.ready() {
             Ok(p) => p,
-            Err(msg) => return self.check_failed(msg, false, anchor, had_card).await,
+            Err(msg) => return self.check_failed(failed(msg, ErrorKind::NotReady, false)).await,
         };
         let item = match catch_unwind(AssertUnwindSafe(|| pricer.parse(text))) {
             Ok(Ok(item)) => item,
             Ok(Err(ParseFailure::NotAnItem)) => {
                 let msg = not_an_item_message(&self.cfg.item_header);
-                return self.check_failed(msg, true, anchor, had_card).await;
+                return self.check_failed(failed(msg, ErrorKind::Unsupported, true)).await;
             }
             Ok(Err(ParseFailure::Other(msg))) => {
-                return self.check_failed(capitalize(&msg), false, anchor, had_card).await;
+                return self.check_failed(failed(capitalize(&msg), ErrorKind::Unsupported, false)).await;
             }
             Err(_) => {
                 tracing::error!("item parser panicked");
                 let msg = "Could not read this item (internal parser error)".to_string();
-                return self.check_failed(msg, false, anchor, had_card).await;
+                return self.check_failed(failed(msg, ErrorKind::Internal, false)).await;
             }
         };
         let plan = match catch_unwind(AssertUnwindSafe(|| pricer.plan(&item))) {
@@ -501,34 +524,37 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
             Err(_) => {
                 tracing::error!("query planner panicked");
                 let msg = "Could not build a search for this item (internal error)".to_string();
-                return self.check_failed(msg, false, anchor, had_card).await;
+                return self.check_failed(failed(msg, ErrorKind::Internal, false)).await;
             }
         };
         tracing::info!("checking {}", item.label());
         let item = Box::new(item);
-        self.shown = Some(item.clone());
-        let seq = self.next_showing();
+        // A window check must not bump the showing number either, or the overlay's `Closed`
+        // for a card still open would look stale and the submap would never be left.
+        let seq = if overlay {
+            self.shown = Some(item.clone());
+            self.next_showing()
+        } else {
+            self.showing.load(Ordering::Relaxed)
+        };
         self.send(UiEvent::Loading { item: item.clone(), anchor: anchor.clone(), seq, origin });
-        if enter_submap {
+        if enter_submap && overlay {
             self.enter_submap().await;
         }
         self.spawn_pricing(pricer, item, Box::new(plan), origin);
         Ok(())
     }
 
-    async fn check_failed(
-        &self,
-        message: String,
-        not_an_item: bool,
-        anchor: Option<Anchor>,
-        had_card: bool,
-    ) -> Result<(), CheckFailed> {
-        tracing::info!("check failed: {message}");
-        self.toast(message.clone(), anchor);
-        if had_card {
+    async fn check_failed(&self, f: Failure) -> Result<(), CheckFailed> {
+        tracing::info!("check failed: {}", f.message);
+        match f.origin {
+            Origin::Overlay => self.toast(f.message.clone(), f.anchor),
+            Origin::Window => self.error(f.kind, f.message.clone(), Origin::Window),
+        }
+        if f.had_card {
             self.leave_submap().await;
         }
-        Err(CheckFailed { message, not_an_item })
+        Err(CheckFailed { message: f.message, not_an_item: f.not_an_item })
     }
 
     /// Hotkey check flow. `forward` is the hotkey to pass on when the game is not focused.
@@ -741,7 +767,9 @@ impl<P: Pricer, D: Desktop> Core<P, D> {
         match req {
             UiRequest::Search { item, plan, origin } => match self.ready() {
                 Ok(p) => {
-                    self.shown = Some(item.clone());
+                    if origin == Origin::Overlay {
+                        self.shown = Some(item.clone());
+                    }
                     self.spawn_pricing(p, item, plan, origin);
                 }
                 Err(msg) => self.error(ErrorKind::NotReady, msg, origin),
