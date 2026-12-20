@@ -794,7 +794,7 @@ pub fn plan(
     }
     if desktop != DesktopKind::Hyprland {
         let (check, details) = hotkeys(&cfg)?;
-        plan_notes(opts, session, &cfg, (&check, &details), desktop_wide, &mut changes);
+        plan_notes(opts, session, &cfg, (&check, &details), desktop_wide, &exe, &mut changes);
     }
     Ok(changes)
 }
@@ -853,6 +853,7 @@ fn plan_notes(
     cfg: &Config,
     (check, details): (&KeyCombo, &KeyCombo),
     desktop_wide: bool,
+    exe: &str,
     changes: &mut Vec<Change>,
 ) {
     let det = &session.detection;
@@ -926,12 +927,23 @@ fn plan_notes(
             desktop_title(desktop)
         ));
     }
-    if opts.autostart && desktop != DesktopKind::Sway {
-        note(format!(
-            "--autostart is not supported on {}; to start poe2-pricer at login, run: systemctl --user \
-             enable --now poe2-pricer.service",
-            desktop_title(desktop)
-        ));
+    if opts.autostart {
+        match desktop {
+            DesktopKind::Sway => {}
+            // Their sessions start graphical-session.target, which the systemd unit hangs on.
+            DesktopKind::Gnome | DesktopKind::Kde => note(format!(
+                "--autostart is not supported on {}. To start poe2-pricer at login, enable the systemd \
+                 user unit, which the package installs (for a cargo install, copy \
+                 packaging/poe2-pricer.service to ~/.config/systemd/user/ and set ExecStart to the binary's \
+                 path first):\n    systemctl --user enable --now poe2-pricer.service",
+                desktop_title(desktop)
+            )),
+            _ => note(format!(
+                "--autostart is not supported on {}. To start poe2-pricer at login, add this command to \
+                 the programs your desktop starts at login:\n    {exe} daemon",
+                desktop_title(desktop)
+            )),
+        }
     }
 }
 

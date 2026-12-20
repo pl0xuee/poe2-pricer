@@ -212,6 +212,32 @@ fn ctrl_d_is_never_bound_for_the_whole_desktop() {
 }
 
 #[test]
+fn autostart_advice_fits_the_desktop() {
+    let (_home, p) = home();
+    write(&p.config_file, ALT_HOTKEYS);
+    let opts = Options { autostart: true, ..dry_run() };
+    let advice = |s: &Session| -> String {
+        let changes = setup::plan(&p, opts, s, "/opt/poe2-pricer").unwrap();
+        let notes: Vec<&str> = changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Notice(n) if n.starts_with("--autostart") => Some(n.as_str()),
+                _ => None,
+            })
+            .collect();
+        notes.concat()
+    };
+    let gnome = Table::default().with(GNOME_LIST, "@as []\n");
+    let on_gnome = advice(&session(DesktopKind::Gnome, true, &gnome));
+    assert!(on_gnome.ends_with("\n    systemctl --user enable --now poe2-pricer.service"), "{on_gnome}");
+    assert!(on_gnome.contains("copy packaging/poe2-pricer.service"), "{on_gnome}");
+    let xfce = Table::default().with(XFCE_LIST, "");
+    let on_xfce = advice(&session(DesktopKind::Xfce, true, &xfce));
+    assert!(on_xfce.ends_with("\n    /opt/poe2-pricer daemon"), "{on_xfce}");
+    assert!(!on_xfce.contains("systemctl"), "{on_xfce}");
+}
+
+#[test]
 fn gnome_dry_run() {
     let (_home, p) = home();
     write(&p.config_file, ALT_HOTKEYS);

@@ -3,7 +3,7 @@
 ```sh
 poe2-pricer setup                  # set up this desktop
 poe2-pricer setup --dry-run        # print every change, write nothing
-poe2-pricer setup --autostart      # also start poe2-pricer (without a window) at login
+poe2-pricer setup --autostart      # Hyprland and sway: also start poe2-pricer (without a window) at login
 poe2-pricer setup --desktop-binds  # also bind the hotkeys in the desktop's settings
 poe2-pricer setup --uninstall      # remove what setup wrote (keeps config.toml)
 ```
@@ -126,6 +126,9 @@ focused, so they keep working in other apps. It sends Ctrl+Alt+C to the game thr
 for which KDE Plasma may ask once per session to allow remote input. Copy mode
 (`trigger_mode = "copy"`) avoids the prompt.
 
+`--autostart` is not available on KDE Plasma or GNOME. Enable the systemd user unit instead
+(see the README); setup prints the command.
+
 ## GNOME
 
 - There is no overlay layer on GNOME. The card opens as a normal window that GNOME places, and
@@ -150,7 +153,9 @@ On XFCE, `--desktop-binds` adds the hotkeys as application shortcuts (Settings >
 Application Shortcuts) with `xfconf-query`. Shortcuts setup did not write are left alone, even
 on the same key; setup says so.
 
-`--autostart` is not available here; use the systemd user unit instead.
+`--autostart` is not available here, and these sessions usually don't start
+`graphical-session.target`, which the systemd user unit needs. Add `poe2-pricer daemon` to the programs the desktop starts at login instead (on
+XFCE: Settings > Session and Startup > Application Autostart).
 
 ## Other Wayland compositors
 

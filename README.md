@@ -121,8 +121,9 @@ no `gui`) is `cargo install --locked --no-default-features --path .`; run it wit
   `poe2-pricer trigger quit`.
 - Opening it again while it runs shows the running window instead of starting a second copy.
 
-While poe2-pricer is not running, the hotkeys still reach other programs; in the game a
-notification says it is not running.
+While poe2-pricer is not running, its default hotkeys reach other programs as usual. With
+the Hyprland binds, pressing one in the game shows a notification that poe2-pricer is not
+running; with `--desktop-binds`, any press does.
 
 To run it all the time without a window, use `poe2-pricer setup --autostart` (Hyprland and
 sway) or the systemd user unit, which the package installs but does not enable:
@@ -135,7 +136,8 @@ With a cargo install or the prebuilt binary, copy `packaging/poe2-pricer.service
 `~/.config/systemd/user/` and change `ExecStart` to the binary's path first. The unit needs the
 session's `WAYLAND_DISPLAY` and `DISPLAY` in the systemd user environment, and
 `HYPRLAND_INSTANCE_SIGNATURE` or `SWAYSOCK` on those desktops. Opening the app while the
-service runs stops the service's daemon and takes over.
+service runs stops the service's daemon and takes over. XFCE and other Xorg sessions usually
+don't start the unit; add `poe2-pricer daemon` to the desktop's autostart programs instead.
 
 ## Usage
 
