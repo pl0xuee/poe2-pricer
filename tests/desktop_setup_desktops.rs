@@ -110,7 +110,7 @@ fn sway_install_is_idempotent_and_backs_up_once() {
     let out = run(&p, Options::default(), &s, "poe2-pricer");
     assert!(out.contains("create ~/.config/sway/poe2-pricer"), "{out}");
     assert!(out.contains("back up ~/.config/sway/config"), "{out}");
-    assert!(out.contains("append `include ~/.config/sway/poe2-pricer`"), "{out}");
+    assert!(out.contains("add the line include ~/.config/sway/poe2-pricer"), "{out}");
     let conf = read(&p.sway_config);
     assert_eq!(conf, format!("{SWAY_CONFIG}include ~/.config/sway/poe2-pricer\n"));
     assert_eq!(read(&setup::backup_of(&p.sway_config)), SWAY_CONFIG);
@@ -136,14 +136,14 @@ fn sway_uninstall_removes_only_our_line() {
     let s = session(DesktopKind::Sway, true, &none);
     run(&p, Options::default(), &s, "poe2-pricer");
     let out = run(&p, Options { uninstall: true, ..Options::default() }, &s, "poe2-pricer");
-    assert!(out.contains("remove `include ~/.config/sway/poe2-pricer`"), "{out}");
+    assert!(out.contains("remove the line include ~/.config/sway/poe2-pricer"), "{out}");
     assert!(out.contains("remove ~/.config/sway/poe2-pricer"), "{out}");
     assert_eq!(read(&p.sway_config), "# sway\ninclude /etc/sway/config.d/*\n");
     assert!(!p.sway_snippet.exists());
     assert!(p.config_file.exists());
 
     let out = run(&p, Options { uninstall: true, ..Options::default() }, &s, "poe2-pricer");
-    assert!(!out.contains("remove `include"), "{out}");
+    assert!(!out.contains("remove the line include"), "{out}");
 }
 
 #[test]

@@ -59,7 +59,7 @@ fn install_writes_everything_once() {
     let out = install(&p, false);
     assert!(out.contains("create ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert!(out.contains("back up ~/.config/hypr/hyprland.conf"), "{out}");
-    assert!(out.contains("append `source = ~/.config/hypr/poe2-pricer.conf`"), "{out}");
+    assert!(out.contains("add the line source = ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert!(out.contains("create ~/.config/poe2-pricer/config.toml"), "{out}");
 
     let conf = read(&p.hyprland_conf);
@@ -161,7 +161,7 @@ fn uninstall_reverses_install_but_keeps_config() {
     let (_home, p) = with_hyprland_conf(HYPRLAND_CONF);
     install(&p, false);
     let out = uninstall(&p, false);
-    assert!(out.contains("remove `source = ~/.config/hypr/poe2-pricer.conf`"), "{out}");
+    assert!(out.contains("remove the line source = ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert!(out.contains("remove ~/.config/hypr/poe2-pricer.conf"), "{out}");
     assert_eq!(read(&p.hyprland_conf), HYPRLAND_CONF);
     assert!(!p.snippet.exists());
@@ -228,7 +228,7 @@ fn lua_install_and_uninstall() {
         out.contains("back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe2-pricer.bak"),
         "{out}"
     );
-    assert!(out.contains("append `pcall(require, \"poe2-pricer\")`"), "{out}");
+    assert!(out.contains("add the line pcall(require, \"poe2-pricer\")"), "{out}");
     assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}{}\n", setup::REQUIRE_LINE));
     assert!(!p.snippet.exists());
     assert!(!p.hyprland_conf.exists());
@@ -251,7 +251,7 @@ fn lua_install_and_uninstall() {
     assert_eq!(read(&p.hyprland_lua), format!("{HYPRLAND_LUA}{}\n", setup::REQUIRE_LINE));
 
     let out = uninstall(&p, false);
-    assert!(out.contains("remove `pcall(require, \"poe2-pricer\")`"), "{out}");
+    assert!(out.contains("remove the line pcall(require, \"poe2-pricer\")"), "{out}");
     assert!(out.contains("remove ~/.config/hypr/poe2-pricer.lua"), "{out}");
     assert_eq!(read(&p.hyprland_lua), HYPRLAND_LUA);
     assert!(!p.snippet_lua.exists());
@@ -267,7 +267,7 @@ fn plain_require_line_is_upgraded() {
         format!("{HYPRLAND_LUA}require(\"poe2-pricer\")\r\nhl.bind(\"SUPER + Q\", hl.dsp.window.close())\n");
     let (_home, p) = with_hyprland_lua(&old);
     let out = install(&p, false);
-    assert!(out.contains("replace the require line with `pcall(require, \"poe2-pricer\")`"), "{out}");
+    assert!(out.contains("replace the require line with pcall(require, \"poe2-pricer\")"), "{out}");
     assert_eq!(
         read(&p.hyprland_lua),
         format!(
@@ -322,7 +322,7 @@ fn uninstall_cleans_up_both_flavors() {
 fn autostart_is_opt_in() {
     let (_home, p) = with_hyprland_conf("");
     let out = install(&p, false);
-    assert!(out.contains("(no autostart)"), "{out}");
+    assert!(out.contains("Hyprland binds and submap\n"), "{out}");
     let snip = read(&p.snippet);
     assert!(!snip.contains("exec-once"), "{snip}");
     assert!(snip.contains("trigger check"), "{snip}");

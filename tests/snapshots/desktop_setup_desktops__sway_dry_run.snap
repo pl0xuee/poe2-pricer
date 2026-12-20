@@ -21,7 +21,7 @@ expression: "&brief(&run(&p, dry_run(), &session(DesktopKind::Sway, true, &none)
 [dry-run] would create ~/.local/share/applications/poe2-pricer.desktop: app launcher entry
 [dry-run] would create ~/.local/share/icons/hicolor/scalable/apps/poe2-pricer.svg: app icon
 [dry-run] would back up ~/.config/sway/config to ~/.config/sway/config.poe2-pricer.bak
-[dry-run] would update ~/.config/sway/config: append `include ~/.config/sway/poe2-pricer`
+[dry-run] would update ~/.config/sway/config: add the line include ~/.config/sway/poe2-pricer
     | # sway
     | set $mod Mod4
     | bindsym $mod+Return exec foot

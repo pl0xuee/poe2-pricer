@@ -100,7 +100,7 @@ pub(super) fn plan(
         if is_ours(command) && !wanted(prop, command) {
             changes.push(Change::Run {
                 argv: xfconf(&["-p", prop, "-r"]),
-                summary: format!("remove the XFCE shortcut for `{command}`"),
+                summary: format!("remove the XFCE shortcut for {command}"),
             });
         }
     }

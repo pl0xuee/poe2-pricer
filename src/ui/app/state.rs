@@ -268,8 +268,8 @@ fn tilde(home: &Path, p: &Path) -> String {
 pub fn describe_change(change: &Change, home: &Path) -> Option<String> {
     let t = |p: &Path| tilde(home, p);
     Some(match change {
-        Change::Write { path, created: true, summary, .. } => format!("Create {} ({summary})", t(path)),
-        Change::Write { path, created: false, summary, .. } => format!("Update {} ({summary})", t(path)),
+        Change::Write { path, created: true, summary, .. } => format!("Create {}: {summary}", t(path)),
+        Change::Write { path, created: false, summary, .. } => format!("Update {}: {summary}", t(path)),
         Change::Backup { from, to } => format!("Back up {} to {}", t(from), t(to)),
         Change::Remove { path } => format!("Remove {}", t(path)),
         Change::Run { summary, .. } => capitalized(summary),
@@ -780,7 +780,7 @@ mod tests {
                 path: "/home/u/.config/hypr/poe2-pricer.lua".into(),
                 contents: String::new(),
                 created: true,
-                summary: "Hyprland binds and submap (no autostart)".into(),
+                summary: "Hyprland binds and submap".into(),
             },
             Change::Backup {
                 from: lua.clone(),
@@ -790,7 +790,7 @@ mod tests {
                 path: lua.clone(),
                 contents: String::new(),
                 created: false,
-                summary: "append `x`".into(),
+                summary: "add the line x".into(),
             },
             Change::Remove { path: "/etc/elsewhere".into() },
             Change::Run {
@@ -803,9 +803,9 @@ mod tests {
         assert_eq!(
             words,
             vec![
-                "Create ~/.config/hypr/poe2-pricer.lua (Hyprland binds and submap (no autostart))",
+                "Create ~/.config/hypr/poe2-pricer.lua: Hyprland binds and submap",
                 "Back up ~/.config/hypr/hyprland.lua to ~/.config/hypr/hyprland.lua.poe2-pricer.bak",
-                "Update ~/.config/hypr/hyprland.lua (append `x`)",
+                "Update ~/.config/hypr/hyprland.lua: add the line x",
                 "Remove /etc/elsewhere",
                 "Clear an old poe2-pricer GNOME shortcut",
             ]

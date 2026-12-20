@@ -158,7 +158,7 @@ pub(super) fn plan_include(paths: &SetupPaths, changes: &mut Vec<Change>) -> any
                 path: paths.sway_config.clone(),
                 contents: text,
                 created: false,
-                summary: format!("append `{line}`"),
+                summary: format!("add the line {line}"),
             });
         }
     }
@@ -188,7 +188,7 @@ pub(super) fn plan_uninstall(paths: &SetupPaths, changes: &mut Vec<Change>) -> a
             path: paths.sway_config.clone(),
             contents: kept.concat(),
             created: false,
-            summary: format!("remove `{}`", include_line(paths)),
+            summary: format!("remove the line {}", include_line(paths)),
         });
     }
     if snippet.is_some() {

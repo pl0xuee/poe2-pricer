@@ -375,7 +375,7 @@ pub(super) fn plan_uninstall(paths: &SetupPaths, changes: &mut Vec<Change>) -> a
                 path: target.main.to_path_buf(),
                 contents: kept.concat(),
                 created: false,
-                summary: format!("remove `{}`", target.line),
+                summary: format!("remove the line {}", target.line),
             });
         } else {
             changes.push(Change::Notice(format!(
@@ -431,7 +431,7 @@ pub(super) fn plan_snippet(
             summary: if autostart {
                 "Hyprland binds, submap and autostart".into()
             } else {
-                "Hyprland binds and submap (no autostart)".into()
+                "Hyprland binds and submap".into()
             },
         }),
     }
@@ -469,7 +469,7 @@ pub(super) fn plan_hook(paths: &SetupPaths, flavor: Flavor, changes: &mut Vec<Ch
                 path: target.main.to_path_buf(),
                 contents: upgraded,
                 created: false,
-                summary: format!("replace the {} line with `{line}`", target.word),
+                summary: format!("replace the {} line with {line}", target.word),
             });
         }
         Some(mut text) => {
@@ -485,7 +485,7 @@ pub(super) fn plan_hook(paths: &SetupPaths, flavor: Flavor, changes: &mut Vec<Ch
                 path: target.main.to_path_buf(),
                 contents: text,
                 created: false,
-                summary: format!("append `{line}`"),
+                summary: format!("add the line {line}"),
             });
         }
     }
