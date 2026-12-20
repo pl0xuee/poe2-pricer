@@ -16,6 +16,7 @@ expression: value
     "mods": [
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [],
         "source": "Implicit",
@@ -27,6 +28,7 @@ expression: value
       },
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [
           null
@@ -42,6 +44,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Breeding",
         "ranges": [
           [
@@ -60,6 +63,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Teeming",
         "ranges": [
           [
@@ -78,6 +82,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of the Simulacrum",
         "ranges": [
           [
@@ -96,6 +101,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of Phobia",
         "ranges": [
           [

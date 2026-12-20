@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use poe2_pricer::model::{AffixKind, Item, ItemMod, ModSource, Rarity};
 use poe2_pricer::parser::stats::split_option;
-use poe2_pricer::parser::{ParseContext, ParseError, derived_stats, parse_item};
+use poe2_pricer::parser::{ParseContext, ParseError, derived_stats, parse_item, unrecognised_mods};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -386,6 +386,39 @@ fn unmatched_mods_are_kept() {
     assert_eq!(m.stat_id, None);
     assert_eq!(m.stat_value, None);
     assert_eq!(find(&item, "+10 to maximum Life").stat_id.as_deref(), Some("explicit.stat_3299347043"));
+    assert_eq!(unrecognised_mods(&item), vec!["Your hair turns blue".to_string()]);
+    assert!(unrecognised_mods(&enriched(&fixture("own_plain_rare_body_armour"))).is_empty());
+}
+
+#[test]
+fn special_states_from_fixtures() {
+    let item = parse_item(&fixture("unidentified_tier")).unwrap();
+    assert!(item.unidentified);
+    assert_eq!(item.unidentified_tier, Some(4));
+
+    let item = parse_item(&fixture("fractured_item")).unwrap();
+    assert!(item.fractured);
+    let item = parse_item(&fixture("fractured_item_no_mod_marked")).unwrap();
+    assert!(item.fractured);
+
+    let item = parse_item(&fixture("own_corrupted_unique")).unwrap();
+    assert!(item.corrupted && !item.twice_corrupted);
+    for name in ["own_plain_rare_body_armour", "unique_item", "own_corrupted_unique"] {
+        let item = parse_item(&fixture(name)).unwrap();
+        assert!(!item.foil && !item.cultivated && !item.sanctified, "{name}");
+    }
+    assert!(!parse_item(&fixture("own_plain_rare_body_armour")).unwrap().fractured);
+}
+
+#[test]
+fn unique_names_by_base_type() {
+    assert_eq!(ctx().bases.uniques_for("Face Mask"), ["Mask of the Sanguimancer".to_string()]);
+    assert!(ctx().bases.uniques_for("Soldier Cuirass").is_empty());
+    // Midnight Braid is also listed on this base, as a legacy unique: left out.
+    assert_eq!(
+        ctx().bases.uniques_for("Rawhide Belt"),
+        ["Meginord's Girdle".to_string(), "Umbilicus Immortalis".to_string()]
+    );
 }
 
 /// Minimal plain-copy magic item (flask, charm, tablet, ...) with the given modifier lines.

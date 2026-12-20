@@ -81,6 +81,19 @@ struct ItemGroupJson {
 struct ItemEntryJson {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    flags: ItemFlagsJson,
+    /// "legacy" for uniques that no longer drop.
+    #[serde(default)]
+    disc: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct ItemFlagsJson {
+    #[serde(default)]
+    unique: bool,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -683,9 +696,7 @@ impl StatIndex {
 /// Lines belong to the same modifier: same source and the same advanced-copy header.
 fn same_modifier(span: &[ItemMod]) -> bool {
     let first = &span[0];
-    span.iter().all(|m| {
-        m.source == first.source && m.affix == first.affix && m.name == first.name && m.tier == first.tier
-    })
+    span.iter().all(|m| m.source == first.source && m.header == first.header)
 }
 
 fn lookup_key(
@@ -927,19 +938,35 @@ fn preferred_suffix(list: &[&Candidate], source: ModSource, ctx: &ItemCtx) -> Op
 
 pub(crate) struct BaseIndexInner {
     bases: HashSet<String>,
+    /// Base type → names of the uniques that use it (legacy uniques left out).
+    uniques: HashMap<String, Vec<String>>,
 }
 
 impl BaseIndexInner {
     pub(crate) fn from_trade_json(items_json: &str) -> anyhow::Result<Self> {
         let resp: ItemsResponse = serde_json::from_str(items_json)?;
-        let bases = resp
-            .result
-            .into_iter()
-            .flat_map(|g| g.entries)
-            .map(|e| e.kind)
-            .filter(|t| !t.is_empty() && !t.starts_with("[DNT]"))
-            .collect();
-        Ok(Self { bases })
+        let mut bases = HashSet::new();
+        let mut uniques: HashMap<String, Vec<String>> = HashMap::new();
+        for e in resp.result.into_iter().flat_map(|g| g.entries) {
+            if e.kind.is_empty() || e.kind.starts_with("[DNT]") {
+                continue;
+            }
+            if e.flags.unique
+                && e.disc.is_none()
+                && let Some(name) = e.name
+            {
+                let names = uniques.entry(e.kind.clone()).or_default();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            bases.insert(e.kind);
+        }
+        Ok(Self { bases, uniques })
+    }
+
+    pub(crate) fn uniques_for(&self, base: &str) -> &[String] {
+        self.uniques.get(base).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn resolve_base(&self, item: &mut Item) {

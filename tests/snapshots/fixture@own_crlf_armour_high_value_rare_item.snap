@@ -34,6 +34,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 0,
         "name": "Impenetrable",
         "ranges": [
           [
@@ -52,6 +53,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Hardened",
         "ranges": [
           [
@@ -70,6 +72,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Hardened",
         "ranges": [
           [
@@ -88,6 +91,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Unmoving",
         "ranges": [
           [
@@ -106,6 +110,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of the Titan",
         "ranges": [
           [
@@ -124,6 +129,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of Allaying",
         "ranges": [
           [
@@ -142,6 +148,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of the Essence",
         "ranges": [
           [

@@ -2,37 +2,56 @@
 //!
 //! # Default plans
 //!
-//! - **Unique**: `name` + `base_type`, rarity filter `unique`, `corrupted = Some(item.corrupted)`
-//!   (an uncorrupted unique is not compared with cheaper corrupted copies; Exiled Exchange 2
-//!   sends `corrupted: false` too), `sockets_min` = socket count when it has sockets. Every
-//!   matched mod is listed as a *disabled* filter (min = roll × tolerance) so the details view
-//!   can enable it.
-//!   Unidentified uniques have no name and are searched by base type + rarity.
+//! Every plan: `collapse` from `collapse_listings` (one listing per seller), and item states
+//! that change the price are required when the item has them: sanctified, mirrored, twice
+//! corrupted, fractured and cultivated (`mutated`). Plain items leave them at "any".
+//!
+//! - **Unique**: `name` + `base_type`, rarity filter `unique` (`uniquefoil` for a foil),
+//!   `corrupted = Some(item.corrupted)` (an uncorrupted unique is not compared with cheaper
+//!   corrupted copies; Exiled Exchange 2 sends `corrupted: false` too), `sockets_min` = socket
+//!   count when it has sockets. Every matched mod is listed as a filter (min = roll ×
+//!   tolerance) so the details view can change it. Enabled by default: a roll in the top
+//!   quarter ([`TOP_ROLL`]) of a wide range ([`WIDE_RANGE`]), with the minimum raised to the
+//!   lowest roll of the range when tolerance would put it below (widening may lower it
+//!   further), and on a corrupted unique its enchantments (the corruption outcome).
+//!   [`roll_quality`] sums up how well the unique rolled.
+//!   An unidentified unique is searched by its name when only one unique uses its base type,
+//!   else by base type + rarity, as unidentified.
 //! - **Gem**: `base_type`, `gem_level_min` = level, `quality_min` when quality > 0,
-//!   `corrupted = Some(item.corrupted)`. No stat filters.
+//!   `corrupted = Some(item.corrupted)`. No stat filters. `gem_sockets_min` is left for the
+//!   details view: whether extra gem sockets change the price is not verified.
 //! - **Normal / Magic / Rare**: `base_type` (the real base; `ParseContext::enrich` resolves magic
 //!   names) **and** trade `category`, `item_level_min = min(item_level, 82)` (item level 82 is
 //!   enough for every mod tier, so a higher floor would only hide equivalent items), rarity
 //!   filter `nonunique` for magic and rare items (like Exiled Exchange 2: magic and rare
 //!   listings with the same mods are comparable) and `normal` for normal items (a white base is
 //!   not priced like a rare of that base), `corrupted = Some(item.corrupted)`.
+//!   The item level is sent only for normal, magic and unidentified items: an identified
+//!   rare's mods are already known, and jewels, charms and flasks are not priced by it.
+//!   Unidentified items with a tier require at least that tier.
 //!   Widening drops the base type and keeps the category (magic/rare with checked filters
 //!   only).
 //!   - Item totals (`prop.*` filters, sent as `equipment_filters` minimums, first in the
 //!     list): weapons offer physical, elemental and total DPS and check the one that is at
-//!     least half the total (physical first); armour checks each defence total it has. Local
-//!     mods that only build a checked total are unchecked. White items and uniques get them
-//!     unchecked. They are always required (not part of the mod count group).
-//!   - Pseudo totals: resistances, life, mana and attributes from implicit, explicit, fractured,
-//!     desecrated and crafted mods are summed into `pseudo.pseudo_total_*` filters (ids checked
-//!     against tests/data/trade_data_stats.json) and those mods are dropped from the list.
+//!     least half the total (physical first); sceptres offer their spirit; armour checks each
+//!     defence total it has. Physical DPS and defences are taken at 20% quality, as trade
+//!     compares them. Local mods that only build a checked total are unchecked. White items
+//!     and uniques get them unchecked. They are always required (not part of the mod count
+//!     group).
+//!   - Pseudo totals: resistances, life, mana, attributes, global energy shield (flat and %)
+//!     and movement speed from implicit, explicit, fractured, desecrated and crafted mods are
+//!     summed into `pseudo.*` filters (ids checked against tests/data/trade_data_stats.json)
+//!     and those mods are dropped from the list.
 //!     Rune (augment) and enchant mods are not folded: if the trade site counts them too, our
 //!     minimum is lower than the listing's total, which only widens the search.
 //!     Elemental total: fire/cold/lightning ×1, two-element ×2, "all Elemental" ×3,
 //!     element+chaos ×1 (and ×1 to chaos). Attributes: "all Attributes" and two-attribute mods
 //!     count towards each attribute they name.
-//!     Elemental, chaos and life totals are enabled; mana and attribute totals only when one of
-//!     their mods is tier 1–2. A total ≤ 0 is not created (its mods stay separate filters).
+//!     Elemental, chaos and life totals are enabled; the others when one of their mods is
+//!     tier 1–2 or valuable for the class ([`is_valuable`]: movement speed on boots, energy
+//!     shield on amulets). A total ≤ 0 is not created (its mods stay separate filters).
+//!   - Empty prefix and suffix counts (advanced copy of an item that can still be crafted)
+//!     are offered unchecked.
 //!   - Other matched mods: one filter per stat id (same-id mods summed, like the trade site
 //!     shows them; fractured, desecrated and crafted mods use the explicit id when the trade
 //!     data has one, so they sum with a matching explicit mod, and fractured/desecrated mods
@@ -47,27 +66,32 @@
 //!   - `count_min = Some(enabled − 1)` when 3 or more filters are enabled, else None ("and").
 //!   - Every stat filter stores the value its bounds came from (`StatFilter::value`), so
 //!     widening recomputes them from the roll ([`widen_with`]).
-//!   - Weapons: no DPS filter (the model has no DPS field; the parser does not compute it).
 //! - **Waystones** (item class "Waystones", category `map.waystone`): base type (= tier) and
-//!   category, `corrupted = Some(true)` only when corrupted; their mods (monster difficulty,
-//!   which buyers do not pay for) are listed as disabled filters, no count group. Widening
-//!   keeps the base type. (Pack size / rarity / rare monster property filters are not part of
-//!   the plan model yet.)
+//!   category, their own rarity (`rare`, `magic` or `normal`), no item level, `corrupted =
+//!   Some(true)` only when corrupted. Drop chance and item rarity are checked `map_filters`
+//!   (`QueryPlan::map`), pack size and monster rarity offered unchecked. Their mods (monster
+//!   difficulty, which buyers do not pay for) are listed as disabled filters, no count group.
+//!   Widening keeps the base type.
 //! - **Currency / other**: `base_type` only (used when poe.ninja has no price).
 //!
 //! # JSON (checked against tests/data/trade_data_filters.json, 2026-12-14)
 //!
 //! Differences from the first sketch: `ilvl` and `quality` live in `type_filters` (not
 //! `misc_filters`); `rune_sockets` ("Augmentable Sockets") is in `equipment_filters`;
-//! `gem_level` and `corrupted` are in `misc_filters`; the status option list is
+//! `gem_level`, `gem_sockets`, `corrupted` and the other item states are in `misc_filters`;
+//! `collapse` is in `trade_filters`; the status option list is
 //! `available|securable|onlineleague|online|any`. Disabled stat filters are left out of the
 //! body (as Exiled Exchange 2 does), option stats keep their `id|option` form (also as
 //! Exiled Exchange 2 sends them) and get no `value` when they carry no number.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::model::{Item, ItemMod, MiscFlags, ModSource, PROPERTY_PREFIX, QueryPlan, Rarity, StatFilter};
+use crate::model::{
+    AffixKind, Item, ItemMod, MiscFlags, ModSource, PROPERTY_PREFIX, QueryPlan, Rarity, StatFilter,
+};
 use crate::parser::stats::{is_armour_class, is_weapon_class};
 use crate::parser::{ParseContext, derived_stats};
 
@@ -103,18 +127,26 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
         filters: Vec::new(),
         count_min: None,
         listing_status: status_option(&cfg.listing_status).to_string(),
-        collapse: false,
-        item_level_enabled: true,
+        collapse: cfg.collapse_listings,
+        item_level_enabled: item_level_matters(item),
         alt_category: None,
         gem_sockets_min: None,
         unidentified_tier_min: None,
-        misc: MiscFlags::default(),
+        misc: misc_flags(item),
         map: Vec::new(),
         edited: false,
     };
     match item.rarity {
         Rarity::Unique => {
             p.name = item.name.as_deref().and_then(non_empty);
+            if p.name.is_none()
+                && item.unidentified
+                && let [only] = ctx.bases.uniques_for(&item.base_type)
+            {
+                // Only one unique uses this base: the item is that unique with unknown rolls.
+                p.name = Some(only.clone());
+                p.identified = None;
+            }
             p.sockets_min = (item.sockets > 0).then_some(item.sockets);
             p.filters = stat_filters(item, ctx, tol, false);
             // Offered, not checked: a unique's price is about its name and mods.
@@ -129,18 +161,22 @@ pub fn plan(item: &Item, ctx: &ParseContext, cfg: &Config, league: &str) -> Quer
             p.quality_min = item.quality.filter(|q| *q > 0);
         }
         Rarity::Normal | Rarity::Magic | Rarity::Rare if is_waystone(item) => {
-            // Waystone mods make the map harder; buyers pay for the tier (base type), not for
-            // them. They are offered as disabled filters only.
+            // Waystone mods make the map harder; buyers pay for the tier (base type) and the
+            // rewards it shows, not for them. They are offered as disabled filters only.
             p.category = ctx.bases.category_for(item);
             p.item_level_min = item.item_level.map(|l| l.min(ITEM_LEVEL_CAP));
             p.filters = stat_filters(item, ctx, tol, false);
             for f in &mut p.filters {
                 f.enabled = false;
             }
+            p.map = map_filters(item, tol);
         }
         Rarity::Normal | Rarity::Magic | Rarity::Rare => {
             p.category = ctx.bases.category_for(item);
             p.item_level_min = item.item_level.map(|l| l.min(ITEM_LEVEL_CAP));
+            if item.unidentified {
+                p.unidentified_tier_min = item.unidentified_tier;
+            }
             p.filters = stat_filters(item, ctx, tol, true);
             let mut props = property_filters(item, tol);
             if item.rarity == Rarity::Normal {
@@ -163,6 +199,29 @@ pub const WAYSTONE_CATEGORY: &str = "map.waystone";
 
 fn is_waystone(item: &Item) -> bool {
     item.item_class == "Waystones"
+}
+
+/// Whether the item level floor is sent by default. Off for identified rares (their mods are
+/// known, so the item level adds nothing), waystones (the tier is the base type), jewels,
+/// charms and flasks; on for normal, magic and unidentified items, where it limits the mods a
+/// base can still roll.
+fn item_level_matters(item: &Item) -> bool {
+    let rolled = item.rarity == Rarity::Rare && !item.unidentified;
+    let no_floor = matches!(item.item_class.as_str(), "Jewels" | "Charms" | "Life Flasks" | "Mana Flasks");
+    !(rolled || no_floor || is_waystone(item))
+}
+
+/// Item states that make a copy worth more or less than a plain one: required when the item
+/// has them, "any" otherwise.
+fn misc_flags(item: &Item) -> MiscFlags {
+    MiscFlags {
+        sanctified: item.sanctified.then_some(true),
+        mirrored: item.mirrored.then_some(true),
+        twice_corrupted: item.twice_corrupted.then_some(true),
+        fractured: item.fractured.then_some(true),
+        mutated: item.cultivated.then_some(true),
+        foil: item.foil && item.rarity == Rarity::Unique,
+    }
 }
 
 /// `corrupted` filter: equipment, uniques and gems search their own state (an uncorrupted item
@@ -209,10 +268,12 @@ pub fn to_search_json(plan: &QueryPlan) -> Value {
     if let Some(c) = &plan.category {
         type_f.insert("category".into(), json!({"option": c}));
     }
-    if let Some(r) = plan.rarity.and_then(rarity_option) {
+    if let Some(r) = rarity_option(plan) {
         type_f.insert("rarity".into(), json!({"option": r}));
     }
-    if let Some(v) = plan.item_level_min {
+    if plan.item_level_enabled
+        && let Some(v) = plan.item_level_min
+    {
         type_f.insert("ilvl".into(), json!({"min": v}));
     }
     if let Some(v) = plan.quality_min {
@@ -222,32 +283,48 @@ pub fn to_search_json(plan: &QueryPlan) -> Value {
     if let Some(v) = plan.sockets_min {
         equip_f.insert("rune_sockets".into(), json!({"min": v}));
     }
-    for f in plan.filters.iter().filter(|f| f.enabled && f.is_property()) {
-        let key = f.stat_id.trim_start_matches(PROPERTY_PREFIX);
-        let mut range = Map::new();
-        if let Some(v) = f.min {
-            range.insert("min".into(), num(v));
-        }
-        if let Some(v) = f.max {
-            range.insert("max".into(), num(v));
-        }
-        if !range.is_empty() {
-            equip_f.insert(key.into(), Value::Object(range));
-        }
-    }
+    let props = plan.filters.iter().filter(|f| f.is_property());
+    insert_ranges(&mut equip_f, props, |f| f.stat_id.trim_start_matches(PROPERTY_PREFIX));
+    let mut map_f = Map::new();
+    insert_ranges(&mut map_f, plan.map.iter(), |f| f.stat_id.as_str());
+
     let mut misc_f = Map::new();
     if let Some(v) = plan.gem_level_min {
         misc_f.insert("gem_level".into(), json!({"min": v}));
     }
-    if let Some(c) = plan.corrupted {
-        misc_f.insert("corrupted".into(), json!({"option": if c { "true" } else { "false" }}));
+    if let Some(v) = plan.gem_sockets_min {
+        misc_f.insert("gem_sockets".into(), json!({"min": v}));
     }
-    if let Some(i) = plan.identified {
-        misc_f.insert("identified".into(), json!({"option": if i { "true" } else { "false" }}));
+    if let Some(v) = plan.unidentified_tier_min {
+        misc_f.insert("unidentified_tier".into(), json!({"min": v}));
+    }
+    let m = &plan.misc;
+    for (key, flag) in [
+        ("corrupted", plan.corrupted),
+        ("identified", plan.identified),
+        ("sanctified", m.sanctified),
+        ("mirrored", m.mirrored),
+        ("twice_corrupted", m.twice_corrupted),
+        ("fractured_item", m.fractured),
+        ("mutated", m.mutated),
+    ] {
+        if let Some(b) = flag {
+            misc_f.insert(key.into(), json!({"option": if b { "true" } else { "false" }}));
+        }
+    }
+    let mut trade_f = Map::new();
+    if plan.collapse {
+        trade_f.insert("collapse".into(), json!({"option": "true"}));
     }
 
     let mut filters = Map::new();
-    for (key, group) in [("type_filters", type_f), ("equipment_filters", equip_f), ("misc_filters", misc_f)] {
+    for (key, group) in [
+        ("type_filters", type_f),
+        ("equipment_filters", equip_f),
+        ("map_filters", map_f),
+        ("misc_filters", misc_f),
+        ("trade_filters", trade_f),
+    ] {
         if !group.is_empty() {
             filters.insert(key.into(), json!({"filters": group}));
         }
@@ -257,6 +334,26 @@ pub fn to_search_json(plan: &QueryPlan) -> Value {
     }
 
     json!({"query": query, "sort": {"price": "asc"}})
+}
+
+/// Enabled range filters as `key: {min, max}` entries of a filter group.
+fn insert_ranges<'a>(
+    group: &mut Map<String, Value>,
+    filters: impl Iterator<Item = &'a StatFilter>,
+    key: impl Fn(&StatFilter) -> &str,
+) {
+    for f in filters.filter(|f| f.enabled) {
+        let mut range = Map::new();
+        if let Some(v) = f.min {
+            range.insert("min".into(), num(v));
+        }
+        if let Some(v) = f.max {
+            range.insert("max".into(), num(v));
+        }
+        if !range.is_empty() {
+            group.insert(key(f).into(), Value::Object(range));
+        }
+    }
 }
 
 /// One widening step at the default tolerance ([`widen_with`] with [`DEFAULT_TOLERANCE`]).
@@ -274,7 +371,8 @@ pub fn widen(plan: &QueryPlan) -> Option<(QueryPlan, String)> {
 /// - magic/rare equipment with enabled mod filters, searched by category, drops the exact
 ///   base type (not white items, which are priced by their base, and not waystones: their
 ///   base type is the tier);
-/// - uniques drop the socket minimum; gems drop the quality minimum.
+/// - enabled waystone property filters are lowered the same way;
+/// - uniques drop the socket minimum; gems drop the quality and gem socket minimums.
 ///
 /// Returns the new plan and a short description of what changed.
 pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String)> {
@@ -293,8 +391,40 @@ pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String
         }
     }
 
+    let relaxed = relax_filters(&mut p.filters, tol, wider_tol) | relax_filters(&mut p.map, tol, wider_tol);
+    if relaxed {
+        changes.push(format!("mod values lowered to {:.0}% of the rolls", wider_tol * 100.0));
+    }
+
+    match p.rarity {
+        // Only with mods to search for: without them, "any base in the category" prices the
+        // cheapest junk instead of this item (white bases are priced by their base type).
+        Some(Rarity::Magic | Rarity::Rare)
+            if any_enabled && p.category.is_some() && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
+        {
+            if let Some(base) = p.base_type.take() {
+                changes.push(format!("any base type (was {base})"));
+            }
+        }
+        Some(Rarity::Unique) if p.sockets_min.take().is_some() => {
+            changes.push("any number of sockets".into());
+        }
+        Some(Rarity::Gem) => match (p.quality_min.take(), p.gem_sockets_min.take()) {
+            (Some(_), Some(_)) => changes.push("any quality and sockets".into()),
+            (Some(_), None) => changes.push("any quality".into()),
+            (None, Some(_)) => changes.push("any number of sockets".into()),
+            (None, None) => {}
+        },
+        _ => {}
+    }
+
+    if changes.is_empty() { None } else { Some((p, changes.join(", "))) }
+}
+
+/// Lower the bounds of the enabled filters (see [`widen_with`]). True when any changed.
+fn relax_filters(filters: &mut [StatFilter], tol: f64, wider_tol: f64) -> bool {
     let mut relaxed = false;
-    for f in p.filters.iter_mut().filter(|f| f.enabled) {
+    for f in filters.iter_mut().filter(|f| f.enabled) {
         if let Some(v) = f.value
             && (f.min, f.max) == bounds(v, tol)
         {
@@ -320,30 +450,7 @@ pub fn widen_with(plan: &QueryPlan, tolerance: f64) -> Option<(QueryPlan, String
             }
         }
     }
-    if relaxed {
-        changes.push(format!("mod values lowered to {:.0}% of the rolls", wider_tol * 100.0));
-    }
-
-    match p.rarity {
-        // Only with mods to search for: without them, "any base in the category" prices the
-        // cheapest junk instead of this item (white bases are priced by their base type).
-        Some(Rarity::Magic | Rarity::Rare)
-            if any_enabled && p.category.is_some() && p.category.as_deref() != Some(WAYSTONE_CATEGORY) =>
-        {
-            if let Some(base) = p.base_type.take() {
-                changes.push(format!("any base type (was {base})"));
-            }
-        }
-        Some(Rarity::Unique) if p.sockets_min.take().is_some() => {
-            changes.push("any number of sockets".into());
-        }
-        Some(Rarity::Gem) if p.quality_min.take().is_some() => {
-            changes.push("any quality".into());
-        }
-        _ => {}
-    }
-
-    if changes.is_empty() { None } else { Some((p, changes.join(", "))) }
+    relaxed
 }
 
 /// Valid status option for the trade query; anything unknown becomes "online".
@@ -352,11 +459,16 @@ pub fn status_option(s: &str) -> &'static str {
     STATUS_OPTIONS.iter().copied().find(|o| o.eq_ignore_ascii_case(s)).unwrap_or("online")
 }
 
-/// `type_filters.rarity` option for a plan rarity.
-fn rarity_option(r: Rarity) -> Option<&'static str> {
-    match r {
+/// `type_filters.rarity` option for a plan. Magic and rare equipment share `nonunique`, but a
+/// waystone's rarity decides its rewards, so waystones search their own rarity.
+fn rarity_option(plan: &QueryPlan) -> Option<&'static str> {
+    let waystone = plan.category.as_deref() == Some(WAYSTONE_CATEGORY);
+    match plan.rarity? {
+        Rarity::Unique if plan.misc.foil => Some("uniquefoil"),
         Rarity::Unique => Some("unique"),
         Rarity::Normal => Some("normal"),
+        Rarity::Magic if waystone => Some("magic"),
+        Rarity::Rare if waystone => Some("rare"),
         Rarity::Magic | Rarity::Rare => Some("nonunique"),
         Rarity::Currency | Rarity::Gem | Rarity::Other => None,
     }
@@ -441,11 +553,25 @@ enum Pseudo {
     Str,
     Dex,
     Int,
+    /// Flat maximum energy shield from global mods (not the local "(Local)" stat).
+    Es,
+    IncEs,
+    MoveSpeed,
 }
 
 impl Pseudo {
-    const ALL: [Pseudo; 7] =
-        [Pseudo::Ele, Pseudo::Chaos, Pseudo::Life, Pseudo::Mana, Pseudo::Str, Pseudo::Dex, Pseudo::Int];
+    const ALL: [Pseudo; 10] = [
+        Pseudo::Ele,
+        Pseudo::Chaos,
+        Pseudo::Life,
+        Pseudo::Mana,
+        Pseudo::Str,
+        Pseudo::Dex,
+        Pseudo::Int,
+        Pseudo::Es,
+        Pseudo::IncEs,
+        Pseudo::MoveSpeed,
+    ];
 
     fn id(self) -> &'static str {
         match self {
@@ -456,6 +582,9 @@ impl Pseudo {
             Pseudo::Str => "pseudo.pseudo_total_strength",
             Pseudo::Dex => "pseudo.pseudo_total_dexterity",
             Pseudo::Int => "pseudo.pseudo_total_intelligence",
+            Pseudo::Es => "pseudo.pseudo_total_energy_shield",
+            Pseudo::IncEs => "pseudo.pseudo_increased_energy_shield",
+            Pseudo::MoveSpeed => "pseudo.pseudo_increased_movement_speed",
         }
     }
 
@@ -469,6 +598,9 @@ impl Pseudo {
             Pseudo::Str => "+# total to Strength",
             Pseudo::Dex => "+# total to Dexterity",
             Pseudo::Int => "+# total to Intelligence",
+            Pseudo::Es => "+# total maximum Energy Shield",
+            Pseudo::IncEs => "#% total increased maximum Energy Shield",
+            Pseudo::MoveSpeed => "#% increased Movement Speed",
         }
     }
 
@@ -502,6 +634,9 @@ fn pseudo_contrib(stat_number: &str) -> &'static [(Pseudo, f64)] {
         "stat_538848803" => &[(Str, 1.0), (Dex, 1.0)], // +# to Strength and Dexterity
         "stat_1535626285" => &[(Str, 1.0), (Int, 1.0)], // +# to Strength and Intelligence
         "stat_2300185227" => &[(Dex, 1.0), (Int, 1.0)], // +# to Dexterity and Intelligence
+        "stat_3489782002" => &[(Es, 1.0)],             // +# to maximum Energy Shield
+        "stat_2482852589" => &[(IncEs, 1.0)],          // #% increased maximum Energy Shield
+        "stat_2250533757" => &[(MoveSpeed, 1.0)],      // #% increased Movement Speed
         _ => &[],
     }
 }
@@ -514,10 +649,70 @@ struct Occ<'a> {
     source: ModSource,
     tier: Option<u32>,
     text: String,
+    roll: Option<Roll>,
+}
+
+/// Where a modifier's rolls sit in their ranges (advanced copy only).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Roll {
+    /// Mean position of the rolled values in their ranges: 0 = lowest, 1 = highest.
+    position: f64,
+    /// Every range is at least [`WIDE_RANGE`] of its top value.
+    wide: bool,
+    /// The stat value of the lowest possible roll, when it can be told from the ranges.
+    floor: Option<f64>,
+}
+
+/// A roll range this wide (relative to its top value) is worth searching on a unique.
+pub const WIDE_RANGE: f64 = 0.25;
+/// Unique mods rolled at least this far up a wide range are enabled by default.
+pub const TOP_ROLL: f64 = 0.75;
+
+fn mod_roll(m: &ItemMod) -> Option<Roll> {
+    let ranged: Vec<(f64, f64, f64)> = m
+        .values
+        .iter()
+        .zip(&m.ranges)
+        .filter_map(|(v, r)| r.map(|(lo, hi)| (*v, lo, hi)))
+        .filter(|(_, lo, hi)| hi > lo)
+        .collect();
+    if ranged.is_empty() {
+        return None;
+    }
+    let position = ranged.iter().map(|(v, lo, hi)| ((v - lo) / (hi - lo)).clamp(0.0, 1.0)).sum::<f64>()
+        / ranged.len() as f64;
+    let wide = ranged.iter().all(|(_, lo, hi)| hi - lo >= WIDE_RANGE * hi.abs().max(lo.abs()));
+    // The matcher's value is the single number, or the average of an "Adds # to #" pair.
+    let all_ranged = ranged.len() == m.values.len();
+    let floor = match (m.stat_value, ranged.as_slice()) {
+        (Some(s), [(v, lo, _)]) if all_ranged && s == *v => Some(*lo),
+        (Some(s), [(a, la, _), (b, lb, _)]) if all_ranged && (s - (a + b) / 2.0).abs() < 0.01 => {
+            Some((la + lb) / 2.0)
+        }
+        _ => None,
+    };
+    Some(Roll { position, wide, floor })
+}
+
+/// How well a unique rolled: the mean position of its explicit rolls in their ranges (0 =
+/// every roll at its minimum, 1 = every roll perfect). None without roll ranges (plain copy)
+/// or for other rarities.
+pub fn roll_quality(item: &Item) -> Option<f64> {
+    if item.rarity != Rarity::Unique {
+        return None;
+    }
+    let rolls: Vec<f64> = item
+        .mods
+        .iter()
+        .filter(|m| m.affix == Some(AffixKind::Unique))
+        .filter_map(mod_roll)
+        .map(|r| r.position)
+        .collect();
+    (!rolls.is_empty()).then(|| rolls.iter().sum::<f64>() / rolls.len() as f64)
 }
 
 fn same_header(a: &ItemMod, b: &ItemMod) -> bool {
-    a.source == b.source && a.affix == b.affix && a.name == b.name && a.tier == b.tier
+    a.source == b.source && a.header == b.header
 }
 
 /// Matched mods as occurrences. Consecutive lines from one modifier header that matched the
@@ -547,6 +742,7 @@ fn occurrences(item: &Item) -> Vec<Occ<'_>> {
             source: m.source,
             tier: m.tier,
             text: m.text.clone(),
+            roll: mod_roll(m),
         });
         prev = Some(m);
     }
@@ -596,17 +792,28 @@ fn fill_template(template: &str, v: f64) -> String {
 
 /// Item-property filters from the item's own numbers: the main DPS figure of a weapon
 /// (physical or elemental, whichever is at least half the total; total DPS is offered
-/// unchecked) and every defence total of an armour piece.
+/// unchecked), the spirit of a sceptre (unchecked) and every defence total of an armour piece.
+///
+/// Trade compares physical DPS and defences at 20% quality (checked live, see
+/// tests/trade_live_checks.rs), so those use the 20%-quality value and say so in the label
+/// when it differs from the shown one. Trade's spirit filter includes maximum quality too,
+/// but whether quality raises a sceptre's spirit is not known here, so spirit uses the shown
+/// value; below 20% quality its minimum may be low.
 fn property_filters(item: &Item, tol: f64) -> Vec<StatFilter> {
     let d = derived_stats(item);
     let mut out = Vec::new();
-    let mut push = |key: &str, name: &str, value: Option<f64>, enabled: bool| {
-        let Some(v) = value.filter(|v| v.is_finite() && *v > 0.0) else { return };
+    let mut push = |key: &str, name: &str, shown: Option<f64>, at_q20: Option<f64>, enabled: bool| {
+        let Some(v) = at_q20.filter(|v| v.is_finite() && *v > 0.0) else { return };
         let v = (v * 10.0).round() / 10.0;
         let (min, max) = bounds(v, tol);
+        let label = if shown.is_some_and(|s| s.round() != v.round()) {
+            format!("{} {name} (at 20% quality)", v.round())
+        } else {
+            format!("{} {name}", v.round())
+        };
         out.push(StatFilter {
             stat_id: format!("{PROPERTY_PREFIX}{key}"),
-            label: format!("{} {name}", v.round()),
+            label,
             enabled,
             min,
             max,
@@ -614,18 +821,54 @@ fn property_filters(item: &Item, tol: f64) -> Vec<StatFilter> {
         });
     };
     if is_weapon_class(&item.item_class) {
-        let dps = d.dps.unwrap_or(0.0);
+        let dps = d.dps_q20.unwrap_or(0.0);
         let main = |v: Option<f64>| v.is_some_and(|v| dps > 0.0 && v >= dps / 2.0);
-        let (phys, ele) = (main(d.pdps), main(d.edps));
-        push("pdps", "Physical DPS", d.pdps, phys);
-        push("edps", "Elemental DPS", d.edps, ele && !phys);
-        push("dps", "Total DPS", d.dps, false);
+        let (phys, ele) = (main(d.pdps_q20), main(d.edps));
+        push("pdps", "Physical DPS", d.pdps, d.pdps_q20, phys);
+        push("edps", "Elemental DPS", d.edps, d.edps, ele && !phys);
+        push("dps", "Total DPS", d.dps, d.dps_q20, false);
+        if item.item_class == "Sceptres" {
+            push("spirit", "Spirit", d.spirit, d.spirit, false);
+        }
     } else if is_armour_class(&item.item_class) {
-        push("ar", "Armour", d.armour, true);
-        push("ev", "Evasion Rating", d.evasion, true);
-        push("es", "Energy Shield", d.energy_shield, true);
+        push("ar", "Armour", d.armour, d.armour_q20, true);
+        push("ev", "Evasion Rating", d.evasion, d.evasion_q20, true);
+        push("es", "Energy Shield", d.energy_shield, d.energy_shield_q20, true);
     }
     out
+}
+
+/// Waystone property filters, sent as `map_filters` (the stat id is the filter key): item
+/// drop chance and item rarity checked, pack size and monster rarity offered unchecked.
+/// Which of them buyers pay for most is not verified, so all stay editable.
+fn map_filters(item: &Item, tol: f64) -> Vec<StatFilter> {
+    // `map_rare_monsters` compares "Monster Rarity" (checked live), not "Rare Monsters".
+    const MAP_PROPERTIES: &[(&str, &str, bool)] = &[
+        ("map_bonus", "Waystone Drop Chance", true),
+        ("map_iir", "Item Rarity", true),
+        ("map_packsize", "Pack Size", false),
+        ("map_rare_monsters", "Monster Rarity", false),
+    ];
+    let mut out = Vec::new();
+    for (key, name, enabled) in MAP_PROPERTIES {
+        let Some(prop) = item.properties.iter().find(|p| p.name == *name) else { continue };
+        let Some(v) = percent(&prop.value).filter(|v| *v > 0.0) else { continue };
+        let (min, max) = bounds(v, tol);
+        out.push(StatFilter {
+            stat_id: (*key).to_string(),
+            label: format!("{}: {}", prop.name, prop.value),
+            enabled: *enabled,
+            min,
+            max,
+            value: Some(v),
+        });
+    }
+    out
+}
+
+/// "+75%" → 75.
+fn percent(v: &str) -> Option<f64> {
+    v.trim().trim_start_matches('+').trim_end_matches('%').trim().parse().ok()
 }
 
 /// Local mods that only feed a checked DPS/defence total ("#% increased Physical Damage",
@@ -695,19 +938,23 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
                 folded[i] = true;
             }
         }
-        for (p, total, good, _) in totals.iter().filter(|t| t.1 > 0.0) {
+        for (p, total, good, contributors) in totals.iter().filter(|t| t.1 > 0.0) {
             debug_assert!(Pseudo::ALL.contains(p));
             let template = ctx.stats.text_of(p.id()).unwrap_or(p.fallback_text());
             let (min, max) = bounds(*total, tol);
+            let valuable = contributors.iter().any(|&i| {
+                ctx.stats.text_of(occs[i].stat_id).is_some_and(|t| is_valuable(&item.item_class, t))
+            });
             out.push(StatFilter {
                 stat_id: p.id().to_string(),
                 label: fill_template(template, *total),
-                enabled: p.always_enabled() || *good,
+                enabled: p.always_enabled() || *good || valuable,
                 min,
                 max,
                 value: Some(*total),
             });
         }
+        out.extend(empty_affix_filters(item, ctx));
     }
 
     // Merge the rest by stat id, keeping first-seen order. Fractured, desecrated and crafted
@@ -721,6 +968,9 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
         has_none: bool,
         best_tier: Option<u32>,
         affix: bool,
+        enchant: bool,
+        /// Roll position of a single occurrence (summed stats have none).
+        roll: Option<Roll>,
         /// Disabled-only copy under the fractured/desecrated id.
         special: bool,
         texts: Vec<String>,
@@ -738,6 +988,8 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
                     (a, b) => a.or(b),
                 };
                 m.affix |= is_affix_source(o.source);
+                m.enchant |= o.source == ModSource::Enchant;
+                m.roll = None;
                 m.texts.push(o.text.clone());
             }
             None => merged.push(Merged {
@@ -746,6 +998,8 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
                 has_none: o.value.is_none(),
                 best_tier: o.tier,
                 affix: is_affix_source(o.source),
+                enchant: o.source == ModSource::Enchant,
+                roll: o.roll,
                 special,
                 texts: vec![o.text.clone()],
             }),
@@ -766,12 +1020,23 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
     for m in merged {
         let trade_text = ctx.stats.text_of(&m.id);
         let value = if m.has_none { None } else { m.value };
-        let (min, max) = value.map_or((None, None), |v| bounds(v, tol));
-        let enabled = !unique
-            && m.affix
-            && !trade_text.is_some_and(is_filler)
-            && (m.best_tier.is_some_and(|t| t <= GOOD_TIER)
-                || trade_text.is_some_and(|t| is_valuable(&item.item_class, t)));
+        let (mut min, max) = value.map_or((None, None), |v| bounds(v, tol));
+        let enabled = if unique {
+            // A unique is priced by its name, except for a top roll of a wide range and, on a
+            // corrupted copy, the corruption enchantment the buyer pays for.
+            let top_roll = m.affix
+                && value.is_some_and(|v| v > 0.0)
+                && m.roll.is_some_and(|r| r.wide && r.position >= TOP_ROLL);
+            if top_roll && let (Some(lo), Some(floor)) = (min, m.roll.and_then(|r| r.floor)) {
+                min = Some(lo.max(floor));
+            }
+            top_roll || (m.enchant && item.corrupted)
+        } else {
+            m.affix
+                && !trade_text.is_some_and(is_filler)
+                && (m.best_tier.is_some_and(|t| t <= GOOD_TIER)
+                    || trade_text.is_some_and(|t| is_valuable(&item.item_class, t)))
+        };
         let label = if m.texts.len() == 1 {
             m.texts.into_iter().next().unwrap_or_default()
         } else {
@@ -795,6 +1060,59 @@ fn stat_filters(item: &Item, ctx: &ParseContext, tol: f64, pseudo: bool) -> Vec<
             (label, enabled)
         };
         out.push(StatFilter { stat_id: m.id, label, enabled, min, max, value });
+    }
+    out
+}
+
+/// Most prefixes (and suffixes) an item of this rarity and class can have: 1 on magic and 3
+/// on rare weapons, armour and jewellery. None for other classes (jewels, flasks, charms,
+/// waystones), whose limits are not checked here.
+fn affix_limit(item: &Item) -> Option<usize> {
+    let class = item.item_class.as_str();
+    let equipment = is_weapon_class(class)
+        || is_armour_class(class)
+        || matches!(class, "Amulets" | "Rings" | "Belts" | "Quivers");
+    match item.rarity {
+        Rarity::Magic if equipment => Some(1),
+        Rarity::Rare if equipment => Some(3),
+        _ => None,
+    }
+}
+
+/// "# Empty Prefix Modifiers" / "# Empty Suffix Modifiers" filters (minimum count, unchecked)
+/// for an item that can still be crafted. Needs the advanced copy, whose `{ }` headers say
+/// which mods are prefixes and suffixes; lines under one header are one modifier.
+fn empty_affix_filters(item: &Item, ctx: &ParseContext) -> Vec<StatFilter> {
+    const EMPTY: [(AffixKind, &str, &str); 2] = [
+        (AffixKind::Prefix, "pseudo.pseudo_number_of_empty_prefix_mods", "# Empty Prefix Modifiers"),
+        (AffixKind::Suffix, "pseudo.pseudo_number_of_empty_suffix_mods", "# Empty Suffix Modifiers"),
+    ];
+    let Some(limit) = affix_limit(item) else { return Vec::new() };
+    let advanced = item.mods.iter().any(|m| matches!(m.affix, Some(AffixKind::Prefix | AffixKind::Suffix)));
+    if !advanced
+        || item.unidentified
+        || item.corrupted
+        || item.mirrored
+        || item.unmodifiable
+        || item.sanctified
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (kind, id, fallback) in EMPTY {
+        let headers: HashSet<u32> =
+            item.mods.iter().filter(|m| m.affix == Some(kind)).filter_map(|m| m.header).collect();
+        let used = headers.len();
+        let Some(empty) = limit.checked_sub(used).filter(|n| *n > 0) else { continue };
+        let empty = empty as f64;
+        out.push(StatFilter {
+            stat_id: id.to_string(),
+            label: fill_template(ctx.stats.text_of(id).unwrap_or(fallback), empty),
+            enabled: false,
+            min: Some(empty),
+            max: None,
+            value: Some(empty),
+        });
     }
     out
 }

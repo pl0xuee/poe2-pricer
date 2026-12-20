@@ -16,6 +16,7 @@ expression: value
     "mods": [
       {
         "affix": "Prefix",
+        "header": 0,
         "name": "Painful",
         "ranges": [
           [
@@ -34,6 +35,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Enduring",
         "ranges": [],
         "source": "Explicit",
@@ -45,6 +47,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Slowing",
         "ranges": [],
         "source": "Explicit",
@@ -56,6 +59,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of the Unwavering",
         "ranges": [
           [
@@ -74,6 +78,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 3,
         "name": "of the Unwavering",
         "ranges": [
           [
@@ -92,6 +97,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of Drought",
         "ranges": [
           [
@@ -110,6 +116,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of Shattering",
         "ranges": [
           [

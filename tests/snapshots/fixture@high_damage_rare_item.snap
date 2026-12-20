@@ -19,6 +19,7 @@ expression: value
   "item": {
     "base_type": "Siege Crossbow",
     "corrupted": false,
+    "fractured": true,
     "gem_level": null,
     "item_class": "Crossbows",
     "item_level": 82,
@@ -42,6 +43,7 @@ expression: value
       },
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [],
         "source": "Implicit",
@@ -53,6 +55,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Merciless",
         "ranges": [
           [
@@ -71,6 +74,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Dictator's",
         "ranges": [
           [
@@ -89,6 +93,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Dictator's",
         "ranges": [
           [
@@ -107,6 +112,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 3,
         "name": "Flaring",
         "ranges": [
           [
@@ -130,6 +136,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of Infamy",
         "ranges": [
           [
@@ -148,6 +155,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of the Sniper",
         "ranges": [
           null
@@ -163,6 +171,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 6,
         "name": "of Bursting",
         "ranges": [
           null

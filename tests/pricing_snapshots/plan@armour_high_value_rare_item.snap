@@ -82,7 +82,9 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true,
+    "item_level_enabled": false
   },
   "body": {
     "query": {
@@ -101,13 +103,17 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
             }
           }
         },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "category": {
               "option": "armour.chest"
-            },
-            "ilvl": {
-              "min": 80
             },
             "rarity": {
               "option": "nonunique"

@@ -7,34 +7,35 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "league": "Conquerors of Wraeclast",
     "base_type": "Face Mask",
     "category": null,
-    "name": null,
+    "name": "Mask of the Sanguimancer",
     "rarity": "Unique",
     "item_level_min": null,
     "quality_min": null,
     "gem_level_min": null,
     "sockets_min": null,
     "corrupted": false,
-    "identified": false,
+    "identified": null,
     "filters": [
       {
         "stat_id": "prop.ev",
-        "label": "42 Evasion Rating",
+        "label": "50 Evasion Rating (at 20% quality)",
         "enabled": false,
-        "min": 37.0,
+        "min": 45.3,
         "max": null,
-        "value": 42.0
+        "value": 50.4
       },
       {
         "stat_id": "prop.es",
-        "label": "16 Energy Shield",
+        "label": "19 Energy Shield (at 20% quality)",
         "enabled": false,
-        "min": 14.0,
+        "min": 17.2,
         "max": null,
-        "value": 16.0
+        "value": 19.2
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true
   },
   "body": {
     "query": {
@@ -43,9 +44,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           "filters": {
             "corrupted": {
               "option": "false"
-            },
-            "identified": {
-              "option": "false"
+            }
+          }
+        },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
             }
           }
         },
@@ -57,6 +62,7 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           }
         }
       },
+      "name": "Mask of the Sanguimancer",
       "stats": [
         {
           "filters": [],

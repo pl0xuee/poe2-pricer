@@ -18,23 +18,24 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "filters": [
       {
         "stat_id": "prop.ar",
-        "label": "174 Armour",
+        "label": "192 Armour (at 20% quality)",
         "enabled": false,
-        "min": 156.0,
+        "min": 172.4,
         "max": null,
-        "value": 174.0
+        "value": 191.6
       },
       {
         "stat_id": "prop.es",
-        "label": "60 Energy Shield",
+        "label": "66 Energy Shield (at 20% quality)",
         "enabled": false,
-        "min": 54.0,
+        "min": 59.4,
         "max": null,
-        "value": 60.0
+        "value": 66.1
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true
   },
   "body": {
     "query": {
@@ -43,6 +44,13 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
           "filters": {
             "corrupted": {
               "option": "false"
+            }
+          }
+        },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
             }
           }
         },

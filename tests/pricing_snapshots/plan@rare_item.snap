@@ -18,11 +18,11 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
     "filters": [
       {
         "stat_id": "prop.pdps",
-        "label": "58 Physical DPS",
+        "label": "70 Physical DPS (at 20% quality)",
         "enabled": false,
-        "min": 52.3,
+        "min": 62.8,
         "max": null,
-        "value": 58.2
+        "value": 69.8
       },
       {
         "stat_id": "prop.edps",
@@ -34,11 +34,19 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       },
       {
         "stat_id": "prop.dps",
-        "label": "161 Total DPS",
+        "label": "173 Total DPS (at 20% quality)",
         "enabled": false,
-        "min": 145.2,
+        "min": 155.0,
         "max": null,
-        "value": 161.4
+        "value": 173.0
+      },
+      {
+        "stat_id": "pseudo.pseudo_number_of_empty_suffix_mods",
+        "label": "2 Empty Suffix Modifiers",
+        "enabled": false,
+        "min": 2.0,
+        "max": null,
+        "value": 2.0
       },
       {
         "stat_id": "explicit.stat_3336890334",
@@ -82,7 +90,9 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true,
+    "item_level_enabled": false
   },
   "body": {
     "query": {
@@ -101,13 +111,17 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
             }
           }
         },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "category": {
               "option": "weapon.bow"
-            },
-            "ilvl": {
-              "min": 80
             },
             "rarity": {
               "option": "nonunique"

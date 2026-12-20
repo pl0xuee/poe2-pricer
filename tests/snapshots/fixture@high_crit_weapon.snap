@@ -27,6 +27,7 @@ expression: value
     "mods": [
       {
         "affix": "Prefix",
+        "header": 0,
         "name": "Devastating",
         "ranges": [
           [
@@ -45,6 +46,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 1,
         "name": "of Unmaking",
         "ranges": [
           [

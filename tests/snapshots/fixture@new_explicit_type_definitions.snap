@@ -8,6 +8,7 @@ expression: value
   "item": {
     "base_type": "Gold Amulet",
     "corrupted": false,
+    "fractured": true,
     "gem_level": null,
     "item_class": "Amulets",
     "item_level": 81,
@@ -27,6 +28,7 @@ expression: value
       },
       {
         "affix": null,
+        "header": 0,
         "name": null,
         "ranges": [
           [
@@ -45,6 +47,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 1,
         "name": "Lady's",
         "ranges": [
           [
@@ -63,6 +66,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 2,
         "name": "Gentian",
         "ranges": [
           [
@@ -81,6 +85,7 @@ expression: value
       },
       {
         "affix": "Prefix",
+        "header": 3,
         "name": "Incanter's",
         "ranges": [
           [
@@ -99,6 +104,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 4,
         "name": "of the Ice",
         "ranges": [
           [
@@ -117,6 +123,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 5,
         "name": "of the Sorcerer",
         "ranges": [
           null
@@ -132,6 +139,7 @@ expression: value
       },
       {
         "affix": "Suffix",
+        "header": 6,
         "name": "of Amanamu",
         "ranges": [
           [

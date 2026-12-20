@@ -33,6 +33,14 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
         "value": 12.0
       },
       {
+        "stat_id": "pseudo.pseudo_number_of_empty_prefix_mods",
+        "label": "2 Empty Prefix Modifiers",
+        "enabled": false,
+        "min": 2.0,
+        "max": null,
+        "value": 2.0
+      },
+      {
         "stat_id": "explicit.stat_2144192055",
         "label": "+143 to Evasion Rating",
         "enabled": false,
@@ -58,7 +66,9 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
       }
     ],
     "count_min": null,
-    "listing_status": "online"
+    "listing_status": "online",
+    "collapse": true,
+    "item_level_enabled": false
   },
   "body": {
     "query": {
@@ -70,13 +80,17 @@ expression: "Snap { plan: p.clone(), body: body.clone() }"
             }
           }
         },
+        "trade_filters": {
+          "filters": {
+            "collapse": {
+              "option": "true"
+            }
+          }
+        },
         "type_filters": {
           "filters": {
             "category": {
               "option": "accessory.ring"
-            },
-            "ilvl": {
-              "min": 79
             },
             "rarity": {
               "option": "nonunique"

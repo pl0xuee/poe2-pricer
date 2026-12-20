@@ -1,0 +1,492 @@
+{
+  "result": [
+    {
+      "id": "b5d22c1505527f395bd00e8f2707b5d46698e24fb3a8bcbc5c5a3be9c62c1063",
+      "item": {
+        "baseType": "Heavy Bow",
+        "explicitMods": [
+          {
+            "description": "69% increased [Physical] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1509134228",
+            "mods": [
+              {
+                "level": 70,
+                "magnitudes": [
+                  {
+                    "max": "74",
+                    "min": "65"
+                  }
+                ],
+                "name": "Emperor's",
+                "tier": "P2"
+              }
+            ]
+          },
+          {
+            "description": "+156 to [Accuracy|Accuracy] Rating",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_691932474",
+            "mods": [
+              {
+                "level": 70,
+                "magnitudes": [
+                  {
+                    "max": "174",
+                    "min": "150"
+                  }
+                ],
+                "name": "Emperor's",
+                "tier": "P2"
+              }
+            ]
+          },
+          {
+            "description": "Bow [Attack|Attacks] have +137% [Surpassing] chance to fire an additional [Projectile]",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2463230181",
+            "mods": [
+              {
+                "level": 66,
+                "magnitudes": [
+                  {
+                    "max": "150",
+                    "min": "125"
+                  }
+                ],
+                "name": "of Shards",
+                "tier": "S2"
+              }
+            ]
+          }
+        ],
+        "extended": {
+          "dps": 139.73,
+          "dps_aug": true,
+          "edps": 0,
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_1509134228",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_691932474",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_2463230181",
+                [
+                  1
+                ]
+              ]
+            ],
+            "implicit": [
+              [
+                "implicit.stat_1453687670",
+                [
+                  0
+                ]
+              ]
+            ]
+          },
+          "pdps": 139.73,
+          "pdps_aug": true
+        },
+        "frameType": 1,
+        "frameTypeId": "Magic",
+        "h": 4,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Cb3dzL0Jhc2V0eXBlcy9Cb3cxMyIsInciOjIsImgiOjQsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/9fffb4aeee/Bow13.png",
+        "id": "b5d22c1505527f395bd00e8f2707b5d46698e24fb3a8bcbc5c5a3be9c62c1063",
+        "identified": true,
+        "ilvl": 75,
+        "implicitMods": [
+          {
+            "description": "[Mark|Mark] Skills have +1 to [Limit]",
+            "domain": "implicit",
+            "hash": "stat.implicit.stat_1453687670",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "max": "1",
+                    "min": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "league": "Conquerors of Wraeclast",
+        "name": "",
+        "note": "~b/o 1 transmute",
+        "properties": [
+          {
+            "displayMode": 0,
+            "name": "[Bow]",
+            "type": 109,
+            "values": []
+          },
+          {
+            "displayMode": 0,
+            "name": "[Physical] Damage",
+            "type": 9,
+            "values": [
+              [
+                "76-127",
+                1
+              ]
+            ]
+          },
+          {
+            "displayMode": 0,
+            "name": "[Critical|Critical Hit] Chance",
+            "type": 12,
+            "values": [
+              [
+                "5.00%",
+                0
+              ]
+            ]
+          },
+          {
+            "displayMode": 0,
+            "name": "Attacks per Second",
+            "type": 13,
+            "values": [
+              [
+                "1.15",
+                0
+              ]
+            ]
+          }
+        ],
+        "rarity": "Magic",
+        "realm": "poe2",
+        "requirements": [
+          {
+            "displayMode": 0,
+            "name": "Level",
+            "type": 62,
+            "values": [
+              [
+                "61",
+                0
+              ]
+            ]
+          },
+          {
+            "displayMode": 1,
+            "name": "[Dexterity|Dex]",
+            "type": 64,
+            "values": [
+              [
+                "108",
+                0
+              ]
+            ]
+          }
+        ],
+        "socketedItems": [],
+        "sockets": [
+          {
+            "group": 0,
+            "type": "rune"
+          }
+        ],
+        "typeLine": "Emperor's Heavy Bow of Shards",
+        "verified": true,
+        "w": 2
+      },
+      "listing": {
+        "account": {
+          "language": "en_US",
+          "lastCharacterName": "Char0",
+          "name": "Seller0#0000",
+          "online": null,
+          "realm": "poe2"
+        },
+        "fee": 14685,
+        "indexed": "2026-12-20T02:50:57Z",
+        "method": "psapi",
+        "price": {
+          "amount": 1,
+          "currency": "transmute",
+          "type": "~b/o"
+        },
+        "stash": {
+          "name": "6",
+          "x": 0,
+          "y": 7
+        },
+        "whisper": "@Char0 Hi, I would like to buy your Emperor's Heavy Bow of Shards listed for 1 transmute in Conquerors of Wraeclast (stash tab \"6\"; position: left 1, top 8)"
+      }
+    },
+    {
+      "id": "8640eea831b52a210343c53f41f10d488186c01920da6b7f4697e352eb20efa9",
+      "item": {
+        "baseType": "Heavy Bow",
+        "explicitMods": [
+          {
+            "description": "Adds 11 to 20 [Physical|Physical] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1940865751",
+            "mods": [
+              {
+                "level": 46,
+                "magnitudes": [
+                  {
+                    "max": "15",
+                    "min": "10"
+                  },
+                  {
+                    "max": "26",
+                    "min": "18"
+                  }
+                ],
+                "name": "Gleaming",
+                "tier": "P5"
+              }
+            ]
+          },
+          {
+            "description": "Adds 14 to 23 [Cold|Cold] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1037193709",
+            "mods": [
+              {
+                "level": 33,
+                "magnitudes": [
+                  {
+                    "max": "15",
+                    "min": "11"
+                  },
+                  {
+                    "max": "24",
+                    "min": "17"
+                  }
+                ],
+                "name": "Frigid",
+                "tier": "P7"
+              }
+            ]
+          },
+          {
+            "description": "+185 to [Accuracy|Accuracy] Rating",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_691932474",
+            "mods": [
+              {
+                "level": 48,
+                "magnitudes": [
+                  {
+                    "max": "236",
+                    "min": "168"
+                  }
+                ],
+                "name": "Steady",
+                "tier": "P5"
+              }
+            ]
+          },
+          {
+            "description": "Gain 14 Life per enemy killed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_3695891184",
+            "mods": [
+              {
+                "level": 22,
+                "magnitudes": [
+                  {
+                    "max": "18",
+                    "min": "10"
+                  }
+                ],
+                "name": "of Triumph",
+                "tier": "S6"
+              }
+            ]
+          }
+        ],
+        "extended": {
+          "dps": 125.35,
+          "dps_aug": true,
+          "edps": 21.28,
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_1940865751",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_1037193709",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_691932474",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_3695891184",
+                [
+                  2
+                ]
+              ]
+            ],
+            "implicit": [
+              [
+                "implicit.stat_1453687670",
+                [
+                  0
+                ]
+              ]
+            ]
+          },
+          "pdps": 104.07,
+          "pdps_aug": true
+        },
+        "frameType": 2,
+        "frameTypeId": "Rare",
+        "h": 4,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9Ud29IYW5kV2VhcG9ucy9Cb3dzL0Jhc2V0eXBlcy9Cb3cxMyIsInciOjIsImgiOjQsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/9fffb4aeee/Bow13.png",
+        "id": "8640eea831b52a210343c53f41f10d488186c01920da6b7f4697e352eb20efa9",
+        "identified": true,
+        "ilvl": 66,
+        "implicitMods": [
+          {
+            "description": "[Mark|Mark] Skills have +1 to [Limit]",
+            "domain": "implicit",
+            "hash": "stat.implicit.stat_1453687670",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "max": "1",
+                    "min": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "league": "Conquerors of Wraeclast",
+        "name": "Sorrow Reach",
+        "note": "~b/o 1 transmute",
+        "properties": [
+          {
+            "displayMode": 0,
+            "name": "[Bow]",
+            "type": 109,
+            "values": []
+          },
+          {
+            "displayMode": 0,
+            "name": "[Physical] Damage",
+            "type": 9,
+            "values": [
+              [
+                "56-95",
+                1
+              ]
+            ]
+          },
+          {
+            "displayMode": 0,
+            "name": "Cold Damage",
+            "type": 10,
+            "values": [
+              [
+                "14-23",
+                5
+              ]
+            ]
+          },
+          {
+            "displayMode": 0,
+            "name": "[Critical|Critical Hit] Chance",
+            "type": 12,
+            "values": [
+              [
+                "5.00%",
+                0
+              ]
+            ]
+          },
+          {
+            "displayMode": 0,
+            "name": "Attacks per Second",
+            "type": 13,
+            "values": [
+              [
+                "1.15",
+                0
+              ]
+            ]
+          }
+        ],
+        "rarity": "Rare",
+        "realm": "poe2",
+        "requirements": [
+          {
+            "displayMode": 0,
+            "name": "Level",
+            "type": 62,
+            "values": [
+              [
+                "61",
+                0
+              ]
+            ]
+          },
+          {
+            "displayMode": 1,
+            "name": "[Dexterity|Dex]",
+            "type": 64,
+            "values": [
+              [
+                "108",
+                0
+              ]
+            ]
+          }
+        ],
+        "typeLine": "Heavy Bow",
+        "verified": true,
+        "w": 2
+      },
+      "listing": {
+        "account": {
+          "language": "en_US",
+          "lastCharacterName": "Char1",
+          "name": "Seller1#0000",
+          "online": null,
+          "realm": "poe2"
+        },
+        "fee": 16184,
+        "indexed": "2026-12-20T01:45:38Z",
+        "method": "psapi",
+        "price": {
+          "amount": 1,
+          "currency": "transmute",
+          "type": "~b/o"
+        },
+        "stash": {
+          "name": "15",
+          "x": 6,
+          "y": 0
+        },
+        "whisper": "@Char1 Hi, I would like to buy your Sorrow Reach Heavy Bow listed for 1 transmute in Conquerors of Wraeclast (stash tab \"15\"; position: left 7, top 1)"
+      }
+    }
+  ]
+}

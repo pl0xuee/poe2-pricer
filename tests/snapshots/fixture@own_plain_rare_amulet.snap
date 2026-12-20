@@ -8,6 +8,7 @@ expression: value
   "item": {
     "base_type": "Gold Amulet",
     "corrupted": false,
+    "fractured": true,
     "gem_level": null,
     "item_class": "Amulets",
     "item_level": 81,
